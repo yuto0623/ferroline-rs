@@ -5,6 +5,7 @@ pub mod dialogs;
 pub mod menus;
 pub mod operations;
 pub mod repo_view;
+pub mod sidebar;
 pub mod theme;
 
 use gpui_kit::*;
