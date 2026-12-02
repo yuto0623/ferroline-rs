@@ -1,6 +1,7 @@
 //! GPUI の画面。
 
 pub mod dialogs;
+pub mod repo_view;
 pub mod theme;
 
 use gpui_kit::*;

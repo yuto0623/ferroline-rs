@@ -1,0 +1,737 @@
+//! リポジトリ 1 つ分の画面（タブの中身）。状態の持ち方と、読み込み・git 操作の流れ。
+//!
+//! 描画は `commit_list` / `sidebar` / `details` / `diff_view` に分けている。
+
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use gpui_kit::component::input::{InputEvent, TextareaState};
+use gpui_kit::*;
+
+use crate::git::ops::{DiffTarget, InProgress, Order};
+use crate::git::{Commit, CommitDetail, FileChange, FileDiff, GitError, GitResult, Refs, Repo, Status};
+use crate::graph::{self, Graph};
+use crate::settings::{CommitOrder, Settings};
+use crate::text;
+use crate::ui::SettingsGlobal;
+use crate::ui::dialogs;
+use crate::watch::RepoWatcher;
+
+/// 一覧の 1 行が何を表すか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayRow {
+    Uncommitted,
+    Commit(usize),
+}
+
+/// 選んでいる行。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Selection {
+    Uncommitted,
+    Commit(String),
+}
+
+/// 差分を表示しているファイル。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenFile {
+    pub target: DiffTarget,
+    pub path: String,
+    pub old_path: Option<String>,
+}
+
+/// 縦横の分割線のドラッグ中。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Resizing {
+    Sidebar { start_x: f32, start_w: f32 },
+    Detail { start_x: f32, start_w: f32 },
+    Diff { start_y: f32, start_h: f32 },
+}
+
+/// サイドバーで畳んでいる区分。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Section {
+    Local,
+    Remote,
+    Tags,
+    Stashes,
+}
+
+pub struct RepoView {
+    pub repo: Repo,
+    pub(crate) focus: FocusHandle,
+
+    // 読み込んだデータ
+    pub commits: Vec<Commit>,
+    pub index_of: HashMap<String, usize>,
+    pub rows: Vec<DisplayRow>,
+    pub graph: Graph,
+    pub refs: Refs,
+    pub status: Status,
+    pub in_progress: Option<InProgress>,
+    pub limit: usize,
+    pub has_more: bool,
+    pub loaded_once: bool,
+    pub load_error: Option<String>,
+    load_gen: u64,
+    loading: bool,
+
+    // 選択
+    pub selection: Option<Selection>,
+    pub detail: Option<CommitDetail>,
+    detail_gen: u64,
+    pub open_file: Option<OpenFile>,
+    pub diff: Option<FileDiff>,
+    diff_gen: u64,
+    pub compare_with: Option<String>,
+
+    // 検索
+    pub search: String,
+    pub search_regex: bool,
+    pub matches: Vec<usize>,
+
+    // 表示
+    pub list_scroll: UniformListScrollHandle,
+    pub diff_scroll: UniformListScrollHandle,
+    pub collapsed_sections: HashSet<Section>,
+    pub collapsed_dirs: HashSet<String>,
+    pub sidebar_width: f32,
+    pub detail_width: f32,
+    pub diff_height: f32,
+    pub sidebar_hidden: bool,
+    pub detail_hidden: bool,
+    pub resizing: Option<Resizing>,
+
+    // ステージング
+    pub commit_message: Entity<TextareaState>,
+    pub amend: bool,
+
+    /// 実行中の git 操作（その間はほかの操作を受け付けない）
+    pub busy: Option<SharedString>,
+
+    watcher: Option<RepoWatcher>,
+    _poll: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// 背景で読み込む結果。
+struct Loaded {
+    commits: Vec<Commit>,
+    refs: Refs,
+    status: Status,
+    in_progress: Option<InProgress>,
+}
+
+pub enum RepoViewEvent {
+    /// 状態が変わった（ツールバーの表示を更新するため）
+    Changed,
+}
+
+impl EventEmitter<RepoViewEvent> for RepoView {}
+
+impl RepoView {
+    pub fn new(repo: Repo, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let settings = cx.global::<SettingsGlobal>().0.clone();
+        let commit_message = cx.new(|cx| {
+            TextareaState::new(window, cx).placeholder(text::COMMIT_MESSAGE_PLACEHOLDER)
+        });
+        let sub = cx.subscribe(&commit_message, |_this, _, _e: &InputEvent, cx| cx.notify());
+        let watcher = RepoWatcher::new(repo.root(), &repo.git_dir()).ok();
+        let mut view = RepoView {
+            repo,
+            focus: cx.focus_handle(),
+            commits: Vec::new(),
+            index_of: HashMap::new(),
+            rows: Vec::new(),
+            graph: graph::layout(std::iter::empty()),
+            refs: Refs::default(),
+            status: Status::default(),
+            in_progress: None,
+            limit: settings.commit_list.page_size.max(100),
+            has_more: false,
+            loaded_once: false,
+            load_error: None,
+            load_gen: 0,
+            loading: false,
+            selection: None,
+            detail: None,
+            detail_gen: 0,
+            open_file: None,
+            diff: None,
+            diff_gen: 0,
+            compare_with: None,
+            search: String::new(),
+            search_regex: false,
+            matches: Vec::new(),
+            list_scroll: UniformListScrollHandle::new(),
+            diff_scroll: UniformListScrollHandle::new(),
+            collapsed_sections: HashSet::new(),
+            collapsed_dirs: HashSet::new(),
+            sidebar_width: 230.0,
+            detail_width: 340.0,
+            diff_height: 320.0,
+            sidebar_hidden: false,
+            detail_hidden: false,
+            resizing: None,
+            commit_message,
+            amend: false,
+            busy: None,
+            watcher,
+            _poll: None,
+            _subscriptions: vec![sub],
+        };
+        view.start_polling(cx);
+        view.reload(cx);
+        view
+    }
+
+    pub fn settings<'a>(&self, cx: &'a App) -> &'a Settings {
+        &cx.global::<SettingsGlobal>().0
+    }
+
+    pub fn current_branch(&self) -> Option<&str> {
+        self.refs.head_branch.as_deref()
+    }
+
+    // ---------------------------------------------------------------
+    // 読み込み
+    // ---------------------------------------------------------------
+
+    /// 監視の結果を一定間隔で見て、必要なら読み直す。
+    fn start_polling(&mut self, cx: &mut Context<Self>) {
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
+                let Ok(()) = this.update(cx, |this, cx| {
+                    if this.busy.is_some() || this.loading {
+                        return;
+                    }
+                    let Some(w) = &this.watcher else { return };
+                    let changes = w.take();
+                    if changes.refs {
+                        this.reload(cx);
+                    } else if changes.worktree {
+                        this.refresh_status(cx);
+                    }
+                }) else {
+                    break;
+                };
+            }
+        });
+        self._poll = Some(task);
+    }
+
+    /// コミット・参照・状態をすべて読み直す。
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        let repo = self.repo.clone();
+        let limit = self.limit;
+        let s = self.settings(cx);
+        let order = match s.graph.order {
+            CommitOrder::Topo => Order::Topo,
+            CommitOrder::Date => Order::Date,
+        };
+        let remotes = s.graph.show_remote_branches;
+        self.load_gen += 1;
+        let generation = self.load_gen;
+        self.loading = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { load_all(&repo, limit, order, remotes) })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.load_gen != generation {
+                    return;
+                }
+                this.loading = false;
+                match result {
+                    Ok(l) => this.apply_loaded(l, cx),
+                    Err(e) => this.load_error = Some(e.to_string()),
+                }
+                cx.emit(RepoViewEvent::Changed);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 作業ツリーの状態だけを読み直す。
+    pub fn refresh_status(&mut self, cx: &mut Context<Self>) {
+        let repo = self.repo.clone();
+        let generation = self.load_gen;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { repo.status().map(|s| (s, repo.in_progress())) })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.load_gen != generation {
+                    return;
+                }
+                if let Ok((status, ip)) = result {
+                    if status != this.status || ip != this.in_progress {
+                        this.status = status;
+                        this.in_progress = ip;
+                        this.rebuild_rows();
+                        this.reload_open_diff(cx);
+                        cx.emit(RepoViewEvent::Changed);
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn apply_loaded(&mut self, l: Loaded, cx: &mut Context<Self>) {
+        self.load_error = None;
+        self.has_more = l.commits.len() >= self.limit;
+        self.commits = l.commits;
+        self.index_of = graph::index_by_hash(self.commits.iter().map(|c| c.hash.as_str()));
+        self.refs = l.refs;
+        self.status = l.status;
+        self.in_progress = l.in_progress;
+        self.rebuild_rows();
+        self.update_matches();
+
+        // 選んでいたコミットが消えたら選択を外す
+        match &self.selection {
+            Some(Selection::Commit(h)) if !self.index_of.contains_key(h) => {
+                self.selection = None;
+                self.detail = None;
+                self.open_file = None;
+                self.diff = None;
+            }
+            Some(Selection::Uncommitted) if self.status.is_clean() => {
+                self.selection = None;
+                self.open_file = None;
+                self.diff = None;
+            }
+            _ => {}
+        }
+        if !self.loaded_once {
+            self.loaded_once = true;
+            // 最初は未コミットの変更か HEAD を選ぶ
+            if !self.status.is_clean() {
+                self.selection = Some(Selection::Uncommitted);
+            } else if let Some(h) = self.refs.head.clone() {
+                if self.index_of.contains_key(&h) {
+                    self.select_commit_hash(&h, cx);
+                }
+            }
+        }
+        self.reload_open_diff(cx);
+    }
+
+    /// 一覧の行とグラフを作り直す。
+    fn rebuild_rows(&mut self) {
+        let uncommitted = !self.status.is_clean();
+        let mut rows = Vec::with_capacity(self.commits.len() + 1);
+        if uncommitted {
+            rows.push(DisplayRow::Uncommitted);
+        }
+        rows.extend((0..self.commits.len()).map(DisplayRow::Commit));
+        let head_parent: Vec<String> = self.refs.head.iter().cloned().collect();
+        let uncommitted_id = String::from("\0uncommitted");
+        let iter = rows.iter().map(|r| match r {
+            DisplayRow::Uncommitted => (uncommitted_id.as_str(), head_parent.as_slice()),
+            DisplayRow::Commit(i) => {
+                let c = &self.commits[*i];
+                (c.hash.as_str(), c.parents.as_slice())
+            }
+        });
+        self.graph = graph::layout(iter);
+        self.rows = rows;
+    }
+
+    /// 一覧の終わり近くまで来たら続きを読む。
+    pub fn maybe_load_more(&mut self, visible_end: usize, cx: &mut Context<Self>) {
+        if self.has_more && !self.loading && visible_end + 50 >= self.rows.len() {
+            self.limit += self.settings(cx).commit_list.page_size.max(100);
+            self.reload(cx);
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // 選択
+    // ---------------------------------------------------------------
+
+    pub fn row_index_of_selection(&self) -> Option<usize> {
+        match self.selection.as_ref()? {
+            Selection::Uncommitted => self
+                .rows
+                .iter()
+                .position(|r| *r == DisplayRow::Uncommitted),
+            Selection::Commit(h) => {
+                let ci = *self.index_of.get(h)?;
+                self.rows.iter().position(|r| *r == DisplayRow::Commit(ci))
+            }
+        }
+    }
+
+    pub fn select_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        match self.rows.get(row).copied() {
+            Some(DisplayRow::Uncommitted) => {
+                if self.selection != Some(Selection::Uncommitted) {
+                    self.selection = Some(Selection::Uncommitted);
+                    self.detail = None;
+                    self.compare_with = None;
+                    self.open_file = None;
+                    self.diff = None;
+                }
+            }
+            Some(DisplayRow::Commit(i)) => {
+                let h = self.commits[i].hash.clone();
+                self.select_commit_hash(&h, cx);
+            }
+            None => return,
+        }
+        self.list_scroll.scroll_to_item(row, ScrollStrategy::Center);
+        cx.notify();
+    }
+
+    pub fn select_commit_hash(&mut self, hash: &str, cx: &mut Context<Self>) {
+        if self.selection.as_ref() == Some(&Selection::Commit(hash.to_string())) && self.compare_with.is_none() {
+            return;
+        }
+        self.selection = Some(Selection::Commit(hash.to_string()));
+        self.compare_with = None;
+        self.open_file = None;
+        self.diff = None;
+        self.load_detail(hash.to_string(), cx);
+        if let Some(row) = self.row_index_of_selection() {
+            self.list_scroll.scroll_to_item(row, ScrollStrategy::Center);
+        }
+        cx.notify();
+    }
+
+    fn load_detail(&mut self, hash: String, cx: &mut Context<Self>) {
+        let repo = self.repo.clone();
+        self.detail_gen += 1;
+        let generation = self.detail_gen;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { repo.commit_detail(&hash) })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.detail_gen != generation {
+                    return;
+                }
+                match result {
+                    Ok(d) => this.detail = Some(d),
+                    Err(e) => this.load_error = Some(e.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 2 つのコミットを比べる（選択中のコミットと `other`）。
+    pub fn compare_with_selected(&mut self, other: String, cx: &mut Context<Self>) {
+        let Some(Selection::Commit(base)) = self.selection.clone() else {
+            return;
+        };
+        if base == other {
+            return;
+        }
+        // 古い方 → 新しい方の向きにする（一覧で下にある方が古い）
+        let (from, to) = match (self.index_of.get(&base), self.index_of.get(&other)) {
+            (Some(a), Some(b)) if a < b => (other.clone(), base.clone()),
+            _ => (base.clone(), other.clone()),
+        };
+        self.compare_with = Some(other);
+        self.open_file = None;
+        self.diff = None;
+        let repo = self.repo.clone();
+        self.detail_gen += 1;
+        let generation = self.detail_gen;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut d = repo.commit_detail(&to)?;
+                    d.files = repo.changed_files(Some(&from), &to)?;
+                    d.parents = vec![from];
+                    Ok::<_, GitError>(d)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.detail_gen != generation {
+                    return;
+                }
+                match result {
+                    Ok(d) => this.detail = Some(d),
+                    Err(e) => this.load_error = Some(e.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.rows.is_empty() {
+            return;
+        }
+        let cur = self.row_index_of_selection();
+        let next = match cur {
+            None => 0,
+            Some(i) => (i as isize + delta).clamp(0, self.rows.len() as isize - 1) as usize,
+        };
+        self.select_row(next, cx);
+    }
+
+    // ---------------------------------------------------------------
+    // 差分
+    // ---------------------------------------------------------------
+
+    /// コミット（または比較）の変更ファイルを開く。
+    pub fn open_commit_file(&mut self, file: &FileChange, cx: &mut Context<Self>) {
+        let Some(detail) = &self.detail else { return };
+        let target = if self.compare_with.is_some() {
+            DiffTarget::Range {
+                from: detail.parents.first().cloned().unwrap_or_default(),
+                to: detail.hash.clone(),
+            }
+        } else {
+            DiffTarget::Commit {
+                hash: detail.hash.clone(),
+                parent: detail.parents.first().cloned(),
+            }
+        };
+        self.open(
+            OpenFile {
+                target,
+                path: file.path.clone(),
+                old_path: file.old_path.clone(),
+            },
+            cx,
+        );
+    }
+
+    pub fn open(&mut self, file: OpenFile, cx: &mut Context<Self>) {
+        self.open_file = Some(file);
+        self.diff = None;
+        self.diff_scroll = UniformListScrollHandle::new();
+        self.reload_open_diff(cx);
+        cx.notify();
+    }
+
+    pub fn close_diff(&mut self, cx: &mut Context<Self>) {
+        self.open_file = None;
+        self.diff = None;
+        cx.notify();
+    }
+
+    fn reload_open_diff(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.open_file.clone() else { return };
+        let repo = self.repo.clone();
+        self.diff_gen += 1;
+        let generation = self.diff_gen;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { repo.diff_file(&file.target, &file.path, file.old_path.as_deref()) })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.diff_gen != generation {
+                    return;
+                }
+                match result {
+                    Ok(d) => this.diff = Some(d),
+                    Err(e) => {
+                        this.diff = Some(FileDiff::default());
+                        this.load_error = Some(e.to_string());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // ---------------------------------------------------------------
+    // 検索
+    // ---------------------------------------------------------------
+
+    pub fn set_search(&mut self, query: String, regex: bool, cx: &mut Context<Self>) {
+        self.search = query;
+        self.search_regex = regex;
+        self.update_matches();
+        cx.notify();
+    }
+
+    fn update_matches(&mut self) {
+        self.matches.clear();
+        let q = self.search.trim();
+        if q.is_empty() {
+            return;
+        }
+        let re = if self.search_regex {
+            match regex::RegexBuilder::new(q).case_insensitive(true).build() {
+                Ok(r) => Some(r),
+                Err(_) => return,
+            }
+        } else {
+            None
+        };
+        let lower = q.to_lowercase();
+        let hit = |s: &str| match &re {
+            Some(r) => r.is_match(s),
+            None => s.to_lowercase().contains(&lower),
+        };
+        for (row, r) in self.rows.iter().enumerate() {
+            let DisplayRow::Commit(i) = r else { continue };
+            let c = &self.commits[*i];
+            let mut found = hit(&c.subject) || hit(&c.author_name) || hit(&c.author_email);
+            if !found && re.is_none() {
+                found = c.hash.starts_with(&lower);
+            }
+            if !found {
+                found = self.refs.labels_for(&c.hash).any(|l| hit(&l.name));
+            }
+            if found {
+                self.matches.push(row);
+            }
+        }
+    }
+
+    /// 次（`forward` が false なら前）の一致へ移る。
+    pub fn next_match(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if self.matches.is_empty() {
+            return;
+        }
+        let cur = self.row_index_of_selection();
+        let target = match cur {
+            None => self.matches[0],
+            Some(c) => {
+                if forward {
+                    *self.matches.iter().find(|&&m| m > c).unwrap_or(&self.matches[0])
+                } else {
+                    *self
+                        .matches
+                        .iter()
+                        .rev()
+                        .find(|&&m| m < c)
+                        .unwrap_or(self.matches.last().unwrap())
+                }
+            }
+        };
+        self.select_row(target, cx);
+    }
+
+    // ---------------------------------------------------------------
+    // git 操作の実行
+    // ---------------------------------------------------------------
+
+    /// git 操作を背景で実行する。実行中はほかの操作を受け付けない。
+    /// 失敗したら git のエラー文をそのまま見せ、終わったら読み直す。
+    pub fn run_op<T, F, D>(&mut self, what: &str, window: &mut Window, cx: &mut Context<Self>, op: F, done: D)
+    where
+        T: Send + 'static,
+        F: FnOnce(&Repo) -> GitResult<T> + Send + 'static,
+        D: FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    {
+        if self.busy.is_some() {
+            dialogs::notify_error(window, cx, text::BUSY);
+            return;
+        }
+        let what = what.to_string();
+        self.busy = Some(text::running(&what).into());
+        cx.emit(RepoViewEvent::Changed);
+        cx.notify();
+        let repo = self.repo.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { op(&repo) }).await;
+            this.update_in(cx, |this, window, cx| {
+                this.busy = None;
+                match result {
+                    Ok(v) => done(this, v, window, cx),
+                    Err(e) => dialogs::show_git_error(window, cx, &text::failed(&what), &e),
+                }
+                this.reload(cx);
+                cx.emit(RepoViewEvent::Changed);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// ステージ・取り消しなど、確認の要らない小さな操作。
+    pub fn quick_op<F>(&mut self, what: &str, window: &mut Window, cx: &mut Context<Self>, op: F)
+    where
+        F: FnOnce(&Repo) -> GitResult<()> + Send + 'static,
+    {
+        self.run_op(what, window, cx, op, |_, _, _, _| {});
+    }
+
+    pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let message = self.commit_message.read(cx).value().to_string();
+        if message.trim().is_empty() {
+            dialogs::notify_error(window, cx, text::COMMIT_MESSAGE_EMPTY);
+            return;
+        }
+        if self.status.staged.is_empty() && !self.amend {
+            dialogs::notify_error(window, cx, text::NOTHING_STAGED);
+            return;
+        }
+        let amend = self.amend;
+        self.run_op(
+            text::COMMIT,
+            window,
+            cx,
+            move |repo| repo.commit(&message, amend),
+            |this, _, window, cx| {
+                this.amend = false;
+                this.commit_message
+                    .update(cx, |s, cx| s.set_value("", window, cx));
+            },
+        );
+    }
+
+    /// amend を切り替える。オンにしたとき、メッセージが空なら直前のメッセージを入れる。
+    pub fn toggle_amend(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.amend = on;
+        if on && self.commit_message.read(cx).value().trim().is_empty() {
+            if let Ok(msg) = self.repo.head_message() {
+                self.commit_message
+                    .update(cx, |s, cx| s.set_value(msg, window, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// 一覧の行に付くラベルの、その行での色（グラフのレーン色）。
+    pub fn row_color(&self, row: usize) -> usize {
+        self.graph.rows.get(row).map(|r| r.color).unwrap_or(0)
+    }
+}
+
+fn load_all(repo: &Repo, limit: usize, order: Order, remotes: bool) -> GitResult<Loaded> {
+    let refs = repo.refs()?;
+    let commits = repo.log_with(limit, order, remotes)?;
+    let status = repo.status()?;
+    Ok(Loaded {
+        commits,
+        refs,
+        status,
+        in_progress: repo.in_progress(),
+    })
+}
+
+impl Focusable for RepoView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
