@@ -325,7 +325,16 @@ impl RepoView {
             );
         }
         // ラベルからコミットの丸までをつなぐ線
-        cellv.child(div().w(px(6.)).h(px(2.)).flex_shrink_0().bg(lane_color(color)))
+        // （グラフ側と同じ計算で描き、拡大率によって段がつかないようにする）
+        cellv.child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| paint_connector(window, bounds, bounds.origin.x + bounds.size.width, color),
+            )
+            .w(px(6.))
+            .h_full()
+            .flex_shrink_0(),
+        )
     }
 
     fn render_pill(&self, l: &RefLabel, current: Option<&str>, color: usize, k: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -456,12 +465,7 @@ fn render_graph_cell(
             ));
             // ラベル列から丸までの線
             if has_labels {
-                let mut b = PathBuilder::stroke(px(2.));
-                b.move_to(point(o.x, mid));
-                b.line_to(point(o.x + px(cx_node), mid));
-                if let Ok(p) = b.build() {
-                    window.paint_path(p, lane_color(color));
-                }
+                paint_connector(window, bounds, o.x + px(cx_node), color);
             }
             let x = |l: usize| o.x + px(lane_x(l.min(MAX_LANES_SHOWN - 1)));
             let dashed_lower = uncommitted;
@@ -512,6 +516,15 @@ fn render_graph_cell(
         .overflow_hidden()
         .child(lines)
         .child(node)
+}
+
+/// ラベルから丸への横線。行の上端からの位置で決め、ラベル列とグラフで同じ高さになるようにする。
+fn paint_connector(window: &mut Window, bounds: Bounds<Pixels>, right: Pixels, color: usize) {
+    let mid = bounds.origin.y + bounds.size.height / 2.0;
+    window.paint_quad(fill(
+        Bounds::from_corners(point(bounds.origin.x, mid - px(1.)), point(right, mid + px(1.))),
+        lane_color(color),
+    ));
 }
 
 /// 1 本の線を描く。縦の線はまっすぐ、レーンをまたぐ線は角を丸めた曲線にする。
