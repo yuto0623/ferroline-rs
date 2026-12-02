@@ -32,6 +32,7 @@ cargo run --release
 - 検索（メッセージ・作者・ハッシュ・ブランチ名。正規表現も可）
 - `.git` と作業ツリーの変更を監視して自動で読み直す
 - リポジトリごとのコミット作者の設定、GitHub のプルリクエスト作成ページを開く
+- 作者のアイコンを GitHub から取得（設定でオンにしたときだけ）
 
 すべての git 操作は実行前に確認ダイアログを出し、失敗したときは git のエラー文をそのまま表示します。
 
@@ -57,11 +58,23 @@ cargo run --release
   "graph": { "rowHeight": 30, "order": "topo", "showRemoteBranches": true },
   "commitList": { "dateFormat": "absolute", "pageSize": 1000 },
   "diff": { "layout": "sideBySide" },
-  "files": { "view": "tree" }
+  "files": { "view": "tree" },
+  "avatars": { "enabled": false }
 }
 ```
 
-前回開いていたタブなどは `%APPDATA%\Ferroline\state.json` に保存されます。外部への通信（アバター画像の取得、更新の確認、利用状況の送信）は行いません。
+前回開いていたタブなどは `%APPDATA%\Ferroline\state.json` に保存されます。
+
+### 外部との通信
+
+初期状態では外部に何も送りません。更新の確認や利用状況の送信もしません。
+
+設定で「作者のアイコンを GitHub から取得する」をオンにしたときだけ、作者のアイコンを GitHub から取ってきます。
+
+- 作者のメールが GitHub の noreply アドレス（`12345+name@users.noreply.github.com`）なら、ユーザー ID を `avatars.githubusercontent.com` に送ります。
+- それ以外の作者は、リモートが GitHub のリポジトリに限り、リポジトリ名（owner/repo）とコミットのハッシュを `api.github.com` に送ります。トークンは使わないので、非公開のリポジトリでは取れません。回数制限（1 時間に 60 回）に当たったら、その間は問い合わせません。
+- 取れた画像は `%APPDATA%\Ferroline\avatars\` に保存し、次からは送りません。取れなかった作者は 7 日間問い合わせ直しません。
+- 取れない作者は頭文字の丸のままです。
 
 ## 開発
 
