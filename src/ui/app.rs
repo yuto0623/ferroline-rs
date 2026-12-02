@@ -7,7 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{Disableable as _, Sizable as _, TitleBar};
+use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -454,6 +454,59 @@ impl FerrolineApp {
     }
 }
 
+/// 最小化・最大化（元に戻す）・閉じるのボタン。
+///
+/// Windows では押したときの処理を OS に任せる（`window_control_area` の範囲を押すと、
+/// OS が最小化などを行う）。幅は Windows の標準に近い 46px にする。
+fn window_controls(window: &Window) -> impl IntoElement {
+    let control = |id: &'static str, icon: IconName, area: WindowControlArea, close: bool| {
+        div()
+            .id(id)
+            .window_control_area(area)
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(46.))
+            .h_full()
+            .text_color(hex(Palette::TEXT_DIM))
+            .when(close, |d| {
+                d.hover(|s| s.bg(hex(0xc42b1c)).text_color(hex(0xffffff)))
+            })
+            .when(!close, |d| {
+                d.hover(|s| s.bg(hexa(0xffffff, 0.08)).text_color(hex(Palette::TEXT)))
+            })
+            .child(icon)
+    };
+    let maximized = window.is_maximized();
+    div()
+        .flex()
+        .flex_row()
+        .h_full()
+        .flex_shrink_0()
+        .child(control(
+            "window-min",
+            IconName::WindowMinimize,
+            WindowControlArea::Min,
+            false,
+        ))
+        .child(control(
+            "window-max",
+            if maximized {
+                IconName::WindowRestore
+            } else {
+                IconName::WindowMaximize
+            },
+            WindowControlArea::Max,
+            false,
+        ))
+        .child(control(
+            "window-close",
+            IconName::WindowClose,
+            WindowControlArea::Close,
+            true,
+        ))
+}
+
 fn debug_env(name: &str) -> Option<String> {
     if cfg!(debug_assertions) {
         std::env::var(name).ok().filter(|s| !s.is_empty())
@@ -526,7 +579,7 @@ impl Render for FerrolineApp {
             .bg(hex(Palette::BG))
             .text_color(hex(Palette::TEXT))
             .font_family("Yu Gothic UI")
-            .child(self.render_toolbar(cx))
+            .child(self.render_toolbar(window, cx))
             .child(self.render_busy(cx))
             .child(self.render_tabs(cx))
             .child(body)
@@ -534,7 +587,7 @@ impl Render for FerrolineApp {
 }
 
 impl FerrolineApp {
-    fn render_toolbar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (name, branch, busy) = match self.active_tab() {
             Some(t) => {
                 let t = t.read(cx);
@@ -567,13 +620,20 @@ impl FerrolineApp {
         };
 
         // タイトルバーとツールバーを一体にする。空いている所をつかむとウィンドウを動かせ、
-        // 右端に最小化・最大化・閉じるのボタンが付く。
-        TitleBar::new()
+        // 右端に最小化・最大化・閉じるのボタンを置く。
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
             .h(px(44.))
+            .flex_shrink_0()
             .bg(hex(Palette::CHROME))
+            .border_b_1()
             .border_color(hex(Palette::BORDER))
             .child(
                 div()
+                    .id("toolbar")
+                    .window_control_area(WindowControlArea::Drag)
                     .flex()
                     .flex_row()
                     .items_center()
@@ -581,6 +641,7 @@ impl FerrolineApp {
                     .h_full()
                     .flex_1()
                     .min_w_0()
+                    .pl_2()
                     .pr_2()
                     .child(
                         div()
@@ -716,6 +777,7 @@ impl FerrolineApp {
                         ),
                     ),
             )
+            .child(window_controls(window))
     }
 
     /// git の処理中は上部に進行状況を出す（仕様書 6 章）。
