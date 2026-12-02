@@ -1,0 +1,88 @@
+# Ferroline for Git
+
+A Git client written in Rust.
+
+コミットグラフを中心にした、Windows 向けのデスクトップ Git クライアントです。画面は [GPUI](https://gpui-kit.com)（gpui-kit）で描き、Git の操作はインストール済みの `git` コマンドを呼び出して行います。仕様は [docs/SPEC.md](docs/SPEC.md) にあります。
+
+## 必要なもの
+
+- Windows 10 / 11
+- Git 2.30 以上（`git` に PATH が通っていること）
+- ビルドする場合: Rust（edition 2024 に対応したもの）
+
+## ビルドと起動
+
+```sh
+cargo run --release
+```
+
+実行ファイルは `target/release/ferroline.exe` にできます。
+
+## できること
+
+- 複数のリポジトリをタブで開く（閉じたものは「最近のリポジトリ」に残る。次の起動で前回のタブを開き直す）
+- すべてのブランチのコミットをグラフ付きで表示。ラベル列・作者の頭文字の丸・レーン色の帯つき
+- 先頭に「未コミットの変更」の行。ファイル単位・変更箇所（hunk）単位のステージと取り消し、コミット、amend、変更の破棄
+- コミットの詳細と変更ファイル（ツリー表示・リスト表示）、差分（左右に並べる・1 列にまとめる）
+- 2 つのコミットの比較、ファイルの履歴、変更ファイルをフォルダ構成のまま書き出す
+- ブランチの作成・チェックアウト・名前変更・削除、リモートブランチからのチェックアウト
+- マージ（fast-forward しない・squash を選べる）、リベース、ラベルのドラッグ＆ドロップでマージ／リベース
+- フェッチ・プル・プッシュ（upstream の設定、force-with-lease）
+- タグ・スタッシュ・チェリーピック・リバート・リセット（soft / mixed / hard）
+- 検索（メッセージ・作者・ハッシュ・ブランチ名。正規表現も可）
+- `.git` と作業ツリーの変更を監視して自動で読み直す
+- リポジトリごとのコミット作者の設定、GitHub のプルリクエスト作成ページを開く
+
+すべての git 操作は実行前に確認ダイアログを出し、失敗したときは git のエラー文をそのまま表示します。
+
+## キーボード
+
+| キー | 動作 |
+|---|---|
+| Ctrl+F | 検索欄へ |
+| Enter / Shift+Enter（検索欄） | 次 / 前の一致へ |
+| F5 / Ctrl+R | 再読み込み |
+| ↑ / ↓ | 前 / 次のコミット |
+| Esc | 検索を消す・差分ビューを閉じる |
+| Ctrl+O | リポジトリを開く |
+| Ctrl+W | タブを閉じる |
+| Ctrl+Tab / Ctrl+Shift+Tab | 次 / 前のタブ |
+
+## 設定
+
+設定は `%APPDATA%\Ferroline\settings.json` に保存されます（画面右上の歯車からも変えられます）。
+
+```json
+{
+  "graph": { "rowHeight": 30, "order": "topo", "showRemoteBranches": true },
+  "commitList": { "dateFormat": "absolute", "pageSize": 1000 },
+  "diff": { "layout": "sideBySide" },
+  "files": { "view": "tree" }
+}
+```
+
+前回開いていたタブなどは `%APPDATA%\Ferroline\state.json` に保存されます。外部への通信（アバター画像の取得、更新の確認、利用状況の送信）は行いません。
+
+## 開発
+
+```sh
+cargo test                                         # 単体テストと、一時リポジトリを使った git 操作のテスト
+cargo run --release --example bench -- <リポジトリ>  # 読み込みとグラフ計算の時間を測る
+```
+
+### 画面の確認用フック（デバッグビルドのみ）
+
+環境変数で操作を再現できます。画面を撮って確かめるときに使います。
+
+| 変数 | 内容 |
+|---|---|
+| `FERROLINE_CONFIG_DIR` | 設定の保存先を変える |
+| `FERROLINE_DEBUG_OPEN` | 開くリポジトリ（`;` 区切り）。指定すると前回のタブは開かず、状態も保存しない |
+| `FERROLINE_DEBUG_SELECT` | 選ぶ行の番号 |
+| `FERROLINE_DEBUG_FILE` | 開く変更ファイルの番号 |
+| `FERROLINE_DEBUG_SEARCH` | 検索語 |
+| `FERROLINE_DEBUG_DIALOG` | 開くダイアログ（`settings` / `branch` / `push` / `discard` / `error` / `history` / `author`） |
+
+## ライセンス
+
+MIT License（[LICENSE](LICENSE)）。使っているライブラリとアイコンのライセンスは [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) を見てください。
