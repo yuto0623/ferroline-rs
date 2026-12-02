@@ -7,7 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::component::{Disableable as _, Sizable as _, TitleBar};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -566,146 +566,155 @@ impl FerrolineApp {
                 .disabled(!has_repo || busy)
         };
 
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_1()
+        // タイトルバーとツールバーを一体にする。空いている所をつかむとウィンドウを動かせ、
+        // 右端に最小化・最大化・閉じるのボタンが付く。
+        TitleBar::new()
             .h(px(44.))
-            .px_2()
-            .flex_shrink_0()
             .bg(hex(Palette::CHROME))
-            .border_b_1()
             .border_color(hex(Palette::BORDER))
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap_2()
-                    .px_2()
-                    .min_w(px(160.))
-                    .child(
-                        div()
-                            .text_color(hex(Palette::ACCENT))
-                            .child(IconName::GitCommitHorizontal),
-                    )
+                    .gap_1()
+                    .h_full()
+                    .flex_1()
+                    .min_w_0()
+                    .pr_2()
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .child(div().text_sm().font_weight(FontWeight::BOLD).child(
-                                if has_repo {
-                                    name
-                                } else {
-                                    text::APP_NAME.to_string()
-                                },
-                            ))
-                            .when(has_repo, |d| {
-                                d.child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap_1()
-                                        .text_xs()
-                                        .text_color(hex(Palette::TEXT_DIM))
-                                        .child(IconName::GitBranch)
-                                        .child(branch),
-                                )
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .min_w(px(160.))
+                            .child(
+                                div()
+                                    .text_color(hex(Palette::ACCENT))
+                                    .child(IconName::GitCommitHorizontal),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().text_sm().font_weight(FontWeight::BOLD).child(
+                                        if has_repo {
+                                            name
+                                        } else {
+                                            text::APP_NAME.to_string()
+                                        },
+                                    ))
+                                    .when(has_repo, |d| {
+                                        d.child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap_1()
+                                                .text_xs()
+                                                .text_color(hex(Palette::TEXT_DIM))
+                                                .child(IconName::GitBranch)
+                                                .child(branch),
+                                        )
+                                    }),
+                            ),
+                    )
+                    .child(div().w(px(1.)).h(px(24.)).bg(hex(Palette::BORDER)))
+                    .child(
+                        tool("fetch", IconName::CloudDownload, text::FETCH).on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.with_active_window(window, cx, |t, w, cx| t.fetch(w, cx))
+                            },
+                        )),
+                    )
+                    .child(
+                        tool("pull", IconName::ArrowDownToLine, text::PULL).on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.with_active_window(window, cx, |t, w, cx| t.ask_pull(w, cx))
+                            },
+                        )),
+                    )
+                    .child(
+                        tool("push", IconName::ArrowUpFromLine, text::PUSH).on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.with_active_window(window, cx, |t, w, cx| {
+                                    t.ask_push(None, w, cx)
+                                })
+                            },
+                        )),
+                    )
+                    .child(
+                        tool("branch", IconName::GitBranchPlus, text::NEW_BRANCH).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.with_active_window(window, cx, |t, w, cx| {
+                                    t.ask_create_branch("HEAD".into(), w, cx)
+                                })
                             }),
+                        ),
+                    )
+                    .child(
+                        tool("stash", IconName::Archive, text::STASH).on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.with_active_window(window, cx, |t, w, cx| t.ask_stash(w, cx))
+                            },
+                        )),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div().w(px(340.)).child(
+                            Input::new(&self.search)
+                                .small()
+                                .prefix(IconName::Search)
+                                .cleanable(true),
+                        ),
+                    )
+                    .child(
+                        Button::new("regex")
+                            .label(".*")
+                            .ghost()
+                            .small()
+                            .toggled(self.search_regex)
+                            .tooltip(text::SEARCH_REGEX)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.search_regex = !this.search_regex;
+                                let q = this.search.read(cx).value().to_string();
+                                let regex = this.search_regex;
+                                this.with_active(cx, |t, cx| t.set_search(q, regex, cx));
+                                cx.notify();
+                            })),
+                    )
+                    .when_some(matches, |d, n| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(hex(Palette::TEXT_DIM))
+                                .min_w(px(40.))
+                                .child(format!("{n} 件")),
+                        )
+                    })
+                    .child(div().w(px(1.)).h(px(24.)).bg(hex(Palette::BORDER)))
+                    .child(
+                        icon_button("reload", IconName::RefreshCw, text::RELOAD)
+                            .disabled(!has_repo)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.with_active(cx, |t, cx| t.reload(cx))
+                            })),
+                    )
+                    .child(
+                        icon_button("toggle-sidebar", IconName::PanelLeft, text::TOGGLE_SIDEBAR)
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(true, cx))),
+                    )
+                    .child(
+                        icon_button("toggle-detail", IconName::PanelRight, text::TOGGLE_DETAIL)
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(false, cx))),
+                    )
+                    .child(
+                        icon_button("settings", IconName::Settings, text::SETTINGS).on_click(
+                            cx.listener(|this, _, window, cx| this.open_settings(window, cx)),
+                        ),
                     ),
-            )
-            .child(div().w(px(1.)).h(px(24.)).bg(hex(Palette::BORDER)))
-            .child(
-                tool("fetch", IconName::CloudDownload, text::FETCH).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        this.with_active_window(window, cx, |t, w, cx| t.fetch(w, cx))
-                    },
-                )),
-            )
-            .child(
-                tool("pull", IconName::ArrowDownToLine, text::PULL).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        this.with_active_window(window, cx, |t, w, cx| t.ask_pull(w, cx))
-                    },
-                )),
-            )
-            .child(
-                tool("push", IconName::ArrowUpFromLine, text::PUSH).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        this.with_active_window(window, cx, |t, w, cx| t.ask_push(None, w, cx))
-                    },
-                )),
-            )
-            .child(
-                tool("branch", IconName::GitBranchPlus, text::NEW_BRANCH).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        this.with_active_window(window, cx, |t, w, cx| {
-                            t.ask_create_branch("HEAD".into(), w, cx)
-                        })
-                    },
-                )),
-            )
-            .child(
-                tool("stash", IconName::Archive, text::STASH).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        this.with_active_window(window, cx, |t, w, cx| t.ask_stash(w, cx))
-                    },
-                )),
-            )
-            .child(div().flex_1())
-            .child(
-                div().w(px(340.)).child(
-                    Input::new(&self.search)
-                        .small()
-                        .prefix(IconName::Search)
-                        .cleanable(true),
-                ),
-            )
-            .child(
-                Button::new("regex")
-                    .label(".*")
-                    .ghost()
-                    .small()
-                    .toggled(self.search_regex)
-                    .tooltip(text::SEARCH_REGEX)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.search_regex = !this.search_regex;
-                        let q = this.search.read(cx).value().to_string();
-                        let regex = this.search_regex;
-                        this.with_active(cx, |t, cx| t.set_search(q, regex, cx));
-                        cx.notify();
-                    })),
-            )
-            .when_some(matches, |d, n| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(hex(Palette::TEXT_DIM))
-                        .min_w(px(40.))
-                        .child(format!("{n} 件")),
-                )
-            })
-            .child(div().w(px(1.)).h(px(24.)).bg(hex(Palette::BORDER)))
-            .child(
-                icon_button("reload", IconName::RefreshCw, text::RELOAD)
-                    .disabled(!has_repo)
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.with_active(cx, |t, cx| t.reload(cx))),
-                    ),
-            )
-            .child(
-                icon_button("toggle-sidebar", IconName::PanelLeft, text::TOGGLE_SIDEBAR)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(true, cx))),
-            )
-            .child(
-                icon_button("toggle-detail", IconName::PanelRight, text::TOGGLE_DETAIL)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(false, cx))),
-            )
-            .child(
-                icon_button("settings", IconName::Settings, text::SETTINGS)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
             )
     }
 

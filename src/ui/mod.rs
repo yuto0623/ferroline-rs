@@ -81,14 +81,16 @@ pub fn run() {
         app::bind_keys(cx);
 
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+        // タイトルバーはアプリ側で描く（ツールバーと一体にする）
+        let base = gpui_kit::component::TitleBar::window_options();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
                 title: Some(text::APP_TITLE.into()),
-                ..Default::default()
+                ..gpui_kit::component::TitleBar::title_bar_options()
             }),
             window_min_size: Some(size(px(900.), px(560.))),
-            ..Default::default()
+            ..base
         };
         gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| app::FerrolineApp::new(window, cx))
