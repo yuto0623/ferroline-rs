@@ -1,0 +1,13 @@
+//! GPUI の画面。
+
+pub mod dialogs;
+pub mod theme;
+
+use gpui_kit::*;
+
+use crate::settings::Settings;
+
+/// アプリ全体で共有する設定。
+pub struct SettingsGlobal(pub Settings);
+
+impl Global for SettingsGlobal {}

@@ -4,4 +4,5 @@ pub mod git;
 pub mod graph;
 pub mod settings;
 pub mod text;
+pub mod ui;
 pub mod watch;

@@ -1,0 +1,316 @@
+//! 確認ダイアログ・入力ダイアログ・エラー表示（仕様書 5.5・6 章）。
+//!
+//! 取り返しのつかない操作では、対象の名前を見出しの下にはっきり出す。
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{Sizable as _, WindowExt as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::git::GitError;
+use crate::text;
+use crate::ui::theme::{Palette, hex};
+
+pub fn notify_error(window: &mut Window, cx: &mut App, message: &str) {
+    window.push_notification(Notification::error(message.to_string()), cx);
+}
+
+pub fn notify_success(window: &mut Window, cx: &mut App, message: &str) {
+    window.push_notification(Notification::success(message.to_string()), cx);
+}
+
+/// git のエラー文を、訳さずにそのまま見せる。
+pub fn show_git_error(window: &mut Window, cx: &mut App, title: &str, err: &GitError) {
+    let title: SharedString = title.to_string().into();
+    let command: SharedString = err.command.clone().into();
+    let message: SharedString = err.message.clone().into();
+    window.open_dialog(cx, move |dialog, _window, _cx| {
+        dialog
+            .title(title.clone())
+            .w(px(620.))
+            .child(
+                v_flex_gap()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(hex(Palette::TEXT_DIM))
+                            .font_family(MONO)
+                            .child(command.clone()),
+                    )
+                    .child(
+                        div()
+                            .id("git-error")
+                            .max_h(px(320.))
+                            .overflow_y_scroll()
+                            .p_2()
+                            .rounded_md()
+                            .bg(hex(Palette::BG))
+                            .font_family(MONO)
+                            .text_sm()
+                            .text_color(hex(Palette::DANGER))
+                            .child(message.clone()),
+                    ),
+            )
+            .footer(
+                h_flex_end().child(
+                    Button::new("close")
+                        .label(text::CLOSE)
+                        .primary()
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                ),
+            )
+    });
+}
+
+pub const MONO: &str = "Consolas";
+
+pub fn v_flex_gap() -> Div {
+    div().flex().flex_col().gap_2()
+}
+
+pub fn h_flex_end() -> Div {
+    div().flex().flex_row().justify_end().gap_2().w_full()
+}
+
+/// ダイアログの中の選択肢（チェックボックス）。
+#[derive(Clone)]
+pub struct Opt {
+    pub label: &'static str,
+    pub value: Rc<Cell<bool>>,
+}
+
+impl Opt {
+    pub fn new(label: &'static str, initial: bool) -> Opt {
+        Opt {
+            label,
+            value: Rc::new(Cell::new(initial)),
+        }
+    }
+    pub fn get(&self) -> bool {
+        self.value.get()
+    }
+}
+
+/// 入力欄。
+#[derive(Clone)]
+pub struct Field {
+    pub label: &'static str,
+    pub state: Entity<InputState>,
+}
+
+impl Field {
+    pub fn new(label: &'static str, initial: &str, window: &mut Window, cx: &mut App) -> Field {
+        let initial = initial.to_string();
+        let state = cx.new(|cx| InputState::new(window, cx).default_value(initial));
+        Field { label, state }
+    }
+    pub fn value(&self, cx: &App) -> String {
+        self.state.read(cx).value().trim().to_string()
+    }
+}
+
+/// 選択肢から 1 つ選ぶ（ラジオボタン相当）。
+#[derive(Clone)]
+pub struct Choice {
+    pub labels: Vec<&'static str>,
+    pub selected: Rc<Cell<usize>>,
+}
+
+impl Choice {
+    pub fn new(labels: Vec<&'static str>, initial: usize) -> Choice {
+        Choice {
+            labels,
+            selected: Rc::new(Cell::new(initial)),
+        }
+    }
+    pub fn get(&self) -> usize {
+        self.selected.get()
+    }
+}
+
+/// 確認ダイアログの中身。
+pub struct Confirm {
+    pub title: &'static str,
+    /// 何をするかの説明（対象の名前を含める）
+    pub message: String,
+    /// 対象の名前（大きく出す）。なくてもよい
+    pub target: Option<String>,
+    pub fields: Vec<Field>,
+    pub choice: Option<Choice>,
+    pub options: Vec<Opt>,
+    pub ok_label: &'static str,
+    pub danger: bool,
+}
+
+impl Confirm {
+    pub fn new(title: &'static str, message: impl Into<String>) -> Confirm {
+        Confirm {
+            title,
+            message: message.into(),
+            target: None,
+            fields: Vec::new(),
+            choice: None,
+            options: Vec::new(),
+            ok_label: text::OK,
+            danger: false,
+        }
+    }
+    pub fn target(mut self, t: impl Into<String>) -> Self {
+        self.target = Some(t.into());
+        self
+    }
+    pub fn field(mut self, f: Field) -> Self {
+        self.fields.push(f);
+        self
+    }
+    pub fn choice(mut self, c: Choice) -> Self {
+        self.choice = Some(c);
+        self
+    }
+    pub fn option(mut self, o: Opt) -> Self {
+        self.options.push(o);
+        self
+    }
+    pub fn ok(mut self, label: &'static str) -> Self {
+        self.ok_label = label;
+        self
+    }
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    /// ダイアログを開く。`on_ok` が false を返したら閉じない（入力の不足など）。
+    pub fn open(
+        self,
+        window: &mut Window,
+        cx: &mut App,
+        on_ok: impl Fn(&mut Window, &mut App) -> bool + 'static,
+    ) {
+        let this = Rc::new(self);
+        let on_ok = Rc::new(on_ok);
+        let first = Rc::new(Cell::new(true));
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let this = this.clone();
+            if first.replace(false) {
+                if let Some(f) = this.fields.first() {
+                    f.state.update(cx, |s, cx| s.focus(window, cx));
+                }
+            }
+            let mut body = v_flex_gap().gap_3().child(
+                div()
+                    .text_sm()
+                    .text_color(hex(Palette::TEXT))
+                    .child(this.message.clone()),
+            );
+            if let Some(t) = &this.target {
+                body = body.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded_md()
+                        .bg(hex(Palette::BG))
+                        .border_1()
+                        .border_color(hex(if this.danger { Palette::DANGER } else { Palette::BORDER }))
+                        .font_family(MONO)
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .child(t.clone()),
+                );
+            }
+            for f in &this.fields {
+                body = body.child(
+                    v_flex_gap()
+                        .gap_1()
+                        .child(div().text_xs().text_color(hex(Palette::TEXT_DIM)).child(f.label))
+                        .child(Input::new(&f.state)),
+                );
+            }
+            if let Some(c) = &this.choice {
+                let mut col = v_flex_gap().gap_1();
+                for (i, label) in c.labels.iter().enumerate() {
+                    let sel = c.selected.clone();
+                    let on = sel.get() == i;
+                    col = col.child(
+                        div()
+                            .id(("choice", i))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .when(on, |d| d.bg(hex(Palette::RAISED)))
+                            .hover(|s| s.bg(hex(Palette::RAISED)))
+                            .on_click(move |_, window, _| {
+                                sel.set(i);
+                                window.refresh();
+                            })
+                            .child(
+                                div()
+                                    .size(px(12.))
+                                    .rounded_full()
+                                    .border_2()
+                                    .border_color(hex(if on { Palette::ACCENT } else { Palette::TEXT_DIM }))
+                                    .when(on, |d| d.bg(hex(Palette::ACCENT))),
+                            )
+                            .child(div().text_sm().child(*label)),
+                    );
+                }
+                body = body.child(col);
+            }
+            for (i, o) in this.options.iter().enumerate() {
+                let v = o.value.clone();
+                body = body.child(
+                    Checkbox::new(("opt", i))
+                        .label(o.label)
+                        .checked(v.get())
+                        .on_click(move |checked, window, _| {
+                            v.set(*checked);
+                            window.refresh();
+                        }),
+                );
+            }
+            let ok = on_ok.clone();
+            let ok_button = Button::new("ok").label(this.ok_label).on_click(move |_, window, cx| {
+                if ok(window, cx) {
+                    window.close_dialog(cx);
+                }
+            });
+            let ok_button = if this.danger {
+                ok_button.danger()
+            } else {
+                ok_button.primary()
+            };
+            let ok2 = on_ok.clone();
+            dialog
+                .title(this.title)
+                .w(px(480.))
+                .on_ok(move |_, window, cx| ok2(window, cx))
+                .child(body)
+                .footer(
+                    h_flex_end()
+                        .child(
+                            Button::new("cancel")
+                                .label(text::CANCEL)
+                                .ghost()
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(ok_button),
+                )
+        });
+    }
+}
+
+/// 小さなアイコン付きボタン。
+pub fn icon_button(id: impl Into<ElementId>, icon: impl Into<gpui_kit::component::Icon>, tooltip: &'static str) -> Button {
+    Button::new(id).icon(icon).ghost().small().tooltip(tooltip)
+}
