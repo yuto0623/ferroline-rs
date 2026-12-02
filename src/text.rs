@@ -1,0 +1,343 @@
+//! 画面の文言をまとめた場所（仕様書 3.2）。
+//!
+//! git の用語はカタカナにし、ブランチ名・ファイル名などの git の中の名前は訳さない。
+//! git が返すエラー文は訳さずにそのまま見せ、ここでは見出しだけを用意する。
+
+use chrono::{Local, TimeZone};
+
+pub const APP_NAME: &str = "Ferroline";
+pub const APP_TITLE: &str = "Ferroline for Git";
+
+// ---- ツールバー ----
+pub const FETCH: &str = "フェッチ";
+pub const PULL: &str = "プル";
+pub const PUSH: &str = "プッシュ";
+pub const NEW_BRANCH: &str = "新規ブランチ";
+pub const STASH: &str = "スタッシュ";
+pub const SEARCH_PLACEHOLDER: &str = "検索（メッセージ・作者・ハッシュ・ブランチ名）";
+pub const SEARCH_REGEX: &str = "正規表現";
+pub const SETTINGS: &str = "設定";
+pub const RELOAD: &str = "再読み込み";
+pub const OPEN_REPO: &str = "リポジトリを開く";
+pub const TOGGLE_SIDEBAR: &str = "サイドバーを表示/非表示";
+pub const TOGGLE_DETAIL: &str = "右パネルを表示/非表示";
+
+// ---- タブ ----
+pub const CLOSE_TAB: &str = "タブを閉じる";
+pub const CLOSE_OTHER_TABS: &str = "ほかのタブを閉じる";
+pub const SHOW_IN_EXPLORER: &str = "エクスプローラーで開く";
+pub const RECENT_REPOS: &str = "最近のリポジトリ";
+pub const NO_REPO_TITLE: &str = "リポジトリが開かれていません";
+pub const NO_REPO_HINT: &str = "フォルダを選んで、Git のリポジトリを追加してください。";
+pub const REMOVE_FROM_RECENT: &str = "一覧から外す";
+
+// ---- サイドバー ----
+pub const LOCAL: &str = "ローカル";
+pub const REMOTE: &str = "リモート";
+pub const TAGS: &str = "タグ";
+pub const STASHES: &str = "スタッシュ";
+
+// ---- コミット一覧 ----
+pub const UNCOMMITTED: &str = "未コミットの変更";
+pub const COL_LABELS: &str = "ブランチ / タグ";
+pub const COL_GRAPH: &str = "グラフ";
+pub const COL_MESSAGE: &str = "メッセージ";
+pub const COL_AUTHOR: &str = "作者";
+pub const COL_DATE: &str = "日時";
+pub const COL_HASH: &str = "ハッシュ";
+pub const LOADING: &str = "読み込み中…";
+pub const LOAD_MORE: &str = "続きを読み込む";
+pub const NO_COMMITS: &str = "コミットがまだありません";
+
+// ---- 右パネル ----
+pub const AUTHOR: &str = "作者";
+pub const COMMITTER: &str = "コミッター";
+pub const DATE: &str = "日時";
+pub const PARENTS: &str = "親";
+pub const CHANGED_FILES: &str = "変更ファイル";
+pub const TREE_VIEW: &str = "ツリー";
+pub const LIST_VIEW: &str = "リスト";
+pub const STAGED: &str = "ステージ済み";
+pub const UNSTAGED: &str = "未ステージ";
+pub const STAGE: &str = "ステージ";
+pub const UNSTAGE: &str = "取り消し";
+pub const STAGE_ALL: &str = "すべてステージ";
+pub const UNSTAGE_ALL: &str = "すべて取り消し";
+pub const DISCARD: &str = "変更を破棄";
+pub const DISCARD_ALL: &str = "すべての変更を破棄";
+pub const COMMIT: &str = "コミット";
+pub const AMEND: &str = "直前のコミットを修正（amend）";
+pub const COMMIT_MESSAGE_PLACEHOLDER: &str = "コミットメッセージ（1 行目が件名）";
+pub const NO_CHANGES: &str = "変更はありません";
+pub const SELECT_COMMIT: &str = "コミットを選ぶと詳細が出ます";
+pub const COMPARING: &str = "比較";
+pub const EXPORT_FILES: &str = "変更ファイルを書き出す";
+pub const FILE_HISTORY: &str = "このファイルの履歴";
+pub const OPEN_PR: &str = "プルリクエストを作る（GitHub）";
+pub const COPY_PATH: &str = "パスをコピー";
+pub const REPO_AUTHOR: &str = "このリポジトリの作者を設定…";
+pub const TITLE_REPO_AUTHOR: &str = "このリポジトリの作者";
+pub const REPO_AUTHOR_HINT: &str = "このリポジトリのコミットに使う名前とメールアドレスです（git config --local）。空にすると全体の設定に戻ります。";
+pub const AUTHOR_NAME: &str = "名前（user.name）";
+pub const AUTHOR_EMAIL: &str = "メールアドレス（user.email）";
+pub fn file_history_title(path: &str) -> String {
+    format!("ファイルの履歴: {path}")
+}
+pub const NOT_IN_LIST: &str = "（一覧に読み込まれていないコミット）";
+pub const COPY_HASH: &str = "ハッシュをコピー";
+pub const COPY_MESSAGE: &str = "メッセージをコピー";
+
+// ---- 差分ビュー ----
+pub const SIDE_BY_SIDE: &str = "左右に並べる";
+pub const INLINE: &str = "1 列にまとめる";
+pub const BINARY_FILE: &str = "バイナリファイルのため差分を表示できません";
+pub const NO_DIFF: &str = "差分はありません";
+pub const STAGE_HUNK: &str = "この部分をステージ";
+pub const UNSTAGE_HUNK: &str = "この部分を取り消し";
+pub const CLOSE: &str = "閉じる";
+
+// ---- 進行中の操作 ----
+pub const MERGE_IN_PROGRESS: &str = "マージの途中です。コンフリクトを解決してコミットするか、中止してください。";
+pub const REBASE_IN_PROGRESS: &str = "リベースの途中です。コンフリクトを解決して続けるか、中止してください。";
+pub const CHERRY_PICK_IN_PROGRESS: &str = "チェリーピックの途中です。";
+pub const REVERT_IN_PROGRESS: &str = "リバートの途中です。";
+pub const ABORT: &str = "中止";
+pub const CONTINUE_REBASE: &str = "リベースを続ける";
+
+// ---- 右クリックメニュー: コミット ----
+pub const CHECKOUT_COMMIT: &str = "このコミットをチェックアウト（detached）";
+pub const CREATE_BRANCH_HERE: &str = "ここからブランチを作成…";
+pub const CREATE_TAG_HERE: &str = "ここにタグを作成…";
+pub const CHERRY_PICK: &str = "チェリーピック";
+pub const REVERT: &str = "リバート";
+pub const RESET_TO_HERE: &str = "現在のブランチをここへリセット…";
+pub const COMPARE_WITH_SELECTED: &str = "選択中のコミットと比較";
+
+// ---- 右クリックメニュー: ブランチ ----
+pub const CHECKOUT: &str = "チェックアウト";
+pub const RENAME_BRANCH: &str = "名前を変更…";
+pub const DELETE_BRANCH: &str = "ブランチを削除…";
+pub const DELETE_REMOTE_BRANCH: &str = "リモートブランチを削除…";
+pub const CHECKOUT_REMOTE: &str = "ローカルブランチを作ってチェックアウト…";
+pub const PUSH_TAG: &str = "タグをプッシュ";
+pub const DELETE_TAG: &str = "タグを削除…";
+pub const STASH_APPLY: &str = "適用";
+pub const STASH_POP: &str = "取り出し（適用して削除）";
+pub const STASH_DROP: &str = "削除…";
+
+pub fn merge_into_current(name: &str, current: &str) -> String {
+    format!("{name} を {current} にマージ…")
+}
+pub fn rebase_current_onto(current: &str, name: &str) -> String {
+    format!("{current} を {name} の上にリベース…")
+}
+
+// ---- ダイアログ ----
+pub const OK: &str = "実行";
+pub const CANCEL: &str = "キャンセル";
+pub const BRANCH_NAME: &str = "ブランチ名";
+pub const TAG_NAME: &str = "タグ名";
+pub const TAG_MESSAGE: &str = "注釈（空なら軽量タグ）";
+pub const CHECKOUT_AFTER_CREATE: &str = "作成後にチェックアウトする";
+pub const FORCE_DELETE: &str = "マージされていなくても削除する";
+pub const NO_FF: &str = "fast-forward しない（必ずマージコミットを作る）";
+pub const SQUASH: &str = "squash（1 つにまとめてステージする）";
+pub const SET_UPSTREAM: &str = "upstream に設定する";
+pub const FORCE_WITH_LEASE: &str = "強制プッシュ（force-with-lease）";
+pub const PULL_REBASE: &str = "リベースで取り込む";
+pub const INCLUDE_UNTRACKED: &str = "未追跡のファイルも含める";
+pub const STASH_MESSAGE: &str = "スタッシュのメッセージ（省略可）";
+pub const RESET_SOFT: &str = "soft（変更をステージ済みで残す）";
+pub const RESET_MIXED: &str = "mixed（変更を未ステージで残す）";
+pub const RESET_HARD: &str = "hard（変更をすべて捨てる）";
+pub const REMOTE_NAME: &str = "リモート";
+
+pub fn confirm_delete_branch(name: &str) -> String {
+    format!("ブランチ「{name}」を削除します。")
+}
+pub fn confirm_delete_remote_branch(name: &str) -> String {
+    format!("リモートブランチ「{name}」をリモートから削除します。元に戻せません。")
+}
+pub fn confirm_delete_tag(name: &str) -> String {
+    format!("タグ「{name}」を削除します。")
+}
+pub fn confirm_drop_stash(sel: &str) -> String {
+    format!("スタッシュ「{sel}」を削除します。元に戻せません。")
+}
+pub fn confirm_discard(paths: &[String]) -> String {
+    if paths.len() == 1 {
+        format!("「{}」の変更を破棄します。元に戻せません。", paths[0])
+    } else {
+        format!("{} 個のファイルの変更を破棄します。元に戻せません。", paths.len())
+    }
+}
+pub fn confirm_reset(branch: &str, hash: &str) -> String {
+    format!("ブランチ「{branch}」を {hash} へリセットします。")
+}
+pub fn confirm_checkout(name: &str) -> String {
+    format!("「{name}」をチェックアウトします。")
+}
+pub fn confirm_cherry_pick(hash: &str) -> String {
+    format!("コミット {hash} を現在のブランチにチェリーピックします。")
+}
+pub fn confirm_revert(hash: &str) -> String {
+    format!("コミット {hash} を打ち消すコミットを作ります。")
+}
+pub fn confirm_merge(name: &str, current: &str) -> String {
+    format!("「{name}」を「{current}」にマージします。")
+}
+pub fn confirm_rebase(current: &str, name: &str) -> String {
+    format!("「{current}」を「{name}」の上にリベースします。")
+}
+pub fn confirm_push(branch: &str, remote: &str) -> String {
+    format!("「{branch}」を {remote} へプッシュします。")
+}
+pub fn confirm_force_push(branch: &str) -> String {
+    format!("「{branch}」を強制プッシュします。リモートのコミットが失われることがあります。")
+}
+pub fn confirm_pull(branch: &str) -> String {
+    format!("「{branch}」に upstream の変更を取り込みます。")
+}
+pub fn confirm_export(n: usize) -> String {
+    format!("{n} 個のファイルを、フォルダ構成を保ったまま書き出します。")
+}
+pub const TITLE_CREATE_BRANCH: &str = "ブランチを作成";
+pub const TITLE_RENAME_BRANCH: &str = "ブランチの名前を変更";
+pub const TITLE_DELETE_BRANCH: &str = "ブランチを削除";
+pub const TITLE_CHECKOUT: &str = "チェックアウト";
+pub const TITLE_MERGE: &str = "マージ";
+pub const TITLE_REBASE: &str = "リベース";
+pub const TITLE_PUSH: &str = "プッシュ";
+pub const TITLE_PULL: &str = "プル";
+pub const TITLE_CREATE_TAG: &str = "タグを作成";
+pub const TITLE_DELETE_TAG: &str = "タグを削除";
+pub const TITLE_STASH: &str = "スタッシュを作成";
+pub const TITLE_DROP_STASH: &str = "スタッシュを削除";
+pub const TITLE_DISCARD: &str = "変更を破棄";
+pub const TITLE_RESET: &str = "リセット";
+pub const TITLE_CHERRY_PICK: &str = "チェリーピック";
+pub const TITLE_REVERT: &str = "リバート";
+pub const TITLE_EXPORT: &str = "変更ファイルを書き出す";
+pub const TITLE_ERROR: &str = "エラー";
+
+// ---- 失敗・完了の見出し ----
+pub fn failed(what: &str) -> String {
+    format!("{what}に失敗しました")
+}
+pub fn exported(n: usize, dest: &str) -> String {
+    format!("{n} 個のファイルを {dest} に書き出しました")
+}
+pub const OPEN_REPO_FAILED: &str = "リポジトリを開けませんでした";
+pub const LOAD_FAILED: &str = "読み込み";
+pub const BUSY: &str = "ほかの git 操作の実行中です";
+pub const BRANCH_NAME_EMPTY: &str = "名前を入れてください";
+pub const COMMIT_MESSAGE_EMPTY: &str = "コミットメッセージを入れてください";
+pub const NOTHING_STAGED: &str = "ステージ済みの変更がありません";
+pub const DETACHED_HEAD: &str = "（detached HEAD）";
+pub const NO_UPSTREAM_REMOTE: &str = "リモートが登録されていません";
+pub const GIT_NOT_FOUND: &str = "git コマンドが見つかりません。Git をインストールしてください。";
+pub fn git_too_old(v: (u32, u32, u32)) -> String {
+    format!(
+        "git {}.{}.{} は古いため、一部の操作が動かない可能性があります（2.30 以上を推奨）。",
+        v.0, v.1, v.2
+    )
+}
+
+// ---- 進行状況 ----
+pub fn running(what: &str) -> String {
+    format!("{what}を実行中…")
+}
+
+// ---- 設定画面 ----
+pub const SETTINGS_TITLE: &str = "設定";
+pub const SETTING_ROW_HEIGHT: &str = "行の高さ（px）";
+pub const SETTING_DATE_RELATIVE: &str = "日時を相対表示にする（「3 時間前」）";
+pub const SETTING_DATE_ORDER: &str = "日付順に並べる（オフならトポロジカル順）";
+pub const SETTING_PAGE_SIZE: &str = "一度に読み込むコミット数";
+pub const SETTING_SHOW_REMOTES: &str = "リモートブランチをグラフに出す";
+pub const SETTING_FILE: &str = "設定ファイル";
+
+// ---- 日時 ----
+
+/// `2026/12/02 10:09` の形にする。
+pub fn format_date(unix: i64) -> String {
+    match Local.timestamp_opt(unix, 0).single() {
+        Some(t) => t.format("%Y/%m/%d %H:%M").to_string(),
+        None => String::new(),
+    }
+}
+
+/// 「3 時間前」の形にする。`now` は UNIX 時刻（秒）。
+pub fn format_relative(unix: i64, now: i64) -> String {
+    let d = (now - unix).max(0);
+    const MIN: i64 = 60;
+    const HOUR: i64 = 60 * MIN;
+    const DAY: i64 = 24 * HOUR;
+    if d < MIN {
+        "たった今".to_string()
+    } else if d < HOUR {
+        format!("{} 分前", d / MIN)
+    } else if d < DAY {
+        format!("{} 時間前", d / HOUR)
+    } else if d < 30 * DAY {
+        format!("{} 日前", d / DAY)
+    } else if d < 365 * DAY {
+        format!("{} か月前", d / (30 * DAY))
+    } else {
+        format!("{} 年前", d / (365 * DAY))
+    }
+}
+
+pub fn now_unix() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+/// 作者名から頭文字を作る（アバターの代わり）。
+pub fn initials(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let mut s = String::new();
+    match words.len() {
+        0 => s.push('?'),
+        1 => {
+            let w = words[0];
+            let mut chars = w.chars();
+            if let Some(c) = chars.next() {
+                s.extend(c.to_uppercase());
+                // ASCII の名前は 2 文字、日本語などは 1 文字
+                if c.is_ascii_alphabetic() {
+                    if let Some(c2) = chars.next() {
+                        s.extend(c2.to_lowercase());
+                    }
+                }
+            }
+        }
+        _ => {
+            for w in [words[0], words[words.len() - 1]] {
+                if let Some(c) = w.chars().next() {
+                    s.extend(c.to_uppercase());
+                }
+            }
+        }
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_dates() {
+        assert_eq!(format_relative(1000, 1010), "たった今");
+        assert_eq!(format_relative(0, 3 * 3600 + 5), "3 時間前");
+        assert_eq!(format_relative(0, 2 * 86400), "2 日前");
+    }
+
+    #[test]
+    fn initials_from_names() {
+        assert_eq!(initials("Jane Doe"), "JD");
+        assert_eq!(initials("Tester"), "Te");
+        assert_eq!(initials("山田"), "山");
+        assert_eq!(initials(""), "?");
+    }
+}
