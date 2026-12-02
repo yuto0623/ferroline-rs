@@ -78,7 +78,8 @@ pub fn lane_x(lane: usize) -> f32 {
 
 impl RepoView {
     pub fn graph_width(&self) -> f32 {
-        let lanes = self.graph.max_width.clamp(1, MAX_LANES_SHOWN);
+        // 見出しが折り返さないよう、レーン 2 本分は確保する
+        let lanes = self.graph.max_width.clamp(2, MAX_LANES_SHOWN);
         GRAPH_PAD * 2.0 + lanes as f32 * LANE_W
     }
 
