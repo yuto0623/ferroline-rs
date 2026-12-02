@@ -194,8 +194,15 @@ impl RepoView {
             DisplayRow::Commit(i) => text::initials(&self.commits[i].author_name),
             DisplayRow::Uncommitted => String::new(),
         };
+        let avatar = match kind {
+            DisplayRow::Commit(i) if !is_merge_row(&self.commits[i]) => {
+                let c = &self.commits[i];
+                crate::ui::avatars::lookup(&c.author_email, &c.hash, self.github.as_ref(), cx)
+            }
+            _ => None,
+        };
         let has_labels = !labels.is_empty();
-        let graph_cell = render_graph_cell(grow, row_h, graph_w, band_alpha, has_labels, uncommitted, is_merge, initials);
+        let graph_cell = render_graph_cell(grow, row_h, graph_w, band_alpha, has_labels, uncommitted, is_merge, initials, avatar);
 
         // ---- 文字の列 ----
         let date_format = self.settings(cx).commit_list.date_format;
@@ -397,6 +404,10 @@ impl RepoView {
     }
 }
 
+fn is_merge_row(c: &crate::git::Commit) -> bool {
+    c.parents.len() > 1
+}
+
 fn cell(w: f32, s: SharedString) -> Div {
     div()
         .w(px(w))
@@ -436,6 +447,7 @@ fn render_graph_cell(
     uncommitted: bool,
     is_merge: bool,
     initials: String,
+    avatar: Option<std::path::PathBuf>,
 ) -> Div {
     let lane = grow.lane.min(MAX_LANES_SHOWN - 1);
     let color = grow.color;
@@ -499,13 +511,21 @@ fn render_graph_cell(
         })
         .when(is_merge && !uncommitted, |d| d.bg(lane_color(color)))
         .when(show_initials, |d| {
-            d.border_2()
-                .border_color(lane_color(color))
-                .bg(hex(0x20242c))
-                .text_size(px(9.5))
-                .font_weight(FontWeight::BOLD)
-                .text_color(lane_color(color))
-                .child(initials)
+            let d = d.border_2().border_color(lane_color(color)).bg(hex(0x20242c));
+            match avatar {
+                // アイコンはレーン色の輪の内側に丸く切り抜いて出す
+                Some(path) => d.overflow_hidden().child(
+                    img(path)
+                        .size(px(diam - 4.0))
+                        .rounded_full()
+                        .object_fit(ObjectFit::Cover),
+                ),
+                None => d
+                    .text_size(px(9.5))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(lane_color(color))
+                    .child(initials),
+            }
         });
 
     div()

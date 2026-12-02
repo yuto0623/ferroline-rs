@@ -68,6 +68,8 @@ pub struct RepoView {
     pub refs: Refs,
     pub status: Status,
     pub in_progress: Option<InProgress>,
+    /// リモートが GitHub ならそのリポジトリ（アイコンの取得に使う）
+    pub github: Option<crate::avatar::GitHubRepo>,
     pub limit: usize,
     pub has_more: bool,
     pub loaded_once: bool,
@@ -119,6 +121,7 @@ struct Loaded {
     refs: Refs,
     status: Status,
     in_progress: Option<InProgress>,
+    github: Option<crate::avatar::GitHubRepo>,
 }
 
 pub enum RepoViewEvent {
@@ -146,6 +149,7 @@ impl RepoView {
             refs: Refs::default(),
             status: Status::default(),
             in_progress: None,
+            github: None,
             limit: settings.commit_list.page_size.max(100),
             has_more: false,
             loaded_once: false,
@@ -294,6 +298,7 @@ impl RepoView {
         self.refs = l.refs;
         self.status = l.status;
         self.in_progress = l.in_progress;
+        self.github = l.github;
         self.rebuild_rows();
         self.update_matches();
 
@@ -719,11 +724,19 @@ fn load_all(repo: &Repo, limit: usize, order: Order, remotes: bool) -> GitResult
     let refs = repo.refs()?;
     let commits = repo.log_with(limit, order, remotes)?;
     let status = repo.status()?;
+    // origin を優先して、GitHub のリモートを探す
+    let mut remotes = refs.remotes.clone();
+    remotes.sort_by_key(|r| r != "origin");
+    let github = remotes.iter().find_map(|r| {
+        let url = repo.remote_url(r).ok()??;
+        crate::avatar::GitHubRepo::from_page_url(&crate::git::ops::github_repo_url(&url)?)
+    });
     Ok(Loaded {
         commits,
         refs,
         status,
         in_progress: repo.in_progress(),
+        github,
     })
 }
 

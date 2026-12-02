@@ -1,6 +1,7 @@
 //! GPUI の画面。
 
 pub mod app;
+pub mod avatars;
 pub mod commit_list;
 pub mod details;
 pub mod dialogs;
@@ -76,6 +77,7 @@ pub fn run() {
         gpui_kit::init(cx);
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
         cx.set_global(SettingsGlobal(Settings::load()));
+        avatars::AvatarStore::init(cx);
         app::bind_keys(cx);
 
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
