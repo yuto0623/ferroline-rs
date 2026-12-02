@@ -633,7 +633,6 @@ impl FerrolineApp {
             .child(
                 div()
                     .id("toolbar")
-                    .window_control_area(WindowControlArea::Drag)
                     .flex()
                     .flex_row()
                     .items_center()
@@ -644,12 +643,16 @@ impl FerrolineApp {
                     .pl_2()
                     .pr_2()
                     .child(
+                        // リポジトリ名のあたりもつかんで動かせる
                         div()
+                            .id("drag-left")
+                            .window_control_area(WindowControlArea::Drag)
                             .flex()
                             .flex_row()
                             .items_center()
                             .gap_2()
                             .px_2()
+                            .h_full()
                             .min_w(px(160.))
                             .child(
                                 div()
@@ -722,7 +725,15 @@ impl FerrolineApp {
                             },
                         )),
                     )
-                    .child(div().flex_1())
+                    // ボタンの間の空きをつかんでウィンドウを動かす。
+                    // （ボタンの上まで掴む範囲にすると、Windows がクリックを奪ってボタンが押せなくなる）
+                    .child(
+                        div()
+                            .id("drag-middle")
+                            .window_control_area(WindowControlArea::Drag)
+                            .flex_1()
+                            .h_full(),
+                    )
                     .child(
                         div().w(px(340.)).child(
                             Input::new(&self.search)
