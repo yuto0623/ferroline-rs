@@ -1,0 +1,594 @@
+//! リポジトリに対する読み取り・書き込みの操作。
+
+use std::path::Path;
+
+use super::diff::{FileDiff, parse_diff};
+use super::parse::{self, Commit, CommitDetail, FileChange, Refs, Status};
+use super::{GitError, GitResult, Repo};
+
+/// コミットの並べ方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Order {
+    /// トポロジカル順（子が親より上）
+    #[default]
+    Topo,
+    /// 日付順（ただし子は親より上）
+    Date,
+}
+
+/// 差分を出す対象。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum DiffTarget {
+    /// コミットとその第 1 親の差
+    Commit { hash: String, parent: Option<String> },
+    /// 2 つのコミットの差
+    Range { from: String, to: String },
+    /// ステージ済み（HEAD とインデックスの差）
+    Staged,
+    /// 未ステージ（インデックスと作業ツリーの差）
+    Unstaged,
+    /// まだ追跡されていないファイル
+    Untracked,
+}
+
+/// マージの方法。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MergeOptions {
+    pub no_ff: bool,
+    pub squash: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PushOptions {
+    pub remote: String,
+    pub branch: String,
+    pub set_upstream: bool,
+    pub force_with_lease: bool,
+}
+
+/// リセットの種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetMode {
+    Soft,
+    Mixed,
+    Hard,
+}
+
+impl ResetMode {
+    fn flag(self) -> &'static str {
+        match self {
+            ResetMode::Soft => "--soft",
+            ResetMode::Mixed => "--mixed",
+            ResetMode::Hard => "--hard",
+        }
+    }
+}
+
+impl Repo {
+    // ---- 読み取り ----
+
+    /// すべてのブランチ・タグ・リモートブランチ・HEAD から辿れるコミットを、最大 `limit` 件読む。
+    pub fn log(&self, limit: usize, order: Order) -> GitResult<Vec<Commit>> {
+        self.log_with(limit, order, true)
+    }
+
+    /// `include_remotes` が false ならリモートブランチだけから辿れるコミットは含めない。
+    pub fn log_with(&self, limit: usize, order: Order, include_remotes: bool) -> GitResult<Vec<Commit>> {
+        let has_head = self.has_head()?;
+        if !has_head && self.run(["for-each-ref", "--count=1"])?.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut args: Vec<String> = vec![
+            "log".into(),
+            parse::LOG_FORMAT.into(),
+            format!("--max-count={limit}"),
+            match order {
+                Order::Topo => "--topo-order".into(),
+                Order::Date => "--date-order".into(),
+            },
+            "--branches".into(),
+            "--tags".into(),
+        ];
+        if include_remotes {
+            args.push("--remotes".into());
+        }
+        if has_head {
+            args.push("HEAD".into());
+        }
+        args.push("--".into());
+        Ok(parse::parse_log(&self.run(&args)?))
+    }
+
+    /// 特定のファイルを変えたコミットの一覧（名前変更をたどる）。
+    pub fn file_log(&self, path: &str, limit: usize) -> GitResult<Vec<Commit>> {
+        let out = self.run([
+            "log",
+            parse::LOG_FORMAT,
+            &format!("--max-count={limit}"),
+            "--follow",
+            "--",
+            path,
+        ])?;
+        Ok(parse::parse_log(&out))
+    }
+
+    pub fn has_head(&self) -> GitResult<bool> {
+        Ok(self.run_raw(["rev-parse", "--verify", "-q", "HEAD"])?.status == 0)
+    }
+
+    pub fn remotes(&self) -> GitResult<Vec<String>> {
+        Ok(self
+            .run(["remote"])?
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect())
+    }
+
+    /// ブランチ・タグ・スタッシュ・HEAD をまとめて読む。
+    pub fn refs(&self) -> GitResult<Refs> {
+        let remotes = self.remotes()?;
+        let out = self.run(["for-each-ref", parse::REF_FORMAT])?;
+        let labels = parse::parse_refs(&out, &remotes);
+        let head_out = self.run_raw(["rev-parse", "--verify", "-q", "HEAD"])?;
+        let head = (head_out.status == 0).then(|| head_out.stdout.trim().to_string());
+        let branch_out = self.run_raw(["symbolic-ref", "-q", "--short", "HEAD"])?;
+        let head_branch = (branch_out.status == 0).then(|| branch_out.stdout.trim().to_string());
+        let stashes = if head.is_some() {
+            let out = self.run_raw(["stash", "list", parse::STASH_FORMAT])?;
+            parse::parse_stashes(&out.stdout)
+        } else {
+            Vec::new()
+        };
+        let mut refs = Refs {
+            head,
+            head_branch,
+            labels,
+            stashes,
+            remotes,
+            ..Default::default()
+        };
+        for (i, l) in refs.labels.iter().enumerate() {
+            refs.by_commit.entry(l.target.clone()).or_default().push(i);
+        }
+        Ok(refs)
+    }
+
+    pub fn status(&self) -> GitResult<Status> {
+        let out = self.run(["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
+        Ok(parse::parse_status(&out))
+    }
+
+    /// コミットの詳細と、第 1 親との間の変更ファイル。
+    pub fn commit_detail(&self, hash: &str) -> GitResult<CommitDetail> {
+        let out = self.run(["show", "-s", parse::DETAIL_FORMAT, hash, "--"])?;
+        let mut detail = parse::parse_detail(&out).ok_or_else(|| GitError {
+            command: format!("git show {hash}"),
+            message: "unexpected output".into(),
+        })?;
+        detail.files = self.changed_files(detail.parents.first().map(String::as_str), hash)?;
+        Ok(detail)
+    }
+
+    /// `from` から `to` までに変わったファイル。`from` が None なら最初のコミットとして扱う。
+    pub fn changed_files(&self, from: Option<&str>, to: &str) -> GitResult<Vec<FileChange>> {
+        let out = match from {
+            Some(from) => self.run(["diff-tree", "-r", "-z", "-M", "--name-status", from, to])?,
+            None => self.run(["diff-tree", "-r", "-z", "-M", "--name-status", "--root", to])?,
+        };
+        let mut files = parse::parse_name_status(&out);
+        // --root の場合、先頭にコミット ID の行が来ることがあるので除く
+        files.retain(|f| !f.path.is_empty());
+        Ok(files)
+    }
+
+    /// 1 ファイルの差分。
+    pub fn diff_file(&self, target: &DiffTarget, path: &str, old_path: Option<&str>) -> GitResult<FileDiff> {
+        let mut paths: Vec<&str> = vec![path];
+        if let Some(o) = old_path {
+            paths.push(o);
+        }
+        let out = match target {
+            DiffTarget::Commit { hash, parent } => {
+                let mut args = vec!["diff", "-M", "--no-ext-diff"];
+                let empty;
+                match parent {
+                    Some(p) => args.push(p),
+                    None => {
+                        empty = self.empty_tree()?;
+                        args.push(&empty);
+                    }
+                }
+                args.push(hash);
+                args.push("--");
+                args.extend(&paths);
+                self.run(args)?
+            }
+            DiffTarget::Range { from, to } => {
+                let mut args = vec!["diff", "-M", "--no-ext-diff", from, to, "--"];
+                args.extend(&paths);
+                self.run(args)?
+            }
+            DiffTarget::Staged => {
+                let mut args = vec!["diff", "-M", "--no-ext-diff", "--cached", "--"];
+                args.extend(&paths);
+                self.run(args)?
+            }
+            DiffTarget::Unstaged => self.run(["diff", "--no-ext-diff", "--", path])?,
+            DiffTarget::Untracked => {
+                // 差分があると終了コード 1 になるので、結果を直接見る
+                let out = self.run_raw(["diff", "--no-ext-diff", "--no-index", "--", "/dev/null", path])?;
+                if out.status > 1 {
+                    return Err(GitError {
+                        command: format!("git diff --no-index -- /dev/null {path}"),
+                        message: out.stderr,
+                    });
+                }
+                out.stdout
+            }
+        };
+        Ok(parse_diff(&out))
+    }
+
+    fn empty_tree(&self) -> GitResult<String> {
+        Ok(self
+            .run_with_input(["hash-object", "-t", "tree", "--stdin"], Some(""))?
+            .trim()
+            .to_string())
+    }
+
+    /// あるコミットの時点のファイルの中身。
+    pub fn file_at(&self, rev: &str, path: &str) -> GitResult<Vec<u8>> {
+        self.run_bytes(["cat-file", "blob", &format!("{rev}:{path}")])
+    }
+
+    /// 変更ファイルを、フォルダ構成を保ったまま `dest` に書き出す（削除されたファイルは除く）。
+    pub fn export_files(&self, rev: &str, files: &[FileChange], dest: &Path) -> GitResult<usize> {
+        let mut n = 0;
+        for f in files {
+            if f.kind == parse::ChangeKind::Deleted {
+                continue;
+            }
+            let data = self.file_at(rev, &f.path)?;
+            let target = dest.join(f.path.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let io_err = |e: std::io::Error| GitError {
+                command: format!("write {}", target.display()),
+                message: e.to_string(),
+            };
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(io_err)?;
+            }
+            std::fs::write(&target, data).map_err(io_err)?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    pub fn config_get(&self, key: &str) -> GitResult<Option<String>> {
+        let out = self.run_raw(["config", "--get", key])?;
+        Ok((out.status == 0).then(|| out.stdout.trim().to_string()))
+    }
+
+    /// このリポジトリだけの設定（`git config --local`）を読む。
+    pub fn config_get_local(&self, key: &str) -> GitResult<Option<String>> {
+        let out = self.run_raw(["config", "--local", "--get", key])?;
+        Ok((out.status == 0).then(|| out.stdout.trim().to_string()))
+    }
+
+    /// このリポジトリだけの設定を書く。`value` が空なら消す。
+    pub fn config_set_local(&self, key: &str, value: &str) -> GitResult<()> {
+        if value.is_empty() {
+            let out = self.run_raw(["config", "--local", "--unset", key])?;
+            // 5 = もともと設定がない
+            if out.status == 0 || out.status == 5 {
+                return Ok(());
+            }
+            return Err(GitError {
+                command: format!("git config --local --unset {key}"),
+                message: out.stderr.trim().to_string(),
+            });
+        }
+        self.run(["config", "--local", key, value]).map(drop)
+    }
+
+    pub fn remote_url(&self, remote: &str) -> GitResult<Option<String>> {
+        self.config_get(&format!("remote.{remote}.url"))
+    }
+
+    // ---- ステージングとコミット ----
+
+    pub fn stage(&self, paths: &[&str]) -> GitResult<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let mut args = vec!["add", "-A", "--"];
+        args.extend(paths);
+        self.run(args).map(drop)
+    }
+
+    pub fn stage_all(&self) -> GitResult<()> {
+        self.run(["add", "-A"]).map(drop)
+    }
+
+    pub fn unstage(&self, paths: &[&str]) -> GitResult<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let mut args = if self.has_head()? {
+            vec!["reset", "-q", "HEAD", "--"]
+        } else {
+            vec!["rm", "--cached", "-r", "-q", "--"]
+        };
+        args.extend(paths);
+        self.run(args).map(drop)
+    }
+
+    pub fn unstage_all(&self) -> GitResult<()> {
+        if self.has_head()? {
+            self.run(["reset", "-q", "HEAD"]).map(drop)
+        } else {
+            self.run(["rm", "--cached", "-r", "-q", "."]).map(drop)
+        }
+    }
+
+    /// hunk 単位でステージする（`reverse` なら取り消し）。
+    pub fn apply_patch_cached(&self, patch: &str, reverse: bool) -> GitResult<()> {
+        let mut args = vec!["apply", "--cached", "--recount", "--whitespace=nowarn"];
+        if reverse {
+            args.push("--reverse");
+        }
+        args.push("-");
+        self.run_with_input(args, Some(patch)).map(drop)
+    }
+
+    /// 作業ツリーの変更を破棄する。`untracked` は未追跡ファイル（削除される）。
+    pub fn discard(&self, tracked: &[&str], untracked: &[&str]) -> GitResult<()> {
+        if !tracked.is_empty() {
+            let mut args = vec!["checkout", "--"];
+            args.extend(tracked);
+            self.run(args)?;
+        }
+        if !untracked.is_empty() {
+            let mut args = vec!["clean", "-f", "-q", "--"];
+            args.extend(untracked);
+            self.run(args)?;
+        }
+        Ok(())
+    }
+
+    pub fn commit(&self, message: &str, amend: bool) -> GitResult<()> {
+        let mut args = vec!["commit", "-F", "-", "--cleanup=strip"];
+        if amend {
+            args.push("--amend");
+        }
+        self.run_with_input(args, Some(message)).map(drop)
+    }
+
+    /// 直前のコミットのメッセージ（amend の初期値用）。
+    pub fn head_message(&self) -> GitResult<String> {
+        Ok(self.run(["log", "-1", "--format=%B"])?.trim_end().to_string())
+    }
+
+    // ---- ブランチ ----
+
+    pub fn create_branch(&self, name: &str, start: &str, checkout: bool) -> GitResult<()> {
+        if checkout {
+            self.run(["switch", "-c", name, start]).map(drop)
+        } else {
+            self.run(["branch", name, start]).map(drop)
+        }
+    }
+
+    pub fn checkout_branch(&self, name: &str) -> GitResult<()> {
+        self.run(["switch", name]).map(drop)
+    }
+
+    /// コミットを直接チェックアウトする（detached HEAD）。
+    pub fn checkout_detached(&self, rev: &str) -> GitResult<()> {
+        self.run(["switch", "--detach", rev]).map(drop)
+    }
+
+    /// リモートブランチから追跡するローカルブランチを作ってチェックアウトする。
+    pub fn checkout_remote(&self, local: &str, remote_ref: &str) -> GitResult<()> {
+        self.run(["switch", "-c", local, "--track", remote_ref]).map(drop)
+    }
+
+    pub fn rename_branch(&self, old: &str, new: &str) -> GitResult<()> {
+        self.run(["branch", "-m", old, new]).map(drop)
+    }
+
+    pub fn delete_branch(&self, name: &str, force: bool) -> GitResult<()> {
+        self.run(["branch", if force { "-D" } else { "-d" }, name]).map(drop)
+    }
+
+    pub fn delete_remote_branch(&self, remote: &str, branch: &str) -> GitResult<()> {
+        self.run(["push", remote, "--delete", branch]).map(drop)
+    }
+
+    pub fn merge(&self, rev: &str, opts: MergeOptions) -> GitResult<String> {
+        let mut args = vec!["merge"];
+        if opts.squash {
+            args.push("--squash");
+        } else if opts.no_ff {
+            args.push("--no-ff");
+            args.push("--no-edit");
+        } else {
+            args.push("--no-edit");
+        }
+        args.push(rev);
+        self.run(args)
+    }
+
+    pub fn rebase(&self, onto: &str) -> GitResult<String> {
+        self.run(["rebase", onto])
+    }
+
+    pub fn abort_merge(&self) -> GitResult<()> {
+        self.run(["merge", "--abort"]).map(drop)
+    }
+
+    pub fn abort_rebase(&self) -> GitResult<()> {
+        self.run(["rebase", "--abort"]).map(drop)
+    }
+
+    /// 進行中の操作（マージ・リベースなど）。
+    pub fn in_progress(&self) -> Option<InProgress> {
+        let dir = self.git_dir();
+        if dir.join("rebase-merge").exists() || dir.join("rebase-apply").exists() {
+            Some(InProgress::Rebase)
+        } else if dir.join("MERGE_HEAD").exists() {
+            Some(InProgress::Merge)
+        } else if dir.join("CHERRY_PICK_HEAD").exists() {
+            Some(InProgress::CherryPick)
+        } else if dir.join("REVERT_HEAD").exists() {
+            Some(InProgress::Revert)
+        } else {
+            None
+        }
+    }
+
+    // ---- リモート ----
+
+    pub fn fetch(&self, prune: bool) -> GitResult<String> {
+        let mut args = vec!["fetch", "--all"];
+        if prune {
+            args.push("--prune");
+        }
+        self.run(args)
+    }
+
+    pub fn pull(&self, rebase: bool) -> GitResult<String> {
+        self.run(["pull", if rebase { "--rebase" } else { "--no-rebase" }])
+    }
+
+    pub fn push(&self, opts: &PushOptions) -> GitResult<String> {
+        let mut args = vec!["push"];
+        if opts.set_upstream {
+            args.push("-u");
+        }
+        if opts.force_with_lease {
+            args.push("--force-with-lease");
+        }
+        args.push(&opts.remote);
+        args.push(&opts.branch);
+        self.run(args)
+    }
+
+    // ---- タグ ----
+
+    pub fn create_tag(&self, name: &str, rev: &str, message: Option<&str>) -> GitResult<()> {
+        match message {
+            Some(m) => self
+                .run_with_input(["tag", "-a", name, "-F", "-", rev], Some(m))
+                .map(drop),
+            None => self.run(["tag", name, rev]).map(drop),
+        }
+    }
+
+    pub fn delete_tag(&self, name: &str) -> GitResult<()> {
+        self.run(["tag", "-d", name]).map(drop)
+    }
+
+    pub fn push_tag(&self, remote: &str, name: &str) -> GitResult<String> {
+        self.run(["push", remote, &format!("refs/tags/{name}")])
+    }
+
+    // ---- コミット操作 ----
+
+    pub fn cherry_pick(&self, hash: &str) -> GitResult<String> {
+        self.run(["cherry-pick", hash])
+    }
+
+    pub fn revert(&self, hash: &str) -> GitResult<String> {
+        self.run(["revert", "--no-edit", hash])
+    }
+
+    pub fn reset(&self, rev: &str, mode: ResetMode) -> GitResult<()> {
+        self.run(["reset", "-q", mode.flag(), rev]).map(drop)
+    }
+
+    // ---- スタッシュ ----
+
+    pub fn stash_push(&self, message: &str, include_untracked: bool) -> GitResult<()> {
+        let mut args = vec!["stash", "push"];
+        if include_untracked {
+            args.push("--include-untracked");
+        }
+        if !message.is_empty() {
+            args.push("-m");
+            args.push(message);
+        }
+        self.run(args).map(drop)
+    }
+
+    pub fn stash_apply(&self, selector: &str) -> GitResult<()> {
+        self.run(["stash", "apply", selector]).map(drop)
+    }
+
+    pub fn stash_pop(&self, selector: &str) -> GitResult<()> {
+        self.run(["stash", "pop", selector]).map(drop)
+    }
+
+    pub fn stash_drop(&self, selector: &str) -> GitResult<()> {
+        self.run(["stash", "drop", selector]).map(drop)
+    }
+}
+
+/// 途中で止まっている操作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InProgress {
+    Merge,
+    Rebase,
+    CherryPick,
+    Revert,
+}
+
+/// リモートの URL から GitHub のリポジトリのページを作る（`owner/repo` 形式）。
+pub fn github_repo_url(remote_url: &str) -> Option<String> {
+    let u = remote_url.trim().trim_end_matches('/').trim_end_matches(".git");
+    let path = if let Some(rest) = u.strip_prefix("git@github.com:") {
+        rest
+    } else if let Some(rest) = u.strip_prefix("ssh://git@github.com/") {
+        rest
+    } else if let Some(i) = u.find("github.com/") {
+        if u.starts_with("https://") || u.starts_with("http://") {
+            &u[i + "github.com/".len()..]
+        } else {
+            return None;
+        }
+    } else {
+        return None;
+    };
+    let mut it = path.split('/');
+    let owner = it.next().filter(|s| !s.is_empty())?;
+    let repo = it.next().filter(|s| !s.is_empty())?;
+    Some(format!("https://github.com/{owner}/{repo}"))
+}
+
+/// ブランチの PR 作成ページの URL。
+pub fn github_compare_url(remote_url: &str, branch: &str) -> Option<String> {
+    Some(format!("{}/compare/{}?expand=1", github_repo_url(remote_url)?, branch))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn github_urls() {
+        assert_eq!(
+            github_repo_url("git@github.com:me/proj.git").as_deref(),
+            Some("https://github.com/me/proj")
+        );
+        assert_eq!(
+            github_repo_url("https://github.com/me/proj").as_deref(),
+            Some("https://github.com/me/proj")
+        );
+        assert_eq!(
+            github_compare_url("https://user@github.com/me/proj.git", "feat/x").as_deref(),
+            Some("https://github.com/me/proj/compare/feat/x?expand=1")
+        );
+        assert_eq!(github_repo_url("https://gitlab.com/me/proj.git"), None);
+    }
+}
