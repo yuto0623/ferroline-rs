@@ -1,5 +1,6 @@
 //! GPUI の画面。
 
+pub mod commit_list;
 pub mod dialogs;
 pub mod menus;
 pub mod operations;

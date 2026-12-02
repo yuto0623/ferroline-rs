@@ -1,0 +1,556 @@
+//! コミット一覧とグラフの描画（仕様書 4.1・5.2・7 章）。
+//!
+//! 1 行は「ラベル列 | グラフ | メッセージ | 作者 | 日時 | ハッシュ」。
+//! グラフは行ごとに canvas で線を描き、コミットの丸は div を重ねて描く。
+
+use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::assets::IconName;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::git::{RefKind, RefLabel};
+use crate::graph::Row as GraphRow;
+use crate::settings::DateFormat;
+use crate::text;
+use crate::ui::menus;
+use crate::ui::repo_view::{DisplayRow, RepoView, Selection};
+use crate::ui::theme::{Palette, hex, hexa, lane_color, lane_color_alpha};
+
+pub const LABEL_W: f32 = 180.0;
+pub const LANE_W: f32 = 24.0;
+pub const GRAPH_PAD: f32 = 8.0;
+pub const MAX_LANES_SHOWN: usize = 14;
+const AUTHOR_W: f32 = 120.0;
+const DATE_W: f32 = 118.0;
+const HASH_W: f32 = 76.0;
+
+/// ドラッグ中のブランチ（ラベルのドラッグ＆ドロップでマージ／リベース）。
+#[derive(Clone)]
+pub struct DraggedBranch {
+    pub name: String,
+    pub color: usize,
+}
+
+pub struct DragPreview {
+    name: SharedString,
+    color: usize,
+}
+
+impl DragPreview {
+    pub fn new(name: String, color: usize) -> DragPreview {
+        DragPreview {
+            name: name.into(),
+            color,
+        }
+    }
+}
+
+impl Render for DragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        pill_base(self.color, true)
+            .child(IconName::GitBranch)
+            .child(self.name.clone())
+    }
+}
+
+fn pill_base(color: usize, strong: bool) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .flex_shrink_0()
+        .h(px(19.))
+        .px(px(6.))
+        .rounded(px(5.))
+        .bg(lane_color_alpha(color, if strong { 0.45 } else { 0.22 }))
+        .border_1()
+        .border_color(lane_color(color))
+        .text_xs()
+        .text_color(hex(Palette::TEXT))
+        .whitespace_nowrap()
+        .overflow_hidden()
+}
+
+pub fn lane_x(lane: usize) -> f32 {
+    GRAPH_PAD + lane as f32 * LANE_W + LANE_W / 2.0
+}
+
+impl RepoView {
+    pub fn graph_width(&self) -> f32 {
+        let lanes = self.graph.max_width.clamp(1, MAX_LANES_SHOWN);
+        GRAPH_PAD * 2.0 + lanes as f32 * LANE_W
+    }
+
+    pub fn render_commit_list(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let row_h = self.settings(cx).graph.row_height.clamp(20.0, 60.0);
+        let count = self.rows.len();
+        let graph_w = self.graph_width();
+
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .h(px(26.))
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(hex(Palette::BORDER))
+            .bg(hex(Palette::PANEL))
+            .text_xs()
+            .text_color(hex(Palette::TEXT_DIM))
+            .child(div().w(px(LABEL_W)).px_2().child(text::COL_LABELS))
+            .child(div().w(px(graph_w)).px_2().child(text::COL_GRAPH))
+            .child(div().flex_1().px_2().child(text::COL_MESSAGE))
+            .child(div().w(px(AUTHOR_W)).px_2().child(text::COL_AUTHOR))
+            .child(div().w(px(DATE_W)).px_2().child(text::COL_DATE))
+            .child(div().w(px(HASH_W)).px_2().child(text::COL_HASH));
+
+        let body = if count == 0 {
+            let msg = if self.loaded_once {
+                self.load_error.clone().unwrap_or_else(|| text::NO_COMMITS.to_string())
+            } else {
+                text::LOADING.to_string()
+            };
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(hex(Palette::TEXT_DIM))
+                .child(msg)
+                .into_any_element()
+        } else {
+            uniform_list(
+                "commit-list",
+                count,
+                cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                    let end = range.end;
+                    let items: Vec<AnyElement> =
+                        range.map(|ix| this.render_row(ix, row_h, graph_w, window, cx)).collect();
+                    if this.has_more {
+                        cx.defer_in(window, move |this, _w, cx| this.maybe_load_more(end, cx));
+                    }
+                    items
+                }),
+            )
+            .track_scroll(&self.list_scroll)
+            .flex_1()
+            .into_any_element()
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(hex(Palette::BG))
+            .child(header)
+            .child(body)
+    }
+
+    fn render_row(
+        &mut self,
+        ix: usize,
+        row_h: f32,
+        graph_w: f32,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(kind) = self.rows.get(ix).copied() else {
+            return div().into_any_element();
+        };
+        let grow = self.graph.rows[ix].clone();
+        let color = grow.color;
+        let selected = match (&self.selection, kind) {
+            (Some(Selection::Uncommitted), DisplayRow::Uncommitted) => true,
+            (Some(Selection::Commit(h)), DisplayRow::Commit(i)) => self.commits[i].hash == *h,
+            _ => false,
+        };
+        let compared = match (&self.compare_with, kind) {
+            (Some(h), DisplayRow::Commit(i)) => self.commits[i].hash == *h,
+            _ => false,
+        };
+        let is_match = !self.search.trim().is_empty() && self.matches.binary_search(&ix).is_ok();
+        let band_alpha = if selected || compared {
+            0.30
+        } else if is_match {
+            0.18
+        } else {
+            0.08
+        };
+        let view = cx.entity().downgrade();
+
+        // ---- ラベル列 ----
+        let labels: Vec<RefLabel> = match kind {
+            DisplayRow::Commit(i) => sorted_labels(self, &self.commits[i].hash),
+            DisplayRow::Uncommitted => Vec::new(),
+        };
+        let current = self.current_branch().map(str::to_string);
+        let label_cell = self.render_label_cell(&labels, current.as_deref(), color, cx);
+
+        // ---- グラフ ----
+        let is_merge = matches!(kind, DisplayRow::Commit(i) if self.commits[i].parents.len() > 1);
+        let uncommitted = kind == DisplayRow::Uncommitted;
+        let initials = match kind {
+            DisplayRow::Commit(i) => text::initials(&self.commits[i].author_name),
+            DisplayRow::Uncommitted => String::new(),
+        };
+        let has_labels = !labels.is_empty();
+        let graph_cell = render_graph_cell(grow, row_h, graph_w, band_alpha, has_labels, uncommitted, is_merge, initials);
+
+        // ---- 文字の列 ----
+        let date_format = self.settings(cx).commit_list.date_format;
+        let now = text::now_unix();
+        let (message, author, date, hash): (SharedString, SharedString, SharedString, SharedString) = match kind {
+            DisplayRow::Uncommitted => {
+                let n = self.status.staged.len() + self.status.unstaged.len();
+                (
+                    format!("{}（{} 件）", text::UNCOMMITTED, n).into(),
+                    "".into(),
+                    "".into(),
+                    "*".into(),
+                )
+            }
+            DisplayRow::Commit(i) => {
+                let c = &self.commits[i];
+                let date = match date_format {
+                    DateFormat::Absolute => text::format_date(c.author_time),
+                    DateFormat::Relative => text::format_relative(c.author_time, now),
+                };
+                (
+                    c.subject.clone().into(),
+                    c.author_name.clone().into(),
+                    date.into(),
+                    c.short_hash().to_string().into(),
+                )
+            }
+        };
+        let is_head = matches!(kind, DisplayRow::Commit(i) if self.refs.head.as_deref() == Some(self.commits[i].hash.as_str()));
+        let text_color = if uncommitted { hex(Palette::TEXT_DIM) } else { hex(Palette::TEXT) };
+        let rest = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .bg(lane_color_alpha(color, band_alpha))
+            .border_r_4()
+            .border_color(if selected { lane_color(color) } else { hexa(0, 0.0) })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_sm()
+                    .text_color(text_color)
+                    .when(is_head, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .when(is_match, |d| d.text_color(hex(Palette::WARNING)))
+                    .when(uncommitted, |d| d.italic())
+                    .child(message),
+            )
+            .child(cell(AUTHOR_W, author))
+            .child(cell(DATE_W, date))
+            .child(cell(HASH_W, hash).font_family(crate::ui::dialogs::MONO));
+
+        // ---- 行 ----
+        let row = div()
+            .id(("row", ix))
+            .flex()
+            .flex_row()
+            .items_center()
+            .w_full()
+            .h(px(row_h))
+            .cursor_default()
+            .hover(|s| s.bg(hexa(0xffffff, 0.03)))
+            .on_click(cx.listener(move |this, _ev: &ClickEvent, window, cx| {
+                this.select_row(ix, cx);
+                window.focus(&this.focus, cx);
+            }))
+            .child(label_cell)
+            .child(graph_cell)
+            .child(rest);
+
+        match kind {
+            DisplayRow::Uncommitted => row.into_any_element(),
+            DisplayRow::Commit(i) => {
+                let c = &self.commits[i];
+                let hash = c.hash.clone();
+                let subject = c.subject.clone();
+                let selected_other = matches!(&self.selection, Some(Selection::Commit(h)) if *h != hash);
+                row.context_menu(move |menu, window, cx| {
+                    menus::commit_menu(
+                        menu,
+                        &view,
+                        &hash,
+                        &subject,
+                        &labels,
+                        current.as_deref(),
+                        selected_other,
+                        window,
+                        cx,
+                    )
+                })
+                .into_any_element()
+            }
+        }
+    }
+
+    fn render_label_cell(&self, labels: &[RefLabel], current: Option<&str>, color: usize, cx: &mut Context<Self>) -> Div {
+        let mut cellv = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_end()
+            .w(px(LABEL_W))
+            .h_full()
+            .flex_shrink_0()
+            .pl_1()
+            .gap_1()
+            .overflow_hidden();
+        if labels.is_empty() {
+            return cellv;
+        }
+        const SHOWN: usize = 2;
+        for (k, l) in labels.iter().take(SHOWN).enumerate() {
+            cellv = cellv.child(self.render_pill(l, current, color, k, cx));
+        }
+        if labels.len() > SHOWN {
+            cellv = cellv.child(
+                pill_base(color, false)
+                    .text_color(hex(Palette::TEXT_DIM))
+                    .child(format!("+{}", labels.len() - SHOWN)),
+            );
+        }
+        // ラベルからコミットの丸までをつなぐ線
+        cellv.child(div().w(px(6.)).h(px(2.)).flex_shrink_0().bg(lane_color(color)))
+    }
+
+    fn render_pill(&self, l: &RefLabel, current: Option<&str>, color: usize, k: usize, cx: &mut Context<Self>) -> AnyElement {
+        let is_current = l.kind == RefKind::Branch && current == Some(l.name.as_str());
+        let icon = match &l.kind {
+            RefKind::Branch => {
+                if is_current {
+                    IconName::Check
+                } else {
+                    IconName::GitBranch
+                }
+            }
+            RefKind::Remote { .. } => IconName::Globe,
+            RefKind::Tag { .. } => IconName::Tag,
+        };
+        let name: SharedString = l.name.clone().into();
+        let pill = pill_base(color, is_current)
+            .max_w(px(LABEL_W - 30.))
+            .when(is_current, |d| d.font_weight(FontWeight::BOLD))
+            .child(div().flex_shrink_0().child(icon))
+            .child(div().overflow_hidden().text_ellipsis().child(name.clone()));
+        let id = SharedString::from(format!("pill-{}-{k}", l.full_name));
+        // 先頭（チェックアウト中のブランチなど）は縮めず、2 つめ以降を縮める
+        let mut el = div()
+            .id(id)
+            .min_w_0()
+            .when(k == 0, |d| d.flex_shrink_0())
+            .when(k > 0, |d| d.flex_shrink_1())
+            .child(pill);
+        // ローカルブランチはドラッグでき、ドロップ先にもなる
+        if matches!(l.kind, RefKind::Branch | RefKind::Remote { .. }) {
+            let dragged = DraggedBranch {
+                name: l.name.clone(),
+                color,
+            };
+            let target = l.name.clone();
+            el = el
+                .when(l.kind == RefKind::Branch, |d| {
+                    d.on_drag(dragged, |d: &DraggedBranch, _, _, cx| {
+                        cx.new(|_| DragPreview {
+                            name: d.name.clone().into(),
+                            color: d.color,
+                        })
+                    })
+                })
+                .drag_over::<DraggedBranch>(|s, _, _, _| s.opacity(0.6).border_2().border_color(hex(Palette::ACCENT)))
+                .on_drop(cx.listener(move |this, d: &DraggedBranch, window, cx| {
+                    this.ask_drop_branch(d.name.clone(), target.clone(), window, cx);
+                }));
+        }
+        if l.kind == RefKind::Branch && !is_current {
+            let label = l.clone();
+            el = el.on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                if ev.click_count() >= 2 {
+                    this.ask_checkout(&label, window, cx);
+                }
+            }));
+        }
+        el.into_any_element()
+    }
+}
+
+fn cell(w: f32, s: SharedString) -> Div {
+    div()
+        .w(px(w))
+        .flex_shrink_0()
+        .px_2()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_xs()
+        .text_color(hex(Palette::TEXT_DIM))
+        .child(s)
+}
+
+/// ラベルを並べる順番: チェックアウト中のブランチ → ローカル → リモート → タグ。
+fn sorted_labels(view: &RepoView, hash: &str) -> Vec<RefLabel> {
+    let current = view.current_branch();
+    let mut v: Vec<RefLabel> = view.refs.labels_for(hash).cloned().collect();
+    v.sort_by_key(|l| {
+        let rank = match &l.kind {
+            RefKind::Branch if Some(l.name.as_str()) == current => 0,
+            RefKind::Branch => 1,
+            RefKind::Remote { .. } => 2,
+            RefKind::Tag { .. } => 3,
+        };
+        (rank, l.name.clone())
+    });
+    v
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_graph_cell(
+    grow: GraphRow,
+    row_h: f32,
+    graph_w: f32,
+    band_alpha: f32,
+    has_labels: bool,
+    uncommitted: bool,
+    is_merge: bool,
+    initials: String,
+) -> Div {
+    let lane = grow.lane.min(MAX_LANES_SHOWN - 1);
+    let color = grow.color;
+    let cx_node = lane_x(lane);
+    let cy = row_h / 2.0;
+
+    let (diam, show_initials) = if uncommitted {
+        (11.0, false)
+    } else if is_merge {
+        (10.0, false)
+    } else {
+        ((row_h - 6.0).min(22.0), true)
+    };
+
+    let lines = canvas(
+        move |_, _, _| (),
+        move |bounds, _, window, _| {
+            let o = bounds.origin;
+            let top = o.y;
+            let mid = o.y + px(cy);
+            let bottom = o.y + bounds.size.height;
+            // 丸から右へ敷く帯
+            let band_left = o.x + px(cx_node);
+            window.paint_quad(fill(
+                Bounds::from_corners(point(band_left, top), point(o.x + bounds.size.width, bottom)),
+                lane_color_alpha(color, band_alpha),
+            ));
+            // ラベル列から丸までの線
+            if has_labels {
+                let mut b = PathBuilder::stroke(px(2.));
+                b.move_to(point(o.x, mid));
+                b.line_to(point(o.x + px(cx_node), mid));
+                if let Ok(p) = b.build() {
+                    window.paint_path(p, lane_color(color));
+                }
+            }
+            let x = |l: usize| o.x + px(lane_x(l.min(MAX_LANES_SHOWN - 1)));
+            let dashed_lower = uncommitted;
+            for l in &grow.upper {
+                paint_segment(window, x(l.from), top, x(l.to), mid, l.color, false, true);
+            }
+            for l in &grow.lower {
+                paint_segment(window, x(l.from), mid, x(l.to), bottom, l.color, dashed_lower, false);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full();
+
+    let node = div()
+        .absolute()
+        .left(px(cx_node - diam / 2.0))
+        .top(px(cy - diam / 2.0))
+        .size(px(diam))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(uncommitted, |d| {
+            d.border_2()
+                .border_dashed()
+                .border_color(hex(Palette::TEXT_DIM))
+                .bg(hex(Palette::BG))
+        })
+        .when(is_merge && !uncommitted, |d| d.bg(lane_color(color)))
+        .when(show_initials, |d| {
+            d.border_2()
+                .border_color(lane_color(color))
+                .bg(hex(0x20242c))
+                .text_size(px(9.5))
+                .font_weight(FontWeight::BOLD)
+                .text_color(lane_color(color))
+                .child(initials)
+        });
+
+    div()
+        .relative()
+        .w(px(graph_w))
+        .h_full()
+        .flex_shrink_0()
+        .overflow_hidden()
+        .child(lines)
+        .child(node)
+}
+
+/// 1 本の線を描く。縦の線はまっすぐ、レーンをまたぐ線は角を丸めた曲線にする。
+#[allow(clippy::too_many_arguments)]
+fn paint_segment(
+    window: &mut Window,
+    x1: Pixels,
+    y1: Pixels,
+    x2: Pixels,
+    y2: Pixels,
+    color: usize,
+    dashed: bool,
+    upper: bool,
+) {
+    if dashed && x1 == x2 {
+        // 点線は小さな四角を並べて描く
+        let mut y = y1;
+        while y < y2 {
+            let end = (y + px(3.)).min(y2);
+            window.paint_quad(fill(
+                Bounds::from_corners(point(x1 - px(1.), y), point(x1 + px(1.), end)),
+                hex(Palette::TEXT_DIM),
+            ));
+            y += px(6.);
+        }
+        return;
+    }
+    let mut b = PathBuilder::stroke(px(2.5));
+    b.move_to(point(x1, y1));
+    if x1 == x2 {
+        b.line_to(point(x2, y2));
+    } else if upper {
+        // 上から来て丸へ: 縦に下りてから横に曲がる
+        b.cubic_bezier_to(point(x2, y2), point(x1, y2), point(x1, y2));
+    } else {
+        // 丸から出て下へ: 横に出てから縦に曲がる
+        b.cubic_bezier_to(point(x2, y2), point(x2, y1), point(x2, y1));
+    }
+    if let Ok(p) = b.build() {
+        window.paint_path(p, lane_color(color));
+    }
+}
