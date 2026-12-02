@@ -193,11 +193,10 @@ where
         command: describe(&args),
         message: e.to_string(),
     })?;
-    if let Some(text) = input {
-        if let Some(mut stdin) = child.stdin.take() {
+    if let Some(text) = input
+        && let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(text.as_bytes());
         }
-    }
     let out = child.wait_with_output().map_err(|e| GitError {
         command: describe(&args),
         message: e.to_string(),

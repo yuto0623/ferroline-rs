@@ -271,8 +271,8 @@ impl RepoView {
                 if this.load_gen != generation {
                     return;
                 }
-                if let Ok((status, ip)) = result {
-                    if status != this.status || ip != this.in_progress {
+                if let Ok((status, ip)) = result
+                    && (status != this.status || ip != this.in_progress) {
                         this.status = status;
                         this.in_progress = ip;
                         this.rebuild_rows();
@@ -280,7 +280,6 @@ impl RepoView {
                         cx.emit(RepoViewEvent::Changed);
                         cx.notify();
                     }
-                }
             })
             .ok();
         })
@@ -318,11 +317,10 @@ impl RepoView {
             // 最初は未コミットの変更か HEAD を選ぶ
             if !self.status.is_clean() {
                 self.selection = Some(Selection::Uncommitted);
-            } else if let Some(h) = self.refs.head.clone() {
-                if self.index_of.contains_key(&h) {
+            } else if let Some(h) = self.refs.head.clone()
+                && self.index_of.contains_key(&h) {
                     self.select_commit_hash(&h, cx);
                 }
-            }
         }
         self.reload_open_diff(cx);
     }
@@ -703,12 +701,11 @@ impl RepoView {
     /// amend を切り替える。オンにしたとき、メッセージが空なら直前のメッセージを入れる。
     pub fn toggle_amend(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.amend = on;
-        if on && self.commit_message.read(cx).value().trim().is_empty() {
-            if let Ok(msg) = self.repo.head_message() {
+        if on && self.commit_message.read(cx).value().trim().is_empty()
+            && let Ok(msg) = self.repo.head_message() {
                 self.commit_message
                     .update(cx, |s, cx| s.set_value(msg, window, cx));
             }
-        }
         cx.notify();
     }
 

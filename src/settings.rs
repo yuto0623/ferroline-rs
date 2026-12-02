@@ -22,6 +22,7 @@ pub fn config_dir() -> PathBuf {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 pub struct Settings {
     pub graph: GraphSettings,
     pub commit_list: CommitListSettings,
@@ -29,16 +30,6 @@ pub struct Settings {
     pub files: FileSettings,
 }
 
-impl Default for Settings {
-    fn default() -> Self {
-        Settings {
-            graph: GraphSettings::default(),
-            commit_list: CommitListSettings::default(),
-            diff: DiffSettings::default(),
-            files: FileSettings::default(),
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]

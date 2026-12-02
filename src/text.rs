@@ -304,11 +304,10 @@ pub fn initials(name: &str) -> String {
             if let Some(c) = chars.next() {
                 s.extend(c.to_uppercase());
                 // ASCII の名前は 2 文字、日本語などは 1 文字
-                if c.is_ascii_alphabetic() {
-                    if let Some(c2) = chars.next() {
+                if c.is_ascii_alphabetic()
+                    && let Some(c2) = chars.next() {
                         s.extend(c2.to_lowercase());
                     }
-                }
             }
         }
         _ => {

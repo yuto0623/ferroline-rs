@@ -198,11 +198,10 @@ impl Confirm {
         let first = Rc::new(Cell::new(true));
         window.open_dialog(cx, move |dialog, window, cx| {
             let this = this.clone();
-            if first.replace(false) {
-                if let Some(f) = this.fields.first() {
+            if first.replace(false)
+                && let Some(f) = this.fields.first() {
                     f.state.update(cx, |s, cx| s.focus(window, cx));
                 }
-            }
             let mut body = v_flex_gap().gap_3().child(
                 div()
                     .text_sm()

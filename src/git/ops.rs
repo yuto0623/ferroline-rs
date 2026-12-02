@@ -551,14 +551,13 @@ pub fn github_repo_url(remote_url: &str) -> Option<String> {
         rest
     } else if let Some(rest) = u.strip_prefix("ssh://git@github.com/") {
         rest
-    } else if let Some(i) = u.find("github.com/") {
+    } else {
+        let i = u.find("github.com/")?;
         if u.starts_with("https://") || u.starts_with("http://") {
             &u[i + "github.com/".len()..]
         } else {
             return None;
         }
-    } else {
-        return None;
     };
     let mut it = path.split('/');
     let owner = it.next().filter(|s| !s.is_empty())?;

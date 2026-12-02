@@ -25,6 +25,7 @@ fn copy_item(label: &'static str, value: String) -> PopupMenuItem {
 }
 
 /// コミットの行のメニュー。
+#[allow(clippy::too_many_arguments)]
 pub fn commit_menu(
     mut menu: PopupMenu,
     view: &WeakEntity<RepoView>,

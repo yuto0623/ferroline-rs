@@ -173,9 +173,8 @@ impl FerrolineApp {
         let t = self.tabs.remove(i);
         let root = t.read(cx).repo.root().to_path_buf();
         self.state.touch_recent(&root);
-        if self.active >= self.tabs.len() && self.active > 0 {
-            self.active -= 1;
-        } else if i < self.active {
+        // 閉じたタブが左にあるか、右端のタブを閉じたときは 1 つ左へ
+        if (i < self.active || self.active >= self.tabs.len()) && self.active > 0 {
             self.active -= 1;
         }
         if !self.tabs.is_empty() {
@@ -470,7 +469,7 @@ impl FerrolineApp {
             .active_tab()
             .map(|t| {
                 let t = t.read(cx);
-                (!t.search.trim().is_empty()).then(|| t.matches.len())
+                (!t.search.trim().is_empty()).then_some(t.matches.len())
             })
             .unwrap_or(None);
 

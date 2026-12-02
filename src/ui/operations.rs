@@ -8,10 +8,13 @@ use crate::text;
 use crate::ui::dialogs::{self, Choice, Confirm, Field, Opt};
 use crate::ui::repo_view::{OpenFile, RepoView};
 
+/// 確認ダイアログの OK から、この画面の操作を呼ぶための関数。
+type ViewFn<'a> = &'a dyn Fn(&mut RepoView, &mut Window, &mut Context<RepoView>);
+
 impl RepoView {
     fn with_self(
         cx: &mut Context<Self>,
-    ) -> impl Fn(&mut Window, &mut App, &dyn Fn(&mut Self, &mut Window, &mut Context<Self>)) + Clone + 'static
+    ) -> impl Fn(&mut Window, &mut App, ViewFn<'_>) + Clone + 'static
     {
         let view = cx.entity().downgrade();
         move |window, cx, f| {
@@ -400,11 +403,10 @@ impl RepoView {
             .and_then(|u| self.refs.remotes.iter().find(|r| u.starts_with(&format!("{r}/"))).cloned())
             .or_else(|| self.refs.remotes.first().cloned());
         let Some(remote) = remote else { return };
-        if let Ok(Some(url)) = self.repo.remote_url(&remote) {
-            if let Some(page) = gitops::github_compare_url(&url, &branch) {
+        if let Ok(Some(url)) = self.repo.remote_url(&remote)
+            && let Some(page) = gitops::github_compare_url(&url, &branch) {
                 cx.open_url(&page);
             }
-        }
     }
 
     pub fn has_github_remote(&self) -> bool {
