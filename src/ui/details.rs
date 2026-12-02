@@ -76,7 +76,7 @@ fn kind_color(kind: ChangeKind) -> u32 {
         ChangeKind::Added | ChangeKind::Untracked => Palette::ADDED,
         ChangeKind::Deleted => Palette::DANGER,
         ChangeKind::Conflicted => Palette::WARNING,
-        ChangeKind::Renamed | ChangeKind::Copied => 0x56a8e8,
+        ChangeKind::Renamed | ChangeKind::Copied => Palette::RENAMED,
         _ => Palette::WARNING,
     }
 }

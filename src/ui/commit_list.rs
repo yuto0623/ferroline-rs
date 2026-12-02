@@ -512,7 +512,7 @@ fn render_graph_cell(
         })
         .when(is_merge && !uncommitted, |d| d.bg(lane_color(color)))
         .when(show_initials, |d| {
-            let d = d.border_2().border_color(lane_color(color)).bg(hex(0x20242c));
+            let d = d.border_2().border_color(lane_color(color)).bg(hex(Palette::NODE));
             match avatar {
                 // アイコンはレーン色の輪の内側に丸く切り抜いて出す
                 Some(path) => d.overflow_hidden().child(
