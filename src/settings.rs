@@ -28,6 +28,15 @@ pub struct Settings {
     pub commit_list: CommitListSettings,
     pub diff: DiffSettings,
     pub files: FileSettings,
+    pub avatars: AvatarSettings,
+}
+
+/// 作者のアイコン（仕様書 9 章: 初期値はオフ）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AvatarSettings {
+    /// GitHub からアイコンを取ってくる
+    pub enabled: bool,
 }
 
 
@@ -188,6 +197,7 @@ mod tests {
         assert_eq!(s.graph.row_height, 24.0);
         assert_eq!(s.graph.order, CommitOrder::Topo);
         assert_eq!(s.commit_list.page_size, 1000);
+        assert!(!s.avatars.enabled, "アイコンの取得は初期値でオフ");
     }
 
     #[test]
