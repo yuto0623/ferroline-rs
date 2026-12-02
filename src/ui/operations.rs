@@ -14,8 +14,7 @@ type ViewFn<'a> = &'a dyn Fn(&mut RepoView, &mut Window, &mut Context<RepoView>)
 impl RepoView {
     fn with_self(
         cx: &mut Context<Self>,
-    ) -> impl Fn(&mut Window, &mut App, ViewFn<'_>) + Clone + 'static
-    {
+    ) -> impl Fn(&mut Window, &mut App, ViewFn<'_>) + Clone + 'static {
         let view = cx.entity().downgrade();
         move |window, cx, f| {
             view.update(cx, |this, cx| f(this, window, cx)).ok();
@@ -24,7 +23,12 @@ impl RepoView {
 
     // ---- ブランチ ----
 
-    pub fn ask_create_branch(&mut self, start: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn ask_create_branch(
+        &mut self,
+        start: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let name = Field::new(text::BRANCH_NAME, "", window, cx);
         let checkout = Opt::new(text::CHECKOUT_AFTER_CREATE, true);
         let run = Self::with_self(cx);
@@ -71,7 +75,9 @@ impl RepoView {
                         let name = name.clone();
                         run(window, cx, &|this, window, cx| {
                             let name = name.clone();
-                            this.quick_op(text::TITLE_CHECKOUT, window, cx, move |r| r.checkout_branch(&name));
+                            this.quick_op(text::TITLE_CHECKOUT, window, cx, move |r| {
+                                r.checkout_branch(&name)
+                            });
                         });
                         true
                     });
@@ -79,7 +85,12 @@ impl RepoView {
         }
     }
 
-    pub fn ask_checkout_commit(&mut self, hash: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn ask_checkout_commit(
+        &mut self,
+        hash: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let run = Self::with_self(cx);
         Confirm::new(text::TITLE_CHECKOUT, text::confirm_checkout(short(&hash)))
             .target(short(&hash).to_string())
@@ -88,14 +99,24 @@ impl RepoView {
                 let hash = hash.clone();
                 run(window, cx, &|this, window, cx| {
                     let hash = hash.clone();
-                    this.quick_op(text::TITLE_CHECKOUT, window, cx, move |r| r.checkout_detached(&hash));
+                    this.quick_op(text::TITLE_CHECKOUT, window, cx, move |r| {
+                        r.checkout_detached(&hash)
+                    });
                 });
                 true
             });
     }
 
-    pub fn ask_checkout_remote(&mut self, label: &RefLabel, window: &mut Window, cx: &mut Context<Self>) {
-        let local = label.remote_branch_name().unwrap_or(&label.name).to_string();
+    pub fn ask_checkout_remote(
+        &mut self,
+        label: &RefLabel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let local = label
+            .remote_branch_name()
+            .unwrap_or(&label.name)
+            .to_string();
         let remote_ref = label.name.clone();
         let name = Field::new(text::BRANCH_NAME, &local, window, cx);
         let run = Self::with_self(cx);
@@ -116,7 +137,9 @@ impl RepoView {
             let remote_ref = remote_ref.clone();
             run(window, cx, &|this, window, cx| {
                 let (local, remote_ref) = (local.clone(), remote_ref.clone());
-                this.quick_op(text::TITLE_CHECKOUT, window, cx, move |r| r.checkout_remote(&local, &remote_ref));
+                this.quick_op(text::TITLE_CHECKOUT, window, cx, move |r| {
+                    r.checkout_remote(&local, &remote_ref)
+                });
             });
             true
         });
@@ -126,69 +149,98 @@ impl RepoView {
         let name = Field::new(text::BRANCH_NAME, &old, window, cx);
         let run = Self::with_self(cx);
         let n = name.clone();
-        Confirm::new(text::TITLE_RENAME_BRANCH, format!("ブランチ「{old}」の名前を変えます。"))
-            .field(name)
-            .ok(text::TITLE_RENAME_BRANCH)
-            .open(window, cx, move |window, cx| {
-                let new = n.value(cx);
-                if new.is_empty() {
-                    dialogs::notify_error(window, cx, text::BRANCH_NAME_EMPTY);
-                    return false;
-                }
-                let old = old.clone();
-                run(window, cx, &|this, window, cx| {
-                    let (old, new) = (old.clone(), new.clone());
-                    this.quick_op(text::TITLE_RENAME_BRANCH, window, cx, move |r| r.rename_branch(&old, &new));
+        Confirm::new(
+            text::TITLE_RENAME_BRANCH,
+            format!("ブランチ「{old}」の名前を変えます。"),
+        )
+        .field(name)
+        .ok(text::TITLE_RENAME_BRANCH)
+        .open(window, cx, move |window, cx| {
+            let new = n.value(cx);
+            if new.is_empty() {
+                dialogs::notify_error(window, cx, text::BRANCH_NAME_EMPTY);
+                return false;
+            }
+            let old = old.clone();
+            run(window, cx, &|this, window, cx| {
+                let (old, new) = (old.clone(), new.clone());
+                this.quick_op(text::TITLE_RENAME_BRANCH, window, cx, move |r| {
+                    r.rename_branch(&old, &new)
                 });
-                true
             });
+            true
+        });
     }
 
     pub fn ask_delete_branch(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
         let force = Opt::new(text::FORCE_DELETE, false);
         let run = Self::with_self(cx);
         let f = force.clone();
-        Confirm::new(text::TITLE_DELETE_BRANCH, text::confirm_delete_branch(&name))
-            .target(name.clone())
-            .option(force)
-            .ok(text::TITLE_DELETE_BRANCH)
-            .danger()
-            .open(window, cx, move |window, cx| {
-                let (name, force) = (name.clone(), f.get());
-                run(window, cx, &|this, window, cx| {
-                    let name = name.clone();
-                    this.quick_op(text::TITLE_DELETE_BRANCH, window, cx, move |r| r.delete_branch(&name, force));
+        Confirm::new(
+            text::TITLE_DELETE_BRANCH,
+            text::confirm_delete_branch(&name),
+        )
+        .target(name.clone())
+        .option(force)
+        .ok(text::TITLE_DELETE_BRANCH)
+        .danger()
+        .open(window, cx, move |window, cx| {
+            let (name, force) = (name.clone(), f.get());
+            run(window, cx, &|this, window, cx| {
+                let name = name.clone();
+                this.quick_op(text::TITLE_DELETE_BRANCH, window, cx, move |r| {
+                    r.delete_branch(&name, force)
                 });
-                true
             });
+            true
+        });
     }
 
-    pub fn ask_delete_remote_branch(&mut self, label: &RefLabel, window: &mut Window, cx: &mut Context<Self>) {
-        let crate::git::RefKind::Remote { remote } = &label.kind else { return };
+    pub fn ask_delete_remote_branch(
+        &mut self,
+        label: &RefLabel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let crate::git::RefKind::Remote { remote } = &label.kind else {
+            return;
+        };
         let remote = remote.clone();
-        let branch = label.remote_branch_name().unwrap_or(&label.name).to_string();
+        let branch = label
+            .remote_branch_name()
+            .unwrap_or(&label.name)
+            .to_string();
         let full = label.name.clone();
         let run = Self::with_self(cx);
-        Confirm::new(text::TITLE_DELETE_BRANCH, text::confirm_delete_remote_branch(&full))
-            .target(full)
-            .ok(text::TITLE_DELETE_BRANCH)
-            .danger()
-            .open(window, cx, move |window, cx| {
+        Confirm::new(
+            text::TITLE_DELETE_BRANCH,
+            text::confirm_delete_remote_branch(&full),
+        )
+        .target(full)
+        .ok(text::TITLE_DELETE_BRANCH)
+        .danger()
+        .open(window, cx, move |window, cx| {
+            let (remote, branch) = (remote.clone(), branch.clone());
+            run(window, cx, &|this, window, cx| {
                 let (remote, branch) = (remote.clone(), branch.clone());
-                run(window, cx, &|this, window, cx| {
-                    let (remote, branch) = (remote.clone(), branch.clone());
-                    this.quick_op(text::TITLE_DELETE_BRANCH, window, cx, move |r| {
-                        r.delete_remote_branch(&remote, &branch)
-                    });
+                this.quick_op(text::TITLE_DELETE_BRANCH, window, cx, move |r| {
+                    r.delete_remote_branch(&remote, &branch)
                 });
-                true
             });
+            true
+        });
     }
 
     // ---- マージ・リベース ----
 
     /// `source` を `target` にマージする（`target` が今のブランチでなければ先にチェックアウトする）。
-    pub fn ask_merge(&mut self, source: String, target: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn ask_merge(
+        &mut self,
+        source: String,
+        target: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let no_ff = Opt::new(text::NO_FF, false);
         let squash = Opt::new(text::SQUASH, false);
         let run = Self::with_self(cx);
@@ -229,7 +281,13 @@ impl RepoView {
     }
 
     /// `branch` を `onto` の上にリベースする。
-    pub fn ask_rebase(&mut self, branch: String, onto: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn ask_rebase(
+        &mut self,
+        branch: String,
+        onto: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let run = Self::with_self(cx);
         Confirm::new(text::TITLE_REBASE, text::confirm_rebase(&branch, &onto))
             .target(format!("{branch}  →  {onto}"))
@@ -257,7 +315,13 @@ impl RepoView {
     }
 
     /// ブランチのラベルを別のラベルへドロップしたとき。
-    pub fn ask_drop_branch(&mut self, dragged: String, target: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn ask_drop_branch(
+        &mut self,
+        dragged: String,
+        target: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if dragged == target {
             return;
         }
@@ -268,20 +332,23 @@ impl RepoView {
         let choice = Choice::new(labels, if target == current { 0 } else { 1 });
         let c = choice.clone();
         let run = Self::with_self(cx);
-        Confirm::new(text::TITLE_MERGE, format!("「{dragged}」を「{target}」へドロップしました。"))
-            .choice(choice)
-            .open(window, cx, move |window, cx| {
-                let (dragged, target) = (dragged.clone(), target.clone());
-                let pick = c.get();
-                run(window, cx, &|this, window, cx| {
-                    if pick == 0 {
-                        this.ask_merge(dragged.clone(), target.clone(), window, cx);
-                    } else {
-                        this.ask_rebase(dragged.clone(), target.clone(), window, cx);
-                    }
-                });
-                true
+        Confirm::new(
+            text::TITLE_MERGE,
+            format!("「{dragged}」を「{target}」へドロップしました。"),
+        )
+        .choice(choice)
+        .open(window, cx, move |window, cx| {
+            let (dragged, target) = (dragged.clone(), target.clone());
+            let pick = c.get();
+            run(window, cx, &|this, window, cx| {
+                if pick == 0 {
+                    this.ask_merge(dragged.clone(), target.clone(), window, cx);
+                } else {
+                    this.ask_rebase(dragged.clone(), target.clone(), window, cx);
+                }
             });
+            true
+        });
     }
 
     pub fn abort_in_progress(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -297,7 +364,8 @@ impl RepoView {
 
     pub fn continue_rebase(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.quick_op(text::CONTINUE_REBASE, window, cx, |r| {
-            r.run_with_input(["-c", "core.editor=true", "rebase", "--continue"], None).map(drop)
+            r.run_with_input(["-c", "core.editor=true", "rebase", "--continue"], None)
+                .map(drop)
         });
     }
 
@@ -328,7 +396,12 @@ impl RepoView {
             });
     }
 
-    pub fn ask_push(&mut self, branch: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn ask_push(
+        &mut self,
+        branch: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(branch) = branch.or_else(|| self.current_branch().map(str::to_string)) else {
             dialogs::notify_error(window, cx, text::DETACHED_HEAD);
             return;
@@ -341,21 +414,35 @@ impl RepoView {
         let upstream_remote = local
             .as_ref()
             .and_then(|l| l.upstream.as_ref())
-            .and_then(|u| self.refs.remotes.iter().find(|r| u.starts_with(&format!("{r}/"))).cloned());
+            .and_then(|u| {
+                self.refs
+                    .remotes
+                    .iter()
+                    .find(|r| u.starts_with(&format!("{r}/")))
+                    .cloned()
+            });
         let has_upstream = upstream_remote.is_some();
         let default_remote = upstream_remote
             .or_else(|| self.refs.remotes.iter().find(|r| *r == "origin").cloned())
             .unwrap_or_else(|| self.refs.remotes[0].clone());
         let remote_choice = Choice::new(
             self.refs.remotes.iter().map(|r| leak(r.clone())).collect(),
-            self.refs.remotes.iter().position(|r| *r == default_remote).unwrap_or(0),
+            self.refs
+                .remotes
+                .iter()
+                .position(|r| *r == default_remote)
+                .unwrap_or(0),
         );
         let set_upstream = Opt::new(text::SET_UPSTREAM, !has_upstream);
         let force = Opt::new(text::FORCE_WITH_LEASE, false);
         let (rc, su, fo) = (remote_choice.clone(), set_upstream.clone(), force.clone());
         let remotes = self.refs.remotes.clone();
         let run = Self::with_self(cx);
-        let mut dialog = Confirm::new(text::TITLE_PUSH, text::confirm_push(&branch, &default_remote)).target(branch.clone());
+        let mut dialog = Confirm::new(
+            text::TITLE_PUSH,
+            text::confirm_push(&branch, &default_remote),
+        )
+        .target(branch.clone());
         if remotes.len() > 1 {
             dialog = dialog.choice(remote_choice);
         }
@@ -383,7 +470,9 @@ impl RepoView {
                                 let opts = opts.clone();
                                 run2(window, cx, &|this, window, cx| {
                                     let opts = opts.clone();
-                                    this.quick_op(text::PUSH, window, cx, move |r| r.push(&opts).map(drop));
+                                    this.quick_op(text::PUSH, window, cx, move |r| {
+                                        r.push(&opts).map(drop)
+                                    });
                                 });
                                 true
                             });
@@ -400,13 +489,20 @@ impl RepoView {
             .refs
             .find(&format!("refs/heads/{branch}"))
             .and_then(|l| l.upstream.clone())
-            .and_then(|u| self.refs.remotes.iter().find(|r| u.starts_with(&format!("{r}/"))).cloned())
+            .and_then(|u| {
+                self.refs
+                    .remotes
+                    .iter()
+                    .find(|r| u.starts_with(&format!("{r}/")))
+                    .cloned()
+            })
             .or_else(|| self.refs.remotes.first().cloned());
         let Some(remote) = remote else { return };
         if let Ok(Some(url)) = self.repo.remote_url(&remote)
-            && let Some(page) = gitops::github_compare_url(&url, &branch) {
-                cx.open_url(&page);
-            }
+            && let Some(page) = gitops::github_compare_url(&url, &branch)
+        {
+            cx.open_url(&page);
+        }
     }
 
     pub fn has_github_remote(&self) -> bool {
@@ -422,26 +518,29 @@ impl RepoView {
         let message = Field::new(text::TAG_MESSAGE, "", window, cx);
         let (n, m) = (name.clone(), message.clone());
         let run = Self::with_self(cx);
-        Confirm::new(text::TITLE_CREATE_TAG, format!("コミット {} にタグを付けます。", short(&hash)))
-            .field(name)
-            .field(message)
-            .ok(text::TITLE_CREATE_TAG)
-            .open(window, cx, move |window, cx| {
-                let name = n.value(cx);
-                if name.is_empty() {
-                    dialogs::notify_error(window, cx, text::BRANCH_NAME_EMPTY);
-                    return false;
-                }
-                let msg = m.value(cx);
-                let hash = hash.clone();
-                run(window, cx, &|this, window, cx| {
-                    let (name, msg, hash) = (name.clone(), msg.clone(), hash.clone());
-                    this.quick_op(text::TITLE_CREATE_TAG, window, cx, move |r| {
-                        r.create_tag(&name, &hash, (!msg.is_empty()).then_some(msg.as_str()))
-                    });
+        Confirm::new(
+            text::TITLE_CREATE_TAG,
+            format!("コミット {} にタグを付けます。", short(&hash)),
+        )
+        .field(name)
+        .field(message)
+        .ok(text::TITLE_CREATE_TAG)
+        .open(window, cx, move |window, cx| {
+            let name = n.value(cx);
+            if name.is_empty() {
+                dialogs::notify_error(window, cx, text::BRANCH_NAME_EMPTY);
+                return false;
+            }
+            let msg = m.value(cx);
+            let hash = hash.clone();
+            run(window, cx, &|this, window, cx| {
+                let (name, msg, hash) = (name.clone(), msg.clone(), hash.clone());
+                this.quick_op(text::TITLE_CREATE_TAG, window, cx, move |r| {
+                    r.create_tag(&name, &hash, (!msg.is_empty()).then_some(msg.as_str()))
                 });
-                true
             });
+            true
+        });
     }
 
     pub fn ask_delete_tag(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -454,7 +553,9 @@ impl RepoView {
                 let name = name.clone();
                 run(window, cx, &|this, window, cx| {
                     let name = name.clone();
-                    this.quick_op(text::TITLE_DELETE_TAG, window, cx, move |r| r.delete_tag(&name));
+                    this.quick_op(text::TITLE_DELETE_TAG, window, cx, move |r| {
+                        r.delete_tag(&name)
+                    });
                 });
                 true
             });
@@ -473,33 +574,43 @@ impl RepoView {
             return;
         };
         let run = Self::with_self(cx);
-        Confirm::new(text::PUSH_TAG, format!("タグ「{name}」を {remote} へプッシュします。"))
-            .target(name.clone())
-            .ok(text::PUSH)
-            .open(window, cx, move |window, cx| {
+        Confirm::new(
+            text::PUSH_TAG,
+            format!("タグ「{name}」を {remote} へプッシュします。"),
+        )
+        .target(name.clone())
+        .ok(text::PUSH)
+        .open(window, cx, move |window, cx| {
+            let (name, remote) = (name.clone(), remote.clone());
+            run(window, cx, &|this, window, cx| {
                 let (name, remote) = (name.clone(), remote.clone());
-                run(window, cx, &|this, window, cx| {
-                    let (name, remote) = (name.clone(), remote.clone());
-                    this.quick_op(text::PUSH_TAG, window, cx, move |r| r.push_tag(&remote, &name).map(drop));
+                this.quick_op(text::PUSH_TAG, window, cx, move |r| {
+                    r.push_tag(&remote, &name).map(drop)
                 });
-                true
             });
+            true
+        });
     }
 
     // ---- コミット操作 ----
 
     pub fn ask_cherry_pick(&mut self, hash: String, window: &mut Window, cx: &mut Context<Self>) {
         let run = Self::with_self(cx);
-        Confirm::new(text::TITLE_CHERRY_PICK, text::confirm_cherry_pick(short(&hash)))
-            .ok(text::CHERRY_PICK)
-            .open(window, cx, move |window, cx| {
+        Confirm::new(
+            text::TITLE_CHERRY_PICK,
+            text::confirm_cherry_pick(short(&hash)),
+        )
+        .ok(text::CHERRY_PICK)
+        .open(window, cx, move |window, cx| {
+            let hash = hash.clone();
+            run(window, cx, &|this, window, cx| {
                 let hash = hash.clone();
-                run(window, cx, &|this, window, cx| {
-                    let hash = hash.clone();
-                    this.quick_op(text::TITLE_CHERRY_PICK, window, cx, move |r| r.cherry_pick(&hash).map(drop));
+                this.quick_op(text::TITLE_CHERRY_PICK, window, cx, move |r| {
+                    r.cherry_pick(&hash).map(drop)
                 });
-                true
             });
+            true
+        });
     }
 
     pub fn ask_revert(&mut self, hash: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -510,7 +621,9 @@ impl RepoView {
                 let hash = hash.clone();
                 run(window, cx, &|this, window, cx| {
                     let hash = hash.clone();
-                    this.quick_op(text::TITLE_REVERT, window, cx, move |r| r.revert(&hash).map(drop));
+                    this.quick_op(text::TITLE_REVERT, window, cx, move |r| {
+                        r.revert(&hash).map(drop)
+                    });
                 });
                 true
             });
@@ -518,45 +631,60 @@ impl RepoView {
 
     pub fn ask_reset(&mut self, hash: String, window: &mut Window, cx: &mut Context<Self>) {
         let branch = self.current_branch().unwrap_or("HEAD").to_string();
-        let choice = Choice::new(vec![text::RESET_SOFT, text::RESET_MIXED, text::RESET_HARD], 1);
+        let choice = Choice::new(
+            vec![text::RESET_SOFT, text::RESET_MIXED, text::RESET_HARD],
+            1,
+        );
         let c = choice.clone();
         let run = Self::with_self(cx);
-        Confirm::new(text::TITLE_RESET, text::confirm_reset(&branch, short(&hash)))
-            .target(format!("{branch}  →  {}", short(&hash)))
-            .choice(choice)
-            .ok(text::TITLE_RESET)
-            .danger()
-            .open(window, cx, move |window, cx| {
-                let mode = match c.get() {
-                    0 => ResetMode::Soft,
-                    1 => ResetMode::Mixed,
-                    _ => ResetMode::Hard,
-                };
+        Confirm::new(
+            text::TITLE_RESET,
+            text::confirm_reset(&branch, short(&hash)),
+        )
+        .target(format!("{branch}  →  {}", short(&hash)))
+        .choice(choice)
+        .ok(text::TITLE_RESET)
+        .danger()
+        .open(window, cx, move |window, cx| {
+            let mode = match c.get() {
+                0 => ResetMode::Soft,
+                1 => ResetMode::Mixed,
+                _ => ResetMode::Hard,
+            };
+            let hash = hash.clone();
+            let branch = branch.clone();
+            run(window, cx, &|this, window, cx| {
                 let hash = hash.clone();
-                let branch = branch.clone();
-                run(window, cx, &|this, window, cx| {
-                    let hash = hash.clone();
-                    if mode == ResetMode::Hard {
-                        // hard リセットは変更が消えるので、もう一度確認する
-                        let run2 = Self::with_self(cx);
-                        Confirm::new(text::TITLE_RESET, format!("{}\n{}", text::RESET_HARD, text::confirm_reset(&branch, short(&hash))))
-                            .target(format!("{branch}  →  {}", short(&hash)))
-                            .ok(text::TITLE_RESET)
-                            .danger()
-                            .open(window, cx, move |window, cx| {
-                                let hash = hash.clone();
-                                run2(window, cx, &|this, window, cx| {
-                                    let hash = hash.clone();
-                                    this.quick_op(text::TITLE_RESET, window, cx, move |r| r.reset(&hash, mode));
-                                });
-                                true
+                if mode == ResetMode::Hard {
+                    // hard リセットは変更が消えるので、もう一度確認する
+                    let run2 = Self::with_self(cx);
+                    Confirm::new(
+                        text::TITLE_RESET,
+                        format!(
+                            "{}\n{}",
+                            text::RESET_HARD,
+                            text::confirm_reset(&branch, short(&hash))
+                        ),
+                    )
+                    .target(format!("{branch}  →  {}", short(&hash)))
+                    .ok(text::TITLE_RESET)
+                    .danger()
+                    .open(window, cx, move |window, cx| {
+                        let hash = hash.clone();
+                        run2(window, cx, &|this, window, cx| {
+                            let hash = hash.clone();
+                            this.quick_op(text::TITLE_RESET, window, cx, move |r| {
+                                r.reset(&hash, mode)
                             });
-                    } else {
-                        this.quick_op(text::TITLE_RESET, window, cx, move |r| r.reset(&hash, mode));
-                    }
-                });
-                true
+                        });
+                        true
+                    });
+                } else {
+                    this.quick_op(text::TITLE_RESET, window, cx, move |r| r.reset(&hash, mode));
+                }
             });
+            true
+        });
     }
 
     // ---- スタッシュ ----
@@ -566,22 +694,37 @@ impl RepoView {
         let untracked = Opt::new(text::INCLUDE_UNTRACKED, true);
         let (m, u) = (message.clone(), untracked.clone());
         let run = Self::with_self(cx);
-        Confirm::new(text::TITLE_STASH, "作業ツリーの変更をスタッシュに退避します。")
-            .field(message)
-            .option(untracked)
-            .ok(text::STASH)
-            .open(window, cx, move |window, cx| {
-                let (msg, untracked) = (m.value(cx), u.get());
-                run(window, cx, &|this, window, cx| {
-                    let msg = msg.clone();
-                    this.quick_op(text::TITLE_STASH, window, cx, move |r| r.stash_push(&msg, untracked));
+        Confirm::new(
+            text::TITLE_STASH,
+            "作業ツリーの変更をスタッシュに退避します。",
+        )
+        .field(message)
+        .option(untracked)
+        .ok(text::STASH)
+        .open(window, cx, move |window, cx| {
+            let (msg, untracked) = (m.value(cx), u.get());
+            run(window, cx, &|this, window, cx| {
+                let msg = msg.clone();
+                this.quick_op(text::TITLE_STASH, window, cx, move |r| {
+                    r.stash_push(&msg, untracked)
                 });
-                true
             });
+            true
+        });
     }
 
-    pub fn stash_apply(&mut self, selector: String, pop: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let what = if pop { text::STASH_POP } else { text::STASH_APPLY };
+    pub fn stash_apply(
+        &mut self,
+        selector: String,
+        pop: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let what = if pop {
+            text::STASH_POP
+        } else {
+            text::STASH_APPLY
+        };
         self.quick_op(what, window, cx, move |r| {
             if pop {
                 r.stash_pop(&selector)
@@ -591,7 +734,12 @@ impl RepoView {
         });
     }
 
-    pub fn ask_stash_drop(&mut self, selector: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn ask_stash_drop(
+        &mut self,
+        selector: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let run = Self::with_self(cx);
         Confirm::new(text::TITLE_DROP_STASH, text::confirm_drop_stash(&selector))
             .target(selector.clone())
@@ -601,7 +749,9 @@ impl RepoView {
                 let selector = selector.clone();
                 run(window, cx, &|this, window, cx| {
                     let selector = selector.clone();
-                    this.quick_op(text::TITLE_DROP_STASH, window, cx, move |r| r.stash_drop(&selector));
+                    this.quick_op(text::TITLE_DROP_STASH, window, cx, move |r| {
+                        r.stash_drop(&selector)
+                    });
                 });
                 true
             });
@@ -616,7 +766,12 @@ impl RepoView {
         });
     }
 
-    pub fn unstage_paths(&mut self, paths: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn unstage_paths(
+        &mut self,
+        paths: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.quick_op(text::UNSTAGE, window, cx, move |r| {
             let p: Vec<&str> = paths.iter().map(String::as_str).collect();
             r.unstage(&p)
@@ -639,14 +794,17 @@ impl RepoView {
         let untracked: Vec<String> = paths
             .iter()
             .filter(|p| {
-                self.status
-                    .unstaged
-                    .iter()
-                    .any(|e| &e.change.path == *p && e.change.kind == crate::git::ChangeKind::Untracked)
+                self.status.unstaged.iter().any(|e| {
+                    &e.change.path == *p && e.change.kind == crate::git::ChangeKind::Untracked
+                })
             })
             .cloned()
             .collect();
-        let tracked: Vec<String> = paths.iter().filter(|p| !untracked.contains(p)).cloned().collect();
+        let tracked: Vec<String> = paths
+            .iter()
+            .filter(|p| !untracked.contains(p))
+            .cloned()
+            .collect();
         let target = if paths.len() <= 8 {
             paths.join("\n")
         } else {
@@ -677,15 +835,25 @@ impl RepoView {
             return;
         };
         let reverse = matches!(target, crate::git::ops::DiffTarget::Staged);
-        let Some(patch) = diff.patch_for_hunk(index) else { return };
-        let what = if reverse { text::UNSTAGE_HUNK } else { text::STAGE_HUNK };
-        self.quick_op(what, window, cx, move |r| r.apply_patch_cached(&patch, reverse));
+        let Some(patch) = diff.patch_for_hunk(index) else {
+            return;
+        };
+        let what = if reverse {
+            text::UNSTAGE_HUNK
+        } else {
+            text::STAGE_HUNK
+        };
+        self.quick_op(what, window, cx, move |r| {
+            r.apply_patch_cached(&patch, reverse)
+        });
     }
 
     // ---- 書き出し ----
 
     pub fn ask_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(detail) = self.detail.clone() else { return };
+        let Some(detail) = self.detail.clone() else {
+            return;
+        };
         let files = detail.files.clone();
         let rev = detail.hash.clone();
         let n = files
@@ -699,8 +867,12 @@ impl RepoView {
             prompt: Some(text::TITLE_EXPORT.into()),
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picker.await else { return };
-            let Some(dest) = paths.into_iter().next() else { return };
+            let Ok(Ok(Some(paths))) = picker.await else {
+                return;
+            };
+            let Some(dest) = paths.into_iter().next() else {
+                return;
+            };
             this.update_in(cx, |_this, window, cx| {
                 let run = Self::with_self(cx);
                 let dest_s = dest.display().to_string();
@@ -708,7 +880,8 @@ impl RepoView {
                     .target(dest_s.clone())
                     .ok(text::EXPORT_FILES)
                     .open(window, cx, move |window, cx| {
-                        let (files, rev, dest, dest_s) = (files.clone(), rev.clone(), dest.clone(), dest_s.clone());
+                        let (files, rev, dest, dest_s) =
+                            (files.clone(), rev.clone(), dest.clone(), dest_s.clone());
                         run(window, cx, &|this, window, cx| {
                             let (files, rev, dest) = (files.clone(), rev.clone(), dest.clone());
                             let dest_s = dest_s.clone();
@@ -718,7 +891,11 @@ impl RepoView {
                                 cx,
                                 move |r| r.export_files(&rev, &files, &dest),
                                 move |_, n, window, cx| {
-                                    dialogs::notify_success(window, cx, &text::exported(n, &dest_s));
+                                    dialogs::notify_success(
+                                        window,
+                                        cx,
+                                        &text::exported(n, &dest_s),
+                                    );
                                 },
                             );
                         });
@@ -739,7 +916,10 @@ impl RepoView {
         let repo = self.repo.clone();
         let p = path.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { repo.file_log(&p, 500) }).await;
+            let result = cx
+                .background_executor()
+                .spawn(async move { repo.file_log(&p, 500) })
+                .await;
             this.update_in(cx, |this, window, cx| {
                 let commits = match result {
                     Ok(c) => c,
@@ -749,10 +929,16 @@ impl RepoView {
                     }
                 };
                 let view = cx.entity().downgrade();
-                let loaded: std::collections::HashSet<String> = this.index_of.keys().cloned().collect();
+                let loaded: std::collections::HashSet<String> =
+                    this.index_of.keys().cloned().collect();
                 let title = text::file_history_title(&path);
                 window.open_dialog(cx, move |dialog, _w, _cx| {
-                    let mut list = div().id("file-history").flex().flex_col().max_h(px(460.)).overflow_y_scroll();
+                    let mut list = div()
+                        .id("file-history")
+                        .flex()
+                        .flex_col()
+                        .max_h(px(460.))
+                        .overflow_y_scroll();
                     for (i, c) in commits.iter().enumerate() {
                         let hash = c.hash.clone();
                         let in_list = loaded.contains(&hash);
@@ -776,11 +962,17 @@ impl RepoView {
                                 .hover(|s| s.bg(hex(Palette::RAISED)))
                                 .on_click(move |_, window, cx| {
                                     if in_list {
-                                        v.update(cx, |this, cx| this.select_commit_hash(&hash, cx)).ok();
+                                        v.update(cx, |this, cx| this.select_commit_hash(&hash, cx))
+                                            .ok();
                                         window.close_dialog(cx);
                                     }
                                 })
-                                .child(div().w(px(70.)).font_family(dialogs::MONO).child(c.short_hash().to_string()))
+                                .child(
+                                    div()
+                                        .w(px(70.))
+                                        .font_family(dialogs::MONO)
+                                        .child(c.short_hash().to_string()),
+                                )
                                 .child(
                                     div()
                                         .flex_1()
@@ -804,8 +996,18 @@ impl RepoView {
 
     /// このリポジトリだけのコミットの作者（名前・メールアドレス）を設定する。
     pub fn ask_repo_author(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name0 = self.repo.config_get_local("user.name").ok().flatten().unwrap_or_default();
-        let email0 = self.repo.config_get_local("user.email").ok().flatten().unwrap_or_default();
+        let name0 = self
+            .repo
+            .config_get_local("user.name")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let email0 = self
+            .repo
+            .config_get_local("user.email")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         let name = Field::new(text::AUTHOR_NAME, &name0, window, cx);
         let email = Field::new(text::AUTHOR_EMAIL, &email0, window, cx);
         let (n, e) = (name.clone(), email.clone());

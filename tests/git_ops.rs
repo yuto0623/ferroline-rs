@@ -57,7 +57,9 @@ fn stage_commit_and_details() {
     assert_eq!(st.unstaged[0].change.kind, ChangeKind::Untracked);
 
     // 追跡前のファイルの差分
-    let diff = repo.diff_file(&DiffTarget::Untracked, "a.txt", None).unwrap();
+    let diff = repo
+        .diff_file(&DiffTarget::Untracked, "a.txt", None)
+        .unwrap();
     assert_eq!(diff.hunks.len(), 1);
     assert_eq!(diff.hunks[0].lines[0].kind, DiffLineKind::Added);
 
@@ -92,7 +94,9 @@ fn stage_commit_and_details() {
 
     // 変更 → ステージ済み・未ステージの差分
     fs::write(p.join("a.txt"), "one\ntwo\n").unwrap();
-    let unstaged = repo.diff_file(&DiffTarget::Unstaged, "a.txt", None).unwrap();
+    let unstaged = repo
+        .diff_file(&DiffTarget::Unstaged, "a.txt", None)
+        .unwrap();
     assert_eq!(unstaged.hunks[0].lines.last().unwrap().text, "two");
     repo.stage(&["a.txt"]).unwrap();
     let staged = repo.diff_file(&DiffTarget::Staged, "a.txt", None).unwrap();
@@ -115,13 +119,20 @@ fn hunk_staging() {
         .replace("line 2\n", "line 2 changed\n")
         .replace("line 28\n", "line 28 changed\n");
     fs::write(p.join("f.txt"), changed).unwrap();
-    let diff = repo.diff_file(&DiffTarget::Unstaged, "f.txt", None).unwrap();
+    let diff = repo
+        .diff_file(&DiffTarget::Unstaged, "f.txt", None)
+        .unwrap();
     assert_eq!(diff.hunks.len(), 2);
     repo.apply_patch_cached(&diff.patch_for_hunk(1).unwrap(), false)
         .unwrap();
     let staged = repo.diff_file(&DiffTarget::Staged, "f.txt", None).unwrap();
     assert_eq!(staged.hunks.len(), 1);
-    assert!(staged.hunks[0].lines.iter().any(|l| l.text == "line 28 changed"));
+    assert!(
+        staged.hunks[0]
+            .lines
+            .iter()
+            .any(|l| l.text == "line 28 changed")
+    );
     // 取り消し
     repo.apply_patch_cached(&staged.patch_for_hunk(0).unwrap(), true)
         .unwrap();
@@ -181,7 +192,10 @@ fn branches_merge_and_graph() {
     assert_eq!(refs.head_branch.as_deref(), Some("main"));
     assert_eq!(refs.branches().count(), 2);
     assert_eq!(refs.head.as_deref(), Some(log[0].hash.as_str()));
-    let labels: Vec<_> = refs.labels_for(&log[0].hash).map(|l| l.name.clone()).collect();
+    let labels: Vec<_> = refs
+        .labels_for(&log[0].hash)
+        .map(|l| l.name.clone())
+        .collect();
     assert_eq!(labels, vec!["main".to_string()]);
 
     // 名前変更と削除
@@ -243,7 +257,10 @@ fn remote_fetch_push_pull() {
     commit_file(p, "a.txt", "1\n", "r");
     let bare = tempfile::tempdir().unwrap();
     git(bare.path(), &["init", "-q", "--bare"]);
-    git(p, &["remote", "add", "origin", bare.path().to_str().unwrap()]);
+    git(
+        p,
+        &["remote", "add", "origin", bare.path().to_str().unwrap()],
+    );
     repo.push(&ferroline::git::ops::PushOptions {
         remote: "origin".into(),
         branch: "main".into(),
@@ -316,18 +333,27 @@ fn git_error_message_is_kept() {
 fn local_author_config_and_file_history() {
     let (d, repo) = new_repo();
     let p = d.path();
-    commit_file(p, "a.txt", "1
-", "one");
-    commit_file(p, "b.txt", "1
-", "two");
-    commit_file(p, "a.txt", "2
-", "three");
+    commit_file(
+        p, "a.txt", "1
+", "one",
+    );
+    commit_file(
+        p, "b.txt", "1
+", "two",
+    );
+    commit_file(
+        p, "a.txt", "2
+", "three",
+    );
     let hist = repo.file_log("a.txt", 10).unwrap();
     let subjects: Vec<_> = hist.iter().map(|c| c.subject.as_str()).collect();
     assert_eq!(subjects, vec!["three", "one"]);
 
     repo.config_set_local("user.name", "Someone").unwrap();
-    assert_eq!(repo.config_get_local("user.name").unwrap().as_deref(), Some("Someone"));
+    assert_eq!(
+        repo.config_get_local("user.name").unwrap().as_deref(),
+        Some("Someone")
+    );
     repo.config_set_local("user.name", "").unwrap();
     assert_eq!(repo.config_get_local("user.name").unwrap(), None);
     // もともとない設定を消してもエラーにしない

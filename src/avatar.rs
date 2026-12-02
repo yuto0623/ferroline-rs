@@ -251,7 +251,11 @@ impl Fetcher {
             self.cache.record_miss(&req.email, now);
             return Outcome::NotFound;
         };
-        let sep = if user.avatar_url.contains('?') { '&' } else { '?' };
+        let sep = if user.avatar_url.contains('?') {
+            '&'
+        } else {
+            '?'
+        };
         let url = format!("{}{sep}s={SIZE}", user.avatar_url);
         match self.get_bytes(&url) {
             Fetch::Ok(data) => self.save(&req.email, &data, now),
@@ -275,7 +279,12 @@ impl Fetcher {
 
     fn get_bytes(&self, url: &str) -> Fetch {
         match self.agent.get(url).call() {
-            Ok(mut res) => match res.body_mut().with_config().limit(2 * 1024 * 1024).read_to_vec() {
+            Ok(mut res) => match res
+                .body_mut()
+                .with_config()
+                .limit(2 * 1024 * 1024)
+                .read_to_vec()
+            {
                 Ok(v) if !v.is_empty() => Fetch::Ok(v),
                 _ => Fetch::Failed,
             },
@@ -292,8 +301,14 @@ mod tests {
 
     #[test]
     fn noreply_ids() {
-        assert_eq!(noreply_user_id("12345+octo@users.noreply.github.com"), Some(12345));
-        assert_eq!(noreply_user_id("12345+Octo@Users.NoReply.GitHub.com"), Some(12345));
+        assert_eq!(
+            noreply_user_id("12345+octo@users.noreply.github.com"),
+            Some(12345)
+        );
+        assert_eq!(
+            noreply_user_id("12345+Octo@Users.NoReply.GitHub.com"),
+            Some(12345)
+        );
         assert_eq!(noreply_user_id("octo@users.noreply.github.com"), None);
         assert_eq!(noreply_user_id("someone@example.com"), None);
     }
@@ -324,7 +339,10 @@ mod tests {
                 repo: "proj".into()
             })
         );
-        assert_eq!(GitHubRepo::from_page_url("https://gitlab.com/me/proj"), None);
+        assert_eq!(
+            GitHubRepo::from_page_url("https://gitlab.com/me/proj"),
+            None
+        );
     }
 
     #[test]
@@ -339,7 +357,10 @@ mod tests {
             commit: "0".repeat(40),
             github: None,
         };
-        assert!(matches!(f.fetch(&req("hit@example.com"), 1000), Outcome::Found(_)));
+        assert!(matches!(
+            f.fetch(&req("hit@example.com"), 1000),
+            Outcome::Found(_)
+        ));
         assert_eq!(f.fetch(&req("miss@example.com"), 1001), Outcome::NotFound);
         // GitHub でも noreply でもない作者は、通信せずに「なし」と記録する
         assert_eq!(f.fetch(&req("other@example.com"), 1002), Outcome::NotFound);

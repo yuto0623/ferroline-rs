@@ -34,19 +34,20 @@ impl RepoWatcher {
         let f = flags.clone();
         let root_c = root.to_path_buf();
         let git_c = git_dir.to_path_buf();
-        let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            let Ok(event) = res else { return };
-            if matches!(event.kind, EventKind::Access(_)) {
-                return;
-            }
-            for p in &event.paths {
-                match classify(p, &root_c, &git_c) {
-                    Some(Kind::Refs) => f.refs.store(true, Ordering::Relaxed),
-                    Some(Kind::Worktree) => f.worktree.store(true, Ordering::Relaxed),
-                    None => {}
+        let mut watcher =
+            notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+                let Ok(event) = res else { return };
+                if matches!(event.kind, EventKind::Access(_)) {
+                    return;
                 }
-            }
-        })?;
+                for p in &event.paths {
+                    match classify(p, &root_c, &git_c) {
+                        Some(Kind::Refs) => f.refs.store(true, Ordering::Relaxed),
+                        Some(Kind::Worktree) => f.worktree.store(true, Ordering::Relaxed),
+                        None => {}
+                    }
+                }
+            })?;
         watcher.watch(root, RecursiveMode::Recursive)?;
         // ワークツリーなどで .git が作業フォルダの外にある場合
         if !git_dir.starts_with(root) {
@@ -76,7 +77,12 @@ enum Kind {
 fn classify(path: &Path, root: &Path, git_dir: &Path) -> Option<Kind> {
     if let Ok(rel) = path.strip_prefix(git_dir) {
         let rel: PathBuf = rel.to_path_buf();
-        let first = rel.components().next()?.as_os_str().to_string_lossy().to_string();
+        let first = rel
+            .components()
+            .next()?
+            .as_os_str()
+            .to_string_lossy()
+            .to_string();
         let name = path.file_name()?.to_string_lossy();
         if name.ends_with(".lock") {
             return None;
@@ -102,12 +108,27 @@ mod tests {
     fn classifies_paths() {
         let root = Path::new("/r");
         let git = Path::new("/r/.git");
-        assert_eq!(classify(Path::new("/r/.git/refs/heads/main"), root, git), Some(Kind::Refs));
-        assert_eq!(classify(Path::new("/r/.git/HEAD"), root, git), Some(Kind::Refs));
-        assert_eq!(classify(Path::new("/r/.git/objects/ab/cd"), root, git), None);
+        assert_eq!(
+            classify(Path::new("/r/.git/refs/heads/main"), root, git),
+            Some(Kind::Refs)
+        );
+        assert_eq!(
+            classify(Path::new("/r/.git/HEAD"), root, git),
+            Some(Kind::Refs)
+        );
+        assert_eq!(
+            classify(Path::new("/r/.git/objects/ab/cd"), root, git),
+            None
+        );
         assert_eq!(classify(Path::new("/r/.git/index.lock"), root, git), None);
-        assert_eq!(classify(Path::new("/r/.git/index"), root, git), Some(Kind::Worktree));
-        assert_eq!(classify(Path::new("/r/src/a.rs"), root, git), Some(Kind::Worktree));
+        assert_eq!(
+            classify(Path::new("/r/.git/index"), root, git),
+            Some(Kind::Worktree)
+        );
+        assert_eq!(
+            classify(Path::new("/r/src/a.rs"), root, git),
+            Some(Kind::Worktree)
+        );
         assert_eq!(classify(Path::new("/other/x"), root, git), None);
     }
 }

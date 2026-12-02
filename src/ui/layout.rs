@@ -11,7 +11,11 @@ fn f(p: Pixels) -> f32 {
 }
 
 fn handle(id: &'static str, vertical: bool) -> Stateful<Div> {
-    let d = div().id(id).flex_shrink_0().bg(hex(Palette::BORDER)).hover(|s| s.bg(hexa(Palette::ACCENT, 0.8)));
+    let d = div()
+        .id(id)
+        .flex_shrink_0()
+        .bg(hex(Palette::BORDER))
+        .hover(|s| s.bg(hexa(Palette::ACCENT, 0.8)));
     if vertical {
         d.w(px(3.)).h_full().cursor_col_resize()
     } else {
@@ -22,13 +26,12 @@ fn handle(id: &'static str, vertical: bool) -> Stateful<Div> {
 impl Render for RepoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let show_diff = self.open_file.is_some();
-        let mut center = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .child(div().flex_1().min_h_0().child(self.render_commit_list(window, cx)));
+        let mut center = div().flex().flex_col().flex_1().min_w_0().h_full().child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(self.render_commit_list(window, cx)),
+        );
         if show_diff {
             center = center
                 .child(handle("diff-handle", false).on_mouse_down(
@@ -63,13 +66,16 @@ impl Render for RepoView {
                 let size = window.viewport_size();
                 match r {
                     Resizing::Sidebar { start_x, start_w } => {
-                        this.sidebar_width = (start_w + f(ev.position.x) - start_x).clamp(140.0, 520.0);
+                        this.sidebar_width =
+                            (start_w + f(ev.position.x) - start_x).clamp(140.0, 520.0);
                     }
                     Resizing::Detail { start_x, start_w } => {
-                        this.detail_width = (start_w - (f(ev.position.x) - start_x)).clamp(240.0, f(size.width) * 0.6);
+                        this.detail_width = (start_w - (f(ev.position.x) - start_x))
+                            .clamp(240.0, f(size.width) * 0.6);
                     }
                     Resizing::Diff { start_y, start_h } => {
-                        this.diff_height = (start_h - (f(ev.position.y) - start_y)).clamp(120.0, f(size.height) * 0.8);
+                        this.diff_height = (start_h - (f(ev.position.y) - start_y))
+                            .clamp(120.0, f(size.height) * 0.8);
                     }
                 }
                 cx.notify();

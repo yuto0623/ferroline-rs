@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -65,23 +65,27 @@ pub struct FerrolineApp {
 impl FerrolineApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(text::SEARCH_PLACEHOLDER));
-        let sub = cx.subscribe_in(&search, window, |this, state, ev: &InputEvent, window, cx| match ev {
-            InputEvent::Change => {
-                let q = state.read(cx).value().to_string();
-                let regex = this.search_regex;
-                if let Some(t) = this.active_tab() {
-                    t.update(cx, |t, cx| t.set_search(q, regex, cx));
+        let sub = cx.subscribe_in(
+            &search,
+            window,
+            |this, state, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => {
+                    let q = state.read(cx).value().to_string();
+                    let regex = this.search_regex;
+                    if let Some(t) = this.active_tab() {
+                        t.update(cx, |t, cx| t.set_search(q, regex, cx));
+                    }
                 }
-            }
-            InputEvent::PressEnter { shift, .. } => {
-                let forward = !*shift;
-                if let Some(t) = this.active_tab() {
-                    t.update(cx, |t, cx| t.next_match(forward, cx));
+                InputEvent::PressEnter { shift, .. } => {
+                    let forward = !*shift;
+                    if let Some(t) = this.active_tab() {
+                        t.update(cx, |t, cx| t.next_match(forward, cx));
+                    }
+                    let _ = window;
                 }
-                let _ = window;
-            }
-            _ => {}
-        });
+                _ => {}
+            },
+        );
         let state = AppState::load();
         let mut app = FerrolineApp {
             tabs: Vec::new(),
@@ -96,7 +100,11 @@ impl FerrolineApp {
         // 起動時に開くもの: 確認用の環境変数 → 前回のタブ
         let debug_open = debug_env("FERROLINE_DEBUG_OPEN");
         let to_open: Vec<PathBuf> = match &debug_open {
-            Some(v) => v.split(';').filter(|s| !s.is_empty()).map(PathBuf::from).collect(),
+            Some(v) => v
+                .split(';')
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .collect(),
             None => app.state.open_tabs.clone(),
         };
         let active = app.state.active_tab;
@@ -126,7 +134,13 @@ impl FerrolineApp {
     }
 
     /// フォルダを開いてタブに加える（すでに開いていればそのタブへ移る）。
-    pub fn open_path(&mut self, path: &Path, save: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_path(
+        &mut self,
+        path: &Path,
+        save: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let repo = match Repo::open(path) {
             Ok(r) => r,
             Err(e) => {
@@ -245,15 +259,23 @@ impl FerrolineApp {
             prompt: Some(text::OPEN_REPO.into()),
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = rx.await else { return };
-            let Some(p) = paths.into_iter().next() else { return };
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(p) = paths.into_iter().next() else {
+                return;
+            };
             this.update_in(cx, |this, window, cx| this.open_path(&p, true, window, cx))
                 .ok();
         })
         .detach();
     }
 
-    fn with_active(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut RepoView, &mut Context<RepoView>)) {
+    fn with_active(
+        &self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut RepoView, &mut Context<RepoView>),
+    ) {
         if let Some(t) = self.active_tab() {
             t.update(cx, f);
         }
@@ -285,9 +307,22 @@ impl FerrolineApp {
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let s = cx.global::<SettingsGlobal>().0.clone();
-        let row_h = Field::new(text::SETTING_ROW_HEIGHT, &s.graph.row_height.to_string(), window, cx);
-        let page = Field::new(text::SETTING_PAGE_SIZE, &s.commit_list.page_size.to_string(), window, cx);
-        let relative = Opt::new(text::SETTING_DATE_RELATIVE, s.commit_list.date_format == DateFormat::Relative);
+        let row_h = Field::new(
+            text::SETTING_ROW_HEIGHT,
+            &s.graph.row_height.to_string(),
+            window,
+            cx,
+        );
+        let page = Field::new(
+            text::SETTING_PAGE_SIZE,
+            &s.commit_list.page_size.to_string(),
+            window,
+            cx,
+        );
+        let relative = Opt::new(
+            text::SETTING_DATE_RELATIVE,
+            s.commit_list.date_format == DateFormat::Relative,
+        );
         let date_order = Opt::new(text::SETTING_DATE_ORDER, s.graph.order == CommitOrder::Date);
         let remotes = Opt::new(text::SETTING_SHOW_REMOTES, s.graph.show_remote_branches);
         let avatars = Opt::new(text::SETTING_AVATARS, s.avatars.enabled);
@@ -301,34 +336,42 @@ impl FerrolineApp {
         );
         let tabs = self.tabs.clone();
         Confirm::new(text::SETTINGS_TITLE, text::SETTING_FILE)
-        .target(crate::settings::Settings::path().display().to_string())
-        .field(row_h)
-        .field(page)
-        .option(relative)
-        .option(date_order)
-        .option(remotes)
-        .option(avatars)
-        .note(text::AVATARS_NOTE)
-        .ok(text::OK)
-        .open(window, cx, move |_window, cx| {
-            let (rhv, pgv) = (rh.value(cx), pg.value(cx));
-            let g = cx.global_mut::<SettingsGlobal>();
-            if let Ok(v) = rhv.parse::<f32>() {
-                g.0.graph.row_height = v.clamp(20.0, 60.0);
-            }
-            if let Ok(v) = pgv.parse::<usize>() {
-                g.0.commit_list.page_size = v.clamp(100, 100_000);
-            }
-            g.0.commit_list.date_format = if rel.get() { DateFormat::Relative } else { DateFormat::Absolute };
-            g.0.graph.order = if dord.get() { CommitOrder::Date } else { CommitOrder::Topo };
-            g.0.graph.show_remote_branches = rem.get();
-            g.0.avatars.enabled = av.get();
-            let _ = g.0.save();
-            for t in &tabs {
-                t.update(cx, |t, cx| t.reload(cx));
-            }
-            true
-        });
+            .target(crate::settings::Settings::path().display().to_string())
+            .field(row_h)
+            .field(page)
+            .option(relative)
+            .option(date_order)
+            .option(remotes)
+            .option(avatars)
+            .note(text::AVATARS_NOTE)
+            .ok(text::OK)
+            .open(window, cx, move |_window, cx| {
+                let (rhv, pgv) = (rh.value(cx), pg.value(cx));
+                let g = cx.global_mut::<SettingsGlobal>();
+                if let Ok(v) = rhv.parse::<f32>() {
+                    g.0.graph.row_height = v.clamp(20.0, 60.0);
+                }
+                if let Ok(v) = pgv.parse::<usize>() {
+                    g.0.commit_list.page_size = v.clamp(100, 100_000);
+                }
+                g.0.commit_list.date_format = if rel.get() {
+                    DateFormat::Relative
+                } else {
+                    DateFormat::Absolute
+                };
+                g.0.graph.order = if dord.get() {
+                    CommitOrder::Date
+                } else {
+                    CommitOrder::Topo
+                };
+                g.0.graph.show_remote_branches = rem.get();
+                g.0.avatars.enabled = av.get();
+                let _ = g.0.save();
+                for t in &tabs {
+                    t.update(cx, |t, cx| t.reload(cx));
+                }
+                true
+            });
     }
 
     // ---- 確認用フック（デバッグビルドのみ） ----
@@ -344,31 +387,53 @@ impl FerrolineApp {
             return;
         }
         cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(1500))
+                .await;
             this.update_in(cx, |this, window, cx| {
                 if let Some(q) = debug_env("FERROLINE_DEBUG_SEARCH") {
-                    this.search.update(cx, |s, cx| s.set_value(q.clone(), window, cx));
+                    this.search
+                        .update(cx, |s, cx| s.set_value(q.clone(), window, cx));
                     let regex = this.search_regex;
                     this.with_active(cx, |t, cx| t.set_search(q, regex, cx));
                 }
-                if let Some(row) = debug_env("FERROLINE_DEBUG_SELECT").and_then(|s| s.parse::<usize>().ok()) {
+                if let Some(row) =
+                    debug_env("FERROLINE_DEBUG_SELECT").and_then(|s| s.parse::<usize>().ok())
+                {
                     this.with_active(cx, |t, cx| t.select_row(row, cx));
                 }
             })
             .ok();
-            cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(800))
+                .await;
             this.update_in(cx, |this, window, cx| {
-                if let Some(n) = debug_env("FERROLINE_DEBUG_FILE").and_then(|s| s.parse::<usize>().ok()) {
+                if let Some(n) =
+                    debug_env("FERROLINE_DEBUG_FILE").and_then(|s| s.parse::<usize>().ok())
+                {
                     this.with_active(cx, |t, cx| t.debug_open_file(n, cx));
                 }
                 match debug_env("FERROLINE_DEBUG_DIALOG").as_deref() {
                     Some("settings") => this.open_settings(window, cx),
-                    Some("branch") => this.with_active_window(window, cx, |t, w, cx| t.ask_create_branch("HEAD".into(), w, cx)),
-                    Some("history") => this.with_active_window(window, cx, |t, w, cx| t.show_file_history("README.md".into(), w, cx)),
-                    Some("author") => this.with_active_window(window, cx, |t, w, cx| t.ask_repo_author(w, cx)),
-                    Some("push") => this.with_active_window(window, cx, |t, w, cx| t.ask_push(None, w, cx)),
+                    Some("branch") => this.with_active_window(window, cx, |t, w, cx| {
+                        t.ask_create_branch("HEAD".into(), w, cx)
+                    }),
+                    Some("history") => this.with_active_window(window, cx, |t, w, cx| {
+                        t.show_file_history("README.md".into(), w, cx)
+                    }),
+                    Some("author") => {
+                        this.with_active_window(window, cx, |t, w, cx| t.ask_repo_author(w, cx))
+                    }
+                    Some("push") => {
+                        this.with_active_window(window, cx, |t, w, cx| t.ask_push(None, w, cx))
+                    }
                     Some("discard") => this.with_active_window(window, cx, |t, w, cx| {
-                        let p: Vec<String> = t.status.unstaged.iter().map(|e| e.change.path.clone()).collect();
+                        let p: Vec<String> = t
+                            .status
+                            .unstaged
+                            .iter()
+                            .map(|e| e.change.path.clone())
+                            .collect();
                         t.ask_discard(p, w, cx)
                     }),
                     Some("error") => dialogs::show_git_error(
@@ -416,9 +481,15 @@ impl Render for FerrolineApp {
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 this.search.update(cx, |s, cx| s.focus(window, cx));
             }))
-            .on_action(cx.listener(|this, _: &Reload, _, cx| this.with_active(cx, |t, cx| t.reload(cx))))
-            .on_action(cx.listener(|this, _: &SelectPrev, _, cx| this.with_active(cx, |t, cx| t.move_selection(-1, cx))))
-            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.with_active(cx, |t, cx| t.move_selection(1, cx))))
+            .on_action(
+                cx.listener(|this, _: &Reload, _, cx| this.with_active(cx, |t, cx| t.reload(cx))),
+            )
+            .on_action(cx.listener(|this, _: &SelectPrev, _, cx| {
+                this.with_active(cx, |t, cx| t.move_selection(-1, cx))
+            }))
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
+                this.with_active(cx, |t, cx| t.move_selection(1, cx))
+            }))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
                 let searching = this.search.read(cx).focus_handle(cx).is_focused(window);
                 if searching {
@@ -430,7 +501,9 @@ impl Render for FerrolineApp {
                     this.with_active(cx, |t, cx| t.close_diff(cx));
                 }
             }))
-            .on_action(cx.listener(|this, _: &OpenRepository, window, cx| this.prompt_open(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &OpenRepository, window, cx| this.prompt_open(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 let i = this.active;
                 this.close_tab(i, window, cx)
@@ -512,17 +585,22 @@ impl FerrolineApp {
                     .gap_2()
                     .px_2()
                     .min_w(px(160.))
-                    .child(div().text_color(hex(Palette::ACCENT)).child(IconName::GitCommitHorizontal))
+                    .child(
+                        div()
+                            .text_color(hex(Palette::ACCENT))
+                            .child(IconName::GitCommitHorizontal),
+                    )
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(if has_repo { name } else { text::APP_NAME.to_string() }),
-                            )
+                            .child(div().text_sm().font_weight(FontWeight::BOLD).child(
+                                if has_repo {
+                                    name
+                                } else {
+                                    text::APP_NAME.to_string()
+                                },
+                            ))
                             .when(has_repo, |d| {
                                 d.child(
                                     div()
@@ -540,35 +618,50 @@ impl FerrolineApp {
             )
             .child(div().w(px(1.)).h(px(24.)).bg(hex(Palette::BORDER)))
             .child(
-                tool("fetch", IconName::CloudDownload, text::FETCH).on_click(cx.listener(|this, _, window, cx| {
-                    this.with_active_window(window, cx, |t, w, cx| t.fetch(w, cx))
-                })),
+                tool("fetch", IconName::CloudDownload, text::FETCH).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.with_active_window(window, cx, |t, w, cx| t.fetch(w, cx))
+                    },
+                )),
             )
             .child(
-                tool("pull", IconName::ArrowDownToLine, text::PULL).on_click(cx.listener(|this, _, window, cx| {
-                    this.with_active_window(window, cx, |t, w, cx| t.ask_pull(w, cx))
-                })),
+                tool("pull", IconName::ArrowDownToLine, text::PULL).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.with_active_window(window, cx, |t, w, cx| t.ask_pull(w, cx))
+                    },
+                )),
             )
             .child(
-                tool("push", IconName::ArrowUpFromLine, text::PUSH).on_click(cx.listener(|this, _, window, cx| {
-                    this.with_active_window(window, cx, |t, w, cx| t.ask_push(None, w, cx))
-                })),
+                tool("push", IconName::ArrowUpFromLine, text::PUSH).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.with_active_window(window, cx, |t, w, cx| t.ask_push(None, w, cx))
+                    },
+                )),
             )
             .child(
-                tool("branch", IconName::GitBranchPlus, text::NEW_BRANCH).on_click(cx.listener(|this, _, window, cx| {
-                    this.with_active_window(window, cx, |t, w, cx| t.ask_create_branch("HEAD".into(), w, cx))
-                })),
+                tool("branch", IconName::GitBranchPlus, text::NEW_BRANCH).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.with_active_window(window, cx, |t, w, cx| {
+                            t.ask_create_branch("HEAD".into(), w, cx)
+                        })
+                    },
+                )),
             )
             .child(
-                tool("stash", IconName::Archive, text::STASH).on_click(cx.listener(|this, _, window, cx| {
-                    this.with_active_window(window, cx, |t, w, cx| t.ask_stash(w, cx))
-                })),
+                tool("stash", IconName::Archive, text::STASH).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.with_active_window(window, cx, |t, w, cx| t.ask_stash(w, cx))
+                    },
+                )),
             )
             .child(div().flex_1())
             .child(
-                div()
-                    .w(px(340.))
-                    .child(Input::new(&self.search).small().prefix(IconName::Search).cleanable(true)),
+                div().w(px(340.)).child(
+                    Input::new(&self.search)
+                        .small()
+                        .prefix(IconName::Search)
+                        .cleanable(true),
+                ),
             )
             .child(
                 Button::new("regex")
@@ -598,7 +691,9 @@ impl FerrolineApp {
             .child(
                 icon_button("reload", IconName::RefreshCw, text::RELOAD)
                     .disabled(!has_repo)
-                    .on_click(cx.listener(|this, _, _, cx| this.with_active(cx, |t, cx| t.reload(cx)))),
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.with_active(cx, |t, cx| t.reload(cx))),
+                    ),
             )
             .child(
                 icon_button("toggle-sidebar", IconName::PanelLeft, text::TOGGLE_SIDEBAR)
@@ -629,7 +724,11 @@ impl FerrolineApp {
                 .border_b_1()
                 .border_color(hex(Palette::ACCENT))
                 .text_xs()
-                .child(gpui_kit::component::spinner::Spinner::new().small().color(hex(Palette::ACCENT)))
+                .child(
+                    gpui_kit::component::spinner::Spinner::new()
+                        .small()
+                        .color(hex(Palette::ACCENT)),
+                )
                 .child(label)
         })
     }
@@ -674,7 +773,10 @@ impl FerrolineApp {
                             .border_t_2()
                             .border_color(hex(Palette::ACCENT))
                     })
-                    .when(!active, |d| d.text_color(hex(Palette::TEXT_DIM)).hover(|s| s.bg(hexa(0xffffff, 0.04))))
+                    .when(!active, |d| {
+                        d.text_color(hex(Palette::TEXT_DIM))
+                            .hover(|s| s.bg(hexa(0xffffff, 0.04)))
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| this.activate(i, window, cx)))
                     .child(IconName::FolderGit2)
                     .child(name)
@@ -682,34 +784,43 @@ impl FerrolineApp {
                         d.child(div().size(px(6.)).rounded_full().bg(hex(Palette::WARNING)))
                     })
                     .child(
-                        icon_button(("close-tab", i), IconName::X, text::CLOSE_TAB).xsmall().on_click(cx.listener(
-                            move |this, _, window, cx| {
+                        icon_button(("close-tab", i), IconName::X, text::CLOSE_TAB)
+                            .xsmall()
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.close_tab(i, window, cx)
-                            },
-                        )),
+                            })),
                     )
                     .context_menu(move |menu, _w, _cx| {
                         let (m1, m2, m3) = (me2.clone(), me2.clone(), me2.clone());
                         let p = path.clone();
-                        menu.item(PopupMenuItem::new(text::CLOSE_TAB).on_click(move |_, window, cx| {
-                            m1.update(cx, |this, cx| this.close_tab(i, window, cx)).ok();
-                        }))
-                        .item(PopupMenuItem::new(text::CLOSE_OTHER_TABS).on_click(move |_, window, cx| {
-                            m2.update(cx, |this, cx| this.close_other_tabs(i, window, cx)).ok();
-                        }))
+                        menu.item(PopupMenuItem::new(text::CLOSE_TAB).on_click(
+                            move |_, window, cx| {
+                                m1.update(cx, |this, cx| this.close_tab(i, window, cx)).ok();
+                            },
+                        ))
+                        .item(PopupMenuItem::new(text::CLOSE_OTHER_TABS).on_click(
+                            move |_, window, cx| {
+                                m2.update(cx, |this, cx| this.close_other_tabs(i, window, cx))
+                                    .ok();
+                            },
+                        ))
                         .separator()
-                        .item(PopupMenuItem::new(text::REPO_AUTHOR).on_click(move |_, window, cx| {
-                            m3.update(cx, |this, cx| {
-                                if let Some(t) = this.tabs.get(i).cloned() {
-                                    t.update(cx, |t, cx| t.ask_repo_author(window, cx));
-                                }
-                            })
-                            .ok();
-                        }))
-                        .item(PopupMenuItem::new(text::SHOW_IN_EXPLORER).on_click(move |_, _, cx| {
-                            cx.open_with_system(&p);
-                        }))
+                        .item(PopupMenuItem::new(text::REPO_AUTHOR).on_click(
+                            move |_, window, cx| {
+                                m3.update(cx, |this, cx| {
+                                    if let Some(t) = this.tabs.get(i).cloned() {
+                                        t.update(cx, |t, cx| t.ask_repo_author(window, cx));
+                                    }
+                                })
+                                .ok();
+                            },
+                        ))
+                        .item(
+                            PopupMenuItem::new(text::SHOW_IN_EXPLORER).on_click(move |_, _, cx| {
+                                cx.open_with_system(&p);
+                            }),
+                        )
                     }),
             );
         }
@@ -752,49 +863,55 @@ impl FerrolineApp {
                 .file_name()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_default();
-            recent = recent.child(
-                div()
-                    .id(("recent", i))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .bg(hex(Palette::PANEL))
-                    .hover(|s| s.bg(hex(Palette::RAISED)))
-                    .on_click(cx.listener(move |this, _, window, cx| this.open_path(&p1, true, window, cx)))
-                    .child(div().text_color(hex(Palette::ACCENT)).child(IconName::FolderGit2))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().text_sm().child(name))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_family(dialogs::MONO)
-                                    .text_color(hex(Palette::TEXT_DIM))
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .child(p.display().to_string()),
-                            ),
-                    )
-                    .child(
-                        icon_button(("forget", i), IconName::X, text::REMOVE_FROM_RECENT).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.state.recent.retain(|r| *r != p2);
-                                let _ = this.state.save();
-                                cx.notify();
-                            },
-                        )),
-                    ),
-            );
+            recent =
+                recent.child(
+                    div()
+                        .id(("recent", i))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_2()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .bg(hex(Palette::PANEL))
+                        .hover(|s| s.bg(hex(Palette::RAISED)))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_path(&p1, true, window, cx)
+                        }))
+                        .child(
+                            div()
+                                .text_color(hex(Palette::ACCENT))
+                                .child(IconName::FolderGit2),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_sm().child(name))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_family(dialogs::MONO)
+                                        .text_color(hex(Palette::TEXT_DIM))
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(p.display().to_string()),
+                                ),
+                        )
+                        .child(
+                            icon_button(("forget", i), IconName::X, text::REMOVE_FROM_RECENT)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.state.recent.retain(|r| *r != p2);
+                                    let _ = this.state.save();
+                                    cx.notify();
+                                })),
+                        ),
+                );
         }
         div()
             .id("welcome")
@@ -810,9 +927,21 @@ impl FerrolineApp {
                     .text_size(px(40.))
                     .child(IconName::GitCommitHorizontal),
             )
-            .child(div().mt_2().text_xl().font_weight(FontWeight::BOLD).child(text::APP_TITLE))
+            .child(
+                div()
+                    .mt_2()
+                    .text_xl()
+                    .font_weight(FontWeight::BOLD)
+                    .child(text::APP_TITLE),
+            )
             .child(div().mt_6().text_base().child(text::NO_REPO_TITLE))
-            .child(div().mt_1().text_sm().text_color(hex(Palette::TEXT_DIM)).child(text::NO_REPO_HINT))
+            .child(
+                div()
+                    .mt_1()
+                    .text_sm()
+                    .text_color(hex(Palette::TEXT_DIM))
+                    .child(text::NO_REPO_HINT),
+            )
             .child(
                 div().mt_4().child(
                     Button::new("open-repo")
@@ -845,7 +974,12 @@ impl RepoView {
                         };
                         (t, e.change.clone())
                     })
-                    .chain(self.status.staged.iter().map(|e| (DiffTarget::Staged, e.change.clone())))
+                    .chain(
+                        self.status
+                            .staged
+                            .iter()
+                            .map(|e| (DiffTarget::Staged, e.change.clone())),
+                    )
                     .collect();
                 if let Some((t, f)) = all.get(n).cloned() {
                     self.open(

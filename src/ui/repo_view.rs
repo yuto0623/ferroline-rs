@@ -9,7 +9,9 @@ use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::*;
 
 use crate::git::ops::{DiffTarget, InProgress, Order};
-use crate::git::{Commit, CommitDetail, FileChange, FileDiff, GitError, GitResult, Refs, Repo, Status};
+use crate::git::{
+    Commit, CommitDetail, FileChange, FileDiff, GitError, GitResult, Refs, Repo, Status,
+};
 use crate::graph::{self, Graph};
 use crate::settings::{CommitOrder, Settings};
 use crate::text;
@@ -134,9 +136,8 @@ impl EventEmitter<RepoViewEvent> for RepoView {}
 impl RepoView {
     pub fn new(repo: Repo, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = cx.global::<SettingsGlobal>().0.clone();
-        let commit_message = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder(text::COMMIT_MESSAGE_PLACEHOLDER)
-        });
+        let commit_message = cx
+            .new(|cx| TextareaState::new(window, cx).placeholder(text::COMMIT_MESSAGE_PLACEHOLDER));
         let sub = cx.subscribe(&commit_message, |_this, _, _e: &InputEvent, cx| cx.notify());
         let watcher = RepoWatcher::new(repo.root(), &repo.git_dir()).ok();
         let mut view = RepoView {
@@ -276,14 +277,15 @@ impl RepoView {
                     return;
                 }
                 if let Ok((status, ip)) = result
-                    && (status != this.status || ip != this.in_progress) {
-                        this.status = status;
-                        this.in_progress = ip;
-                        this.rebuild_rows();
-                        this.reload_open_diff(cx);
-                        cx.emit(RepoViewEvent::Changed);
-                        cx.notify();
-                    }
+                    && (status != this.status || ip != this.in_progress)
+                {
+                    this.status = status;
+                    this.in_progress = ip;
+                    this.rebuild_rows();
+                    this.reload_open_diff(cx);
+                    cx.emit(RepoViewEvent::Changed);
+                    cx.notify();
+                }
             })
             .ok();
         })
@@ -323,9 +325,10 @@ impl RepoView {
             if !self.status.is_clean() {
                 self.selection = Some(Selection::Uncommitted);
             } else if let Some(h) = self.refs.head.clone()
-                && self.index_of.contains_key(&h) {
-                    self.select_commit_hash(&h, cx);
-                }
+                && self.index_of.contains_key(&h)
+            {
+                self.select_commit_hash(&h, cx);
+            }
         }
         self.reload_open_diff(cx);
     }
@@ -365,10 +368,7 @@ impl RepoView {
 
     pub fn row_index_of_selection(&self) -> Option<usize> {
         match self.selection.as_ref()? {
-            Selection::Uncommitted => self
-                .rows
-                .iter()
-                .position(|r| *r == DisplayRow::Uncommitted),
+            Selection::Uncommitted => self.rows.iter().position(|r| *r == DisplayRow::Uncommitted),
             Selection::Commit(h) => {
                 let ci = *self.index_of.get(h)?;
                 self.rows.iter().position(|r| *r == DisplayRow::Commit(ci))
@@ -398,7 +398,9 @@ impl RepoView {
     }
 
     pub fn select_commit_hash(&mut self, hash: &str, cx: &mut Context<Self>) {
-        if self.selection.as_ref() == Some(&Selection::Commit(hash.to_string())) && self.compare_with.is_none() {
+        if self.selection.as_ref() == Some(&Selection::Commit(hash.to_string()))
+            && self.compare_with.is_none()
+        {
             return;
         }
         self.selection = Some(Selection::Commit(hash.to_string()));
@@ -536,15 +538,19 @@ impl RepoView {
     }
 
     fn reload_open_diff(&mut self, cx: &mut Context<Self>) {
-        let Some(file) = self.open_file.clone() else { return };
+        let Some(file) = self.open_file.clone() else {
+            return;
+        };
         let repo = self.repo.clone();
         self.diff_gen += 1;
         let generation = self.diff_gen;
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { repo.diff_file(&file.target, &file.path, file.old_path.as_deref()) })
-                .await;
+            let result =
+                cx.background_executor()
+                    .spawn(async move {
+                        repo.diff_file(&file.target, &file.path, file.old_path.as_deref())
+                    })
+                    .await;
             this.update(cx, |this, cx| {
                 if this.diff_gen != generation {
                     return;
@@ -619,7 +625,11 @@ impl RepoView {
             None => self.matches[0],
             Some(c) => {
                 if forward {
-                    *self.matches.iter().find(|&&m| m > c).unwrap_or(&self.matches[0])
+                    *self
+                        .matches
+                        .iter()
+                        .find(|&&m| m > c)
+                        .unwrap_or(&self.matches[0])
                 } else {
                     *self
                         .matches
@@ -639,8 +649,14 @@ impl RepoView {
 
     /// git 操作を背景で実行する。実行中はほかの操作を受け付けない。
     /// 失敗したら git のエラー文をそのまま見せ、終わったら読み直す。
-    pub fn run_op<T, F, D>(&mut self, what: &str, window: &mut Window, cx: &mut Context<Self>, op: F, done: D)
-    where
+    pub fn run_op<T, F, D>(
+        &mut self,
+        what: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        op: F,
+        done: D,
+    ) where
         T: Send + 'static,
         F: FnOnce(&Repo) -> GitResult<T> + Send + 'static,
         D: FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
@@ -655,7 +671,10 @@ impl RepoView {
         cx.notify();
         let repo = self.repo.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { op(&repo) }).await;
+            let result = cx
+                .background_executor()
+                .spawn(async move { op(&repo) })
+                .await;
             this.update_in(cx, |this, window, cx| {
                 this.busy = None;
                 match result {
@@ -706,11 +725,13 @@ impl RepoView {
     /// amend を切り替える。オンにしたとき、メッセージが空なら直前のメッセージを入れる。
     pub fn toggle_amend(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.amend = on;
-        if on && self.commit_message.read(cx).value().trim().is_empty()
-            && let Ok(msg) = self.repo.head_message() {
-                self.commit_message
-                    .update(cx, |s, cx| s.set_value(msg, window, cx));
-            }
+        if on
+            && self.commit_message.read(cx).value().trim().is_empty()
+            && let Ok(msg) = self.repo.head_message()
+        {
+            self.commit_message
+                .update(cx, |s, cx| s.set_value(msg, window, cx));
+        }
         cx.notify();
     }
 

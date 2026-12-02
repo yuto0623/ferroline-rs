@@ -20,7 +20,11 @@ fn main() {
     let t_log = t.elapsed();
     let status = repo.status().expect("status");
     let t_status = t.elapsed();
-    let g = graph::layout(commits.iter().map(|c| (c.hash.as_str(), c.parents.as_slice())));
+    let g = graph::layout(
+        commits
+            .iter()
+            .map(|c| (c.hash.as_str(), c.parents.as_slice())),
+    );
     let t_graph = t.elapsed();
     println!(
         "commits={} refs={} changes={} lanes={}\nrefs {:?} / log {:?} / status {:?} / graph {:?} (total {:?})",

@@ -20,7 +20,10 @@ pub enum Order {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DiffTarget {
     /// コミットとその第 1 親の差
-    Commit { hash: String, parent: Option<String> },
+    Commit {
+        hash: String,
+        parent: Option<String>,
+    },
     /// 2 つのコミットの差
     Range { from: String, to: String },
     /// ステージ済み（HEAD とインデックスの差）
@@ -73,7 +76,12 @@ impl Repo {
     }
 
     /// `include_remotes` が false ならリモートブランチだけから辿れるコミットは含めない。
-    pub fn log_with(&self, limit: usize, order: Order, include_remotes: bool) -> GitResult<Vec<Commit>> {
+    pub fn log_with(
+        &self,
+        limit: usize,
+        order: Order,
+        include_remotes: bool,
+    ) -> GitResult<Vec<Commit>> {
         let has_head = self.has_head()?;
         if !has_head && self.run(["for-each-ref", "--count=1"])?.trim().is_empty() {
             return Ok(Vec::new());
@@ -113,7 +121,10 @@ impl Repo {
     }
 
     pub fn has_head(&self) -> GitResult<bool> {
-        Ok(self.run_raw(["rev-parse", "--verify", "-q", "HEAD"])?.status == 0)
+        Ok(self
+            .run_raw(["rev-parse", "--verify", "-q", "HEAD"])?
+            .status
+            == 0)
     }
 
     pub fn remotes(&self) -> GitResult<Vec<String>> {
@@ -184,7 +195,12 @@ impl Repo {
     }
 
     /// 1 ファイルの差分。
-    pub fn diff_file(&self, target: &DiffTarget, path: &str, old_path: Option<&str>) -> GitResult<FileDiff> {
+    pub fn diff_file(
+        &self,
+        target: &DiffTarget,
+        path: &str,
+        old_path: Option<&str>,
+    ) -> GitResult<FileDiff> {
         let mut paths: Vec<&str> = vec![path];
         if let Some(o) = old_path {
             paths.push(o);
@@ -218,7 +234,14 @@ impl Repo {
             DiffTarget::Unstaged => self.run(["diff", "--no-ext-diff", "--", path])?,
             DiffTarget::Untracked => {
                 // 差分があると終了コード 1 になるので、結果を直接見る
-                let out = self.run_raw(["diff", "--no-ext-diff", "--no-index", "--", "/dev/null", path])?;
+                let out = self.run_raw([
+                    "diff",
+                    "--no-ext-diff",
+                    "--no-index",
+                    "--",
+                    "/dev/null",
+                    path,
+                ])?;
                 if out.status > 1 {
                     return Err(GitError {
                         command: format!("git diff --no-index -- /dev/null {path}"),
@@ -367,7 +390,10 @@ impl Repo {
 
     /// 直前のコミットのメッセージ（amend の初期値用）。
     pub fn head_message(&self) -> GitResult<String> {
-        Ok(self.run(["log", "-1", "--format=%B"])?.trim_end().to_string())
+        Ok(self
+            .run(["log", "-1", "--format=%B"])?
+            .trim_end()
+            .to_string())
     }
 
     // ---- ブランチ ----
@@ -391,7 +417,8 @@ impl Repo {
 
     /// リモートブランチから追跡するローカルブランチを作ってチェックアウトする。
     pub fn checkout_remote(&self, local: &str, remote_ref: &str) -> GitResult<()> {
-        self.run(["switch", "-c", local, "--track", remote_ref]).map(drop)
+        self.run(["switch", "-c", local, "--track", remote_ref])
+            .map(drop)
     }
 
     pub fn rename_branch(&self, old: &str, new: &str) -> GitResult<()> {
@@ -399,7 +426,8 @@ impl Repo {
     }
 
     pub fn delete_branch(&self, name: &str, force: bool) -> GitResult<()> {
-        self.run(["branch", if force { "-D" } else { "-d" }, name]).map(drop)
+        self.run(["branch", if force { "-D" } else { "-d" }, name])
+            .map(drop)
     }
 
     pub fn delete_remote_branch(&self, remote: &str, branch: &str) -> GitResult<()> {
@@ -546,7 +574,10 @@ pub enum InProgress {
 
 /// リモートの URL から GitHub のリポジトリのページを作る（`owner/repo` 形式）。
 pub fn github_repo_url(remote_url: &str) -> Option<String> {
-    let u = remote_url.trim().trim_end_matches('/').trim_end_matches(".git");
+    let u = remote_url
+        .trim()
+        .trim_end_matches('/')
+        .trim_end_matches(".git");
     let path = if let Some(rest) = u.strip_prefix("git@github.com:") {
         rest
     } else if let Some(rest) = u.strip_prefix("ssh://git@github.com/") {
@@ -567,7 +598,11 @@ pub fn github_repo_url(remote_url: &str) -> Option<String> {
 
 /// ブランチの PR 作成ページの URL。
 pub fn github_compare_url(remote_url: &str, branch: &str) -> Option<String> {
-    Some(format!("{}/compare/{}?expand=1", github_repo_url(remote_url)?, branch))
+    Some(format!(
+        "{}/compare/{}?expand=1",
+        github_repo_url(remote_url)?,
+        branch
+    ))
 }
 
 #[cfg(test)]

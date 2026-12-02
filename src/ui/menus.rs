@@ -65,10 +65,12 @@ pub fn commit_menu(
             move |this, w, cx| this.ask_reset(h.clone(), w, cx)
         }));
     if selected_other {
-        menu = menu.separator().item(item(view, text::COMPARE_WITH_SELECTED, {
-            let h = h.clone();
-            move |this, _w, cx| this.compare_with_selected(h.clone(), cx)
-        }));
+        menu = menu
+            .separator()
+            .item(item(view, text::COMPARE_WITH_SELECTED, {
+                let h = h.clone();
+                move |this, _w, cx| this.compare_with_selected(h.clone(), cx)
+            }));
     }
     menu = menu
         .separator()
@@ -85,9 +87,11 @@ pub fn commit_menu(
         let view = view.clone();
         let label = label.clone();
         let current = current.map(str::to_string);
-        menu = menu.separator().submenu(title, window, cx, move |m, _w, _cx| {
-            ref_menu_items(m, &view, &label, current.as_deref())
-        });
+        menu = menu
+            .separator()
+            .submenu(title, window, cx, move |m, _w, _cx| {
+                ref_menu_items(m, &view, &label, current.as_deref())
+            });
     }
     menu
 }
@@ -145,7 +149,9 @@ pub fn ref_menu_items(
                     .danger(),
                 );
             }
-            menu = menu.separator().item(copy_item(text::COPY_HASH, label.target.clone()));
+            menu = menu
+                .separator()
+                .item(copy_item(text::COPY_HASH, label.target.clone()));
         }
         RefKind::Remote { .. } => {
             menu = menu.item(item(view, text::CHECKOUT_REMOTE, {
@@ -215,7 +221,9 @@ pub fn stash_menu(menu: PopupMenu, view: &WeakEntity<RepoView>, stash: &StashEnt
 /// 変更ファイルのメニュー。
 pub fn file_menu(menu: PopupMenu, view: &WeakEntity<RepoView>, path: &str) -> PopupMenu {
     let p = path.to_string();
-    menu.item(item(view, text::FILE_HISTORY, move |this, w, cx| this.show_file_history(p.clone(), w, cx)))
-        .separator()
-        .item(copy_item(text::COPY_PATH, path.to_string()))
+    menu.item(item(view, text::FILE_HISTORY, move |this, w, cx| {
+        this.show_file_history(p.clone(), w, cx)
+    }))
+    .separator()
+    .item(copy_item(text::COPY_PATH, path.to_string()))
 }

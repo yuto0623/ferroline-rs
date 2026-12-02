@@ -44,7 +44,12 @@ fn key(email: &str) -> String {
 }
 
 /// 作者のアイコンの画像を返す。まだなければ取りに行く依頼を積み、今回は None を返す。
-pub fn lookup(email: &str, commit: &str, github: Option<&GitHubRepo>, cx: &mut App) -> Option<PathBuf> {
+pub fn lookup(
+    email: &str,
+    commit: &str,
+    github: Option<&GitHubRepo>,
+    cx: &mut App,
+) -> Option<PathBuf> {
     if !cx.global::<SettingsGlobal>().0.avatars.enabled || email.is_empty() {
         return None;
     }
@@ -113,7 +118,9 @@ fn run_worker(cx: &mut App) {
                     Outcome::NotFound | Outcome::Later => State::Missing,
                 };
                 let found = matches!(state, State::Found(_));
-                cx.global_mut::<AvatarStore>().states.insert(key(&req.email), state);
+                cx.global_mut::<AvatarStore>()
+                    .states
+                    .insert(key(&req.email), state);
                 if found {
                     cx.refresh_windows();
                 }

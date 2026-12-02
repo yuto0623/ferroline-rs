@@ -216,7 +216,13 @@ pub fn parse_status(out: &str) -> Status {
 
         let conflict = matches!(
             (x, y),
-            ('D', 'D') | ('A', 'U') | ('U', 'D') | ('U', 'A') | ('D', 'U') | ('A', 'A') | ('U', 'U')
+            ('D', 'D')
+                | ('A', 'U')
+                | ('U', 'D')
+                | ('U', 'A')
+                | ('D', 'U')
+                | ('A', 'A')
+                | ('U', 'U')
         );
         if conflict {
             status.unstaged.push(StatusEntry {
@@ -269,8 +275,12 @@ pub enum RefKind {
     /// ローカルブランチ
     Branch,
     /// リモートブランチ（`remote` はリモート名）
-    Remote { remote: String },
-    Tag { annotated: bool },
+    Remote {
+        remote: String,
+    },
+    Tag {
+        annotated: bool,
+    },
 }
 
 /// コミットに付くラベル 1 つ。
@@ -293,7 +303,9 @@ impl RefLabel {
     /// リモートブランチの、リモート名を除いた部分（`origin/feature/x` → `feature/x`）。
     pub fn remote_branch_name(&self) -> Option<&str> {
         match &self.kind {
-            RefKind::Remote { remote } => self.name.strip_prefix(remote.as_str())?.strip_prefix('/'),
+            RefKind::Remote { remote } => {
+                self.name.strip_prefix(remote.as_str())?.strip_prefix('/')
+            }
             _ => None,
         }
     }

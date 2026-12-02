@@ -90,8 +90,10 @@ pub fn run() {
             window_min_size: Some(size(px(900.), px(560.))),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| app::FerrolineApp::new(window, cx)))
-            .expect("failed to open window");
+        gpui_kit::open_window(options, cx, |window, cx| {
+            cx.new(|cx| app::FerrolineApp::new(window, cx))
+        })
+        .expect("failed to open window");
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

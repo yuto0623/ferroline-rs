@@ -206,9 +206,10 @@ impl Confirm {
         window.open_dialog(cx, move |dialog, window, cx| {
             let this = this.clone();
             if first.replace(false)
-                && let Some(f) = this.fields.first() {
-                    f.state.update(cx, |s, cx| s.focus(window, cx));
-                }
+                && let Some(f) = this.fields.first()
+            {
+                f.state.update(cx, |s, cx| s.focus(window, cx));
+            }
             let mut body = v_flex_gap().gap_3().child(
                 div()
                     .text_sm()
@@ -223,7 +224,11 @@ impl Confirm {
                         .rounded_md()
                         .bg(hex(Palette::BG))
                         .border_1()
-                        .border_color(hex(if this.danger { Palette::DANGER } else { Palette::BORDER }))
+                        .border_color(hex(if this.danger {
+                            Palette::DANGER
+                        } else {
+                            Palette::BORDER
+                        }))
                         .font_family(MONO)
                         .text_sm()
                         .font_weight(FontWeight::BOLD)
@@ -234,7 +239,12 @@ impl Confirm {
                 body = body.child(
                     v_flex_gap()
                         .gap_1()
-                        .child(div().text_xs().text_color(hex(Palette::TEXT_DIM)).child(f.label))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(hex(Palette::TEXT_DIM))
+                                .child(f.label),
+                        )
                         .child(Input::new(&f.state)),
                 );
             }
@@ -265,7 +275,11 @@ impl Confirm {
                                     .size(px(12.))
                                     .rounded_full()
                                     .border_2()
-                                    .border_color(hex(if on { Palette::ACCENT } else { Palette::TEXT_DIM }))
+                                    .border_color(hex(if on {
+                                        Palette::ACCENT
+                                    } else {
+                                        Palette::TEXT_DIM
+                                    }))
                                     .when(on, |d| d.bg(hex(Palette::ACCENT))),
                             )
                             .child(div().text_sm().child(*label)),
@@ -297,11 +311,14 @@ impl Confirm {
                 );
             }
             let ok = on_ok.clone();
-            let ok_button = Button::new("ok").label(this.ok_label).on_click(move |_, window, cx| {
-                if ok(window, cx) {
-                    window.close_dialog(cx);
-                }
-            });
+            let ok_button =
+                Button::new("ok")
+                    .label(this.ok_label)
+                    .on_click(move |_, window, cx| {
+                        if ok(window, cx) {
+                            window.close_dialog(cx);
+                        }
+                    });
             let ok_button = if this.danger {
                 ok_button.danger()
             } else {
@@ -328,6 +345,10 @@ impl Confirm {
 }
 
 /// 小さなアイコン付きボタン。
-pub fn icon_button(id: impl Into<ElementId>, icon: impl Into<gpui_kit::component::Icon>, tooltip: &'static str) -> Button {
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    icon: impl Into<gpui_kit::component::Icon>,
+    tooltip: &'static str,
+) -> Button {
     Button::new(id).icon(icon).ghost().small().tooltip(tooltip)
 }

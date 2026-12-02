@@ -3,8 +3,8 @@
 //! 1 行は「ラベル列 | グラフ | メッセージ | 作者 | 日時 | ハッシュ」。
 //! グラフは行ごとに canvas で線を描き、コミットの丸は div を重ねて描く。
 
-use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::assets::IconName;
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -83,7 +83,11 @@ impl RepoView {
         GRAPH_PAD * 2.0 + lanes as f32 * LANE_W
     }
 
-    pub fn render_commit_list(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_commit_list(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let row_h = self.settings(cx).graph.row_height.clamp(20.0, 60.0);
         let count = self.rows.len();
         let graph_w = self.graph_width();
@@ -108,7 +112,9 @@ impl RepoView {
 
         let body = if count == 0 {
             let msg = if self.loaded_once {
-                self.load_error.clone().unwrap_or_else(|| text::NO_COMMITS.to_string())
+                self.load_error
+                    .clone()
+                    .unwrap_or_else(|| text::NO_COMMITS.to_string())
             } else {
                 text::LOADING.to_string()
             };
@@ -126,8 +132,9 @@ impl RepoView {
                 count,
                 cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                     let end = range.end;
-                    let items: Vec<AnyElement> =
-                        range.map(|ix| this.render_row(ix, row_h, graph_w, window, cx)).collect();
+                    let items: Vec<AnyElement> = range
+                        .map(|ix| this.render_row(ix, row_h, graph_w, window, cx))
+                        .collect();
                     if this.has_more {
                         cx.defer_in(window, move |this, _w, cx| this.maybe_load_more(end, cx));
                     }
@@ -204,12 +211,27 @@ impl RepoView {
             _ => None,
         };
         let has_labels = !labels.is_empty();
-        let graph_cell = render_graph_cell(grow, row_h, graph_w, band_alpha, has_labels, uncommitted, is_merge, initials, avatar);
+        let graph_cell = render_graph_cell(
+            grow,
+            row_h,
+            graph_w,
+            band_alpha,
+            has_labels,
+            uncommitted,
+            is_merge,
+            initials,
+            avatar,
+        );
 
         // ---- 文字の列 ----
         let date_format = self.settings(cx).commit_list.date_format;
         let now = text::now_unix();
-        let (message, author, date, hash): (SharedString, SharedString, SharedString, SharedString) = match kind {
+        let (message, author, date, hash): (
+            SharedString,
+            SharedString,
+            SharedString,
+            SharedString,
+        ) = match kind {
             DisplayRow::Uncommitted => {
                 let n = self.status.staged.len() + self.status.unstaged.len();
                 (
@@ -234,7 +256,11 @@ impl RepoView {
             }
         };
         let is_head = matches!(kind, DisplayRow::Commit(i) if self.refs.head.as_deref() == Some(self.commits[i].hash.as_str()));
-        let text_color = if uncommitted { hex(Palette::TEXT_DIM) } else { hex(Palette::TEXT) };
+        let text_color = if uncommitted {
+            hex(Palette::TEXT_DIM)
+        } else {
+            hex(Palette::TEXT)
+        };
         let rest = div()
             .flex()
             .flex_row()
@@ -244,7 +270,11 @@ impl RepoView {
             .min_w_0()
             .bg(lane_color_alpha(color, band_alpha))
             .border_r_4()
-            .border_color(if selected { lane_color(color) } else { hexa(0, 0.0) })
+            .border_color(if selected {
+                lane_color(color)
+            } else {
+                hexa(0, 0.0)
+            })
             .child(
                 div()
                     .flex_1()
@@ -288,7 +318,8 @@ impl RepoView {
                 let c = &self.commits[i];
                 let hash = c.hash.clone();
                 let subject = c.subject.clone();
-                let selected_other = matches!(&self.selection, Some(Selection::Commit(h)) if *h != hash);
+                let selected_other =
+                    matches!(&self.selection, Some(Selection::Commit(h)) if *h != hash);
                 row.context_menu(move |menu, window, cx| {
                     menus::commit_menu(
                         menu,
@@ -307,7 +338,13 @@ impl RepoView {
         }
     }
 
-    fn render_label_cell(&self, labels: &[RefLabel], current: Option<&str>, color: usize, cx: &mut Context<Self>) -> Div {
+    fn render_label_cell(
+        &self,
+        labels: &[RefLabel],
+        current: Option<&str>,
+        color: usize,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let mut cellv = div()
             .flex()
             .flex_row()
@@ -338,7 +375,9 @@ impl RepoView {
         cellv.child(
             canvas(
                 |_, _, _| (),
-                move |bounds, _, window, _| paint_connector(window, bounds, bounds.origin.x + bounds.size.width, color),
+                move |bounds, _, window, _| {
+                    paint_connector(window, bounds, bounds.origin.x + bounds.size.width, color)
+                },
             )
             .w(px(6.))
             .h_full()
@@ -346,7 +385,14 @@ impl RepoView {
         )
     }
 
-    fn render_pill(&self, l: &RefLabel, current: Option<&str>, color: usize, k: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_pill(
+        &self,
+        l: &RefLabel,
+        current: Option<&str>,
+        color: usize,
+        k: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let is_current = l.kind == RefKind::Branch && current == Some(l.name.as_str());
         let icon = match &l.kind {
             RefKind::Branch => {
@@ -389,7 +435,9 @@ impl RepoView {
                         })
                     })
                 })
-                .drag_over::<DraggedBranch>(|s, _, _, _| s.opacity(0.6).border_2().border_color(hex(Palette::ACCENT)))
+                .drag_over::<DraggedBranch>(|s, _, _, _| {
+                    s.opacity(0.6).border_2().border_color(hex(Palette::ACCENT))
+                })
                 .on_drop(cx.listener(move |this, d: &DraggedBranch, window, cx| {
                     this.ask_drop_branch(d.name.clone(), target.clone(), window, cx);
                 }));
@@ -474,7 +522,10 @@ fn render_graph_cell(
             // 丸から右へ敷く帯
             let band_left = o.x + px(cx_node);
             window.paint_quad(fill(
-                Bounds::from_corners(point(band_left, top), point(o.x + bounds.size.width, bottom)),
+                Bounds::from_corners(
+                    point(band_left, top),
+                    point(o.x + bounds.size.width, bottom),
+                ),
                 lane_color_alpha(color, band_alpha),
             ));
             // ラベル列から丸までの線
@@ -487,7 +538,16 @@ fn render_graph_cell(
                 paint_segment(window, x(l.from), top, x(l.to), mid, l.color, false, true);
             }
             for l in &grow.lower {
-                paint_segment(window, x(l.from), mid, x(l.to), bottom, l.color, dashed_lower, false);
+                paint_segment(
+                    window,
+                    x(l.from),
+                    mid,
+                    x(l.to),
+                    bottom,
+                    l.color,
+                    dashed_lower,
+                    false,
+                );
             }
         },
     )
@@ -513,7 +573,10 @@ fn render_graph_cell(
         })
         .when(is_merge && !uncommitted, |d| d.bg(lane_color(color)))
         .when(show_initials, |d| {
-            let d = d.border_2().border_color(lane_color(color)).bg(hex(Palette::NODE));
+            let d = d
+                .border_2()
+                .border_color(lane_color(color))
+                .bg(hex(Palette::NODE));
             match avatar {
                 // アイコンはレーン色の輪の内側に丸く切り抜いて出す
                 Some(path) => d.overflow_hidden().child(
@@ -544,7 +607,10 @@ fn render_graph_cell(
 fn paint_connector(window: &mut Window, bounds: Bounds<Pixels>, right: Pixels, color: usize) {
     let mid = bounds.origin.y + bounds.size.height / 2.0;
     window.paint_quad(fill(
-        Bounds::from_corners(point(bounds.origin.x, mid - px(1.)), point(right, mid + px(1.))),
+        Bounds::from_corners(
+            point(bounds.origin.x, mid - px(1.)),
+            point(right, mid + px(1.)),
+        ),
         lane_color(color),
     ));
 }

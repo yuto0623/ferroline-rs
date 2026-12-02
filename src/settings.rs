@@ -39,7 +39,6 @@ pub struct AvatarSettings {
     pub enabled: bool,
 }
 
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GraphSettings {

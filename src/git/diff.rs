@@ -181,17 +181,18 @@ pub fn side_by_side(hunk: &Hunk) -> Vec<SideBySideRow> {
     let mut rows = Vec::new();
     let mut removed: Vec<DiffLine> = Vec::new();
     let mut added: Vec<DiffLine> = Vec::new();
-    let flush = |rows: &mut Vec<SideBySideRow>, removed: &mut Vec<DiffLine>, added: &mut Vec<DiffLine>| {
-        let n = removed.len().max(added.len());
-        let mut r = removed.drain(..);
-        let mut a = added.drain(..);
-        for _ in 0..n {
-            rows.push(SideBySideRow {
-                left: r.next(),
-                right: a.next(),
-            });
-        }
-    };
+    let flush =
+        |rows: &mut Vec<SideBySideRow>, removed: &mut Vec<DiffLine>, added: &mut Vec<DiffLine>| {
+            let n = removed.len().max(added.len());
+            let mut r = removed.drain(..);
+            let mut a = added.drain(..);
+            for _ in 0..n {
+                rows.push(SideBySideRow {
+                    left: r.next(),
+                    right: a.next(),
+                });
+            }
+        };
     for l in &hunk.lines {
         match l.kind {
             DiffLineKind::Removed => {
@@ -238,7 +239,10 @@ index 1111111..2222222 100644
         assert_eq!(d.header.len(), 4);
         assert_eq!(d.hunks.len(), 1);
         let h = &d.hunks[0];
-        assert_eq!((h.old_start, h.old_count, h.new_start, h.new_count), (1, 3, 1, 4));
+        assert_eq!(
+            (h.old_start, h.old_count, h.new_start, h.new_count),
+            (1, 3, 1, 4)
+        );
         let nos: Vec<_> = h.lines.iter().map(|l| (l.old_no, l.new_no)).collect();
         assert_eq!(
             nos,

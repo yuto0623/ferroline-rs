@@ -29,7 +29,9 @@ const NO_W: f32 = 44.0;
 
 impl RepoView {
     fn diff_rows(&self, layout: DiffLayout) -> Vec<DiffRow> {
-        let Some(diff) = &self.diff else { return Vec::new() };
+        let Some(diff) = &self.diff else {
+            return Vec::new();
+        };
         let mut rows = Vec::new();
         for (i, h) in diff.hunks.iter().enumerate() {
             rows.push(DiffRow::Hunk {
@@ -38,15 +40,21 @@ impl RepoView {
             });
             match layout {
                 DiffLayout::Inline => rows.extend(h.lines.iter().cloned().map(DiffRow::Inline)),
-                DiffLayout::SideBySide => {
-                    rows.extend(side_by_side(h).into_iter().map(|r| DiffRow::Pair(r.left, r.right)))
-                }
+                DiffLayout::SideBySide => rows.extend(
+                    side_by_side(h)
+                        .into_iter()
+                        .map(|r| DiffRow::Pair(r.left, r.right)),
+                ),
             }
         }
         rows
     }
 
-    pub fn render_diff_view(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_diff_view(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let layout = cx.global::<SettingsGlobal>().0.diff.layout;
         let Some(file) = self.open_file.clone() else {
             return div().into_any_element();
@@ -79,7 +87,11 @@ impl RepoView {
             .border_b_1()
             .border_color(hex(Palette::BORDER))
             .bg(hex(Palette::PANEL))
-            .child(div().text_color(hex(Palette::TEXT_DIM)).child(IconName::FileDiff))
+            .child(
+                div()
+                    .text_color(hex(Palette::TEXT_DIM))
+                    .child(IconName::FileDiff),
+            )
             .child(
                 div()
                     .flex_1()
@@ -91,7 +103,12 @@ impl RepoView {
                     .font_family(MONO)
                     .child(title),
             )
-            .child(div().text_xs().text_color(hex(Palette::TEXT_DIM)).child(target_label))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(hex(Palette::TEXT_DIM))
+                    .child(target_label),
+            )
             .child(
                 Button::new("layout-sbs")
                     .label(text::SIDE_BY_SIDE)
@@ -166,7 +183,13 @@ fn set_layout(layout: DiffLayout, cx: &mut App) {
     cx.refresh_windows();
 }
 
-fn render_diff_row(row: &DiffRow, ix: usize, can_stage: bool, staged: bool, cx: &mut Context<RepoView>) -> AnyElement {
+fn render_diff_row(
+    row: &DiffRow,
+    ix: usize,
+    can_stage: bool,
+    staged: bool,
+    cx: &mut Context<RepoView>,
+) -> AnyElement {
     match row {
         DiffRow::Hunk { index, header } => {
             let index = *index;
@@ -180,14 +203,26 @@ fn render_diff_row(row: &DiffRow, ix: usize, can_stage: bool, staged: bool, cx: 
                 .bg(hexa(Palette::ACCENT, 0.10))
                 .text_xs()
                 .text_color(hex(Palette::TEXT_DIM))
-                .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(header.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(header.clone()),
+                )
                 .when(can_stage, |d| {
                     d.child(
                         Button::new(("hunk", ix))
-                            .label(if staged { text::UNSTAGE_HUNK } else { text::STAGE_HUNK })
+                            .label(if staged {
+                                text::UNSTAGE_HUNK
+                            } else {
+                                text::STAGE_HUNK
+                            })
                             .xsmall()
                             .ghost()
-                            .on_click(cx.listener(move |this, _, window, cx| this.stage_hunk(index, window, cx))),
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.stage_hunk(index, window, cx)
+                            })),
                     )
                 })
                 .into_any_element()
@@ -262,11 +297,24 @@ fn line_text(l: &DiffLine) -> Div {
         .whitespace_nowrap()
         .text_sm()
         .line_height(px(LINE_H))
-        .child(div().w(px(14.)).flex_shrink_0().text_color(color).child(sign))
         .child(
             div()
-                .text_color(if l.kind == DiffLineKind::Context { hex(Palette::TEXT) } else { color.opacity(1.0) })
-                .when(matches!(l.kind, DiffLineKind::Added | DiffLineKind::Removed), |d| d.text_color(hex(Palette::TEXT)))
+                .w(px(14.))
+                .flex_shrink_0()
+                .text_color(color)
+                .child(sign),
+        )
+        .child(
+            div()
+                .text_color(if l.kind == DiffLineKind::Context {
+                    hex(Palette::TEXT)
+                } else {
+                    color.opacity(1.0)
+                })
+                .when(
+                    matches!(l.kind, DiffLineKind::Added | DiffLineKind::Removed),
+                    |d| d.text_color(hex(Palette::TEXT)),
+                )
                 .child(text),
         )
 }

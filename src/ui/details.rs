@@ -24,8 +24,16 @@ use crate::ui::theme::{Palette, hex, hexa};
 /// ツリー表示の 1 行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TreeRow {
-    Dir { path: String, name: String, depth: usize },
-    File { index: usize, name: String, depth: usize },
+    Dir {
+        path: String,
+        name: String,
+        depth: usize,
+    },
+    File {
+        index: usize,
+        name: String,
+        depth: usize,
+    },
 }
 
 /// パスの一覧をフォルダごとにまとめ、表示する行の並びにする（畳んだフォルダの中は出さない）。
@@ -44,7 +52,13 @@ pub fn build_tree(paths: &[&str], collapsed: &HashSet<String>) -> Vec<TreeRow> {
         }
         node.files.push((parts[parts.len() - 1].to_string(), i));
     }
-    fn walk(node: &Node, prefix: &str, depth: usize, collapsed: &HashSet<String>, out: &mut Vec<TreeRow>) {
+    fn walk(
+        node: &Node,
+        prefix: &str,
+        depth: usize,
+        collapsed: &HashSet<String>,
+        out: &mut Vec<TreeRow>,
+    ) {
         for (name, child) in &node.dirs {
             let path = if prefix.is_empty() {
                 name.clone()
@@ -105,14 +119,22 @@ impl RepoView {
                 .text_color(hex(Palette::TEXT_DIM))
                 .child(text::SELECT_COMMIT)
                 .into_any_element(),
-            Some(Selection::Uncommitted) => panel.child(self.render_staging(window, cx)).into_any_element(),
-            Some(Selection::Commit(_)) => panel.child(self.render_commit_detail(cx)).into_any_element(),
+            Some(Selection::Uncommitted) => panel
+                .child(self.render_staging(window, cx))
+                .into_any_element(),
+            Some(Selection::Commit(_)) => panel
+                .child(self.render_commit_detail(cx))
+                .into_any_element(),
         }
     }
 
     fn render_commit_detail(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(d) = self.detail.clone() else {
-            return div().p_3().text_color(hex(Palette::TEXT_DIM)).child(text::LOADING).into_any_element();
+            return div()
+                .p_3()
+                .text_color(hex(Palette::TEXT_DIM))
+                .child(text::LOADING)
+                .into_any_element();
         };
         let (subject, body) = match d.message.split_once('\n') {
             Some((s, b)) => (s.to_string(), b.trim().to_string()),
@@ -121,7 +143,11 @@ impl RepoView {
         let mut col = div().flex().flex_col().gap_2().p_3();
 
         if let Some(other) = &self.compare_with {
-            let from = d.parents.first().map(|p| short(p).to_string()).unwrap_or_default();
+            let from = d
+                .parents
+                .first()
+                .map(|p| short(p).to_string())
+                .unwrap_or_default();
             col = col.child(
                 div()
                     .px_2()
@@ -129,8 +155,18 @@ impl RepoView {
                     .rounded_md()
                     .bg(hexa(Palette::ACCENT, 0.15))
                     .text_sm()
-                    .child(format!("{}: {} … {}", text::COMPARING, from, short(&d.hash)))
-                    .child(div().text_xs().text_color(hex(Palette::TEXT_DIM)).child(short(other).to_string())),
+                    .child(format!(
+                        "{}: {} … {}",
+                        text::COMPARING,
+                        from,
+                        short(&d.hash)
+                    ))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(hex(Palette::TEXT_DIM))
+                            .child(short(other).to_string()),
+                    ),
             );
         }
 
@@ -161,32 +197,53 @@ impl RepoView {
             .text_xs()
             .child(meta_row(
                 text::AUTHOR,
-                format!("{} <{}>  {}", d.author_name, d.author_email, text::format_date(d.author_time)),
+                format!(
+                    "{} <{}>  {}",
+                    d.author_name,
+                    d.author_email,
+                    text::format_date(d.author_time)
+                ),
             ))
-            .when(d.committer_email != d.author_email || d.commit_time != d.author_time, |m| {
-                m.child(meta_row(
-                    text::COMMITTER,
-                    format!("{} <{}>  {}", d.committer_name, d.committer_email, text::format_date(d.commit_time)),
-                ))
-            })
+            .when(
+                d.committer_email != d.author_email || d.commit_time != d.author_time,
+                |m| {
+                    m.child(meta_row(
+                        text::COMMITTER,
+                        format!(
+                            "{} <{}>  {}",
+                            d.committer_name,
+                            d.committer_email,
+                            text::format_date(d.commit_time)
+                        ),
+                    ))
+                },
+            )
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .gap_2()
-                    .child(div().w(px(64.)).text_color(hex(Palette::TEXT_DIM)).child(text::COL_HASH))
+                    .child(
+                        div()
+                            .w(px(64.))
+                            .text_color(hex(Palette::TEXT_DIM))
+                            .child(text::COL_HASH),
+                    )
                     .child(div().font_family(MONO).child(hash.clone()))
                     .child(
-                        icon_button("copy-hash", IconName::Copy, text::COPY_HASH).on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(hash.clone()));
-                        }),
+                        icon_button("copy-hash", IconName::Copy, text::COPY_HASH).on_click(
+                            move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(hash.clone()));
+                            },
+                        ),
                     ),
             );
-        let mut parents = div()
-            .flex()
-            .flex_row()
-            .gap_2()
-            .child(div().w(px(64.)).text_color(hex(Palette::TEXT_DIM)).child(text::PARENTS));
+        let mut parents = div().flex().flex_row().gap_2().child(
+            div()
+                .w(px(64.))
+                .text_color(hex(Palette::TEXT_DIM))
+                .child(text::PARENTS),
+        );
         if self.compare_with.is_none() {
             for (i, p) in d.parents.iter().enumerate() {
                 let p2 = p.clone();
@@ -197,7 +254,9 @@ impl RepoView {
                         .text_color(hex(Palette::ACCENT))
                         .cursor_pointer()
                         .hover(|s| s.underline())
-                        .on_click(cx.listener(move |this, _, _, cx| this.select_commit_hash(&p2, cx)))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.select_commit_hash(&p2, cx)),
+                        )
                         .child(short(p).to_string()),
                 );
             }
@@ -206,10 +265,13 @@ impl RepoView {
 
         // 変更ファイル
         let files = d.files.clone();
-        col = col.child(self.files_header(&format!("{}（{}）", text::CHANGED_FILES, files.len()), cx).child(
-            icon_button("export", IconName::FolderOutput, text::EXPORT_FILES)
-                .on_click(cx.listener(|this, _, window, cx| this.ask_export(window, cx))),
-        ));
+        col = col.child(
+            self.files_header(&format!("{}（{}）", text::CHANGED_FILES, files.len()), cx)
+                .child(
+                    icon_button("export", IconName::FolderOutput, text::EXPORT_FILES)
+                        .on_click(cx.listener(|this, _, window, cx| this.ask_export(window, cx))),
+                ),
+        );
         col = col.child(self.render_file_list("commit-files", &files, FileGroup::Commit, cx));
         col.into_any_element()
     }
@@ -253,7 +315,13 @@ impl RepoView {
             )
     }
 
-    fn render_file_list(&self, id: &'static str, files: &[FileChange], group: FileGroup, cx: &mut Context<Self>) -> Div {
+    fn render_file_list(
+        &self,
+        id: &'static str,
+        files: &[FileChange],
+        group: FileGroup,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let view = cx.global::<SettingsGlobal>().0.files.view;
         let mut col = div().flex().flex_col();
         if files.is_empty() {
@@ -303,13 +371,29 @@ impl RepoView {
                                         }
                                         cx.notify();
                                     }))
-                                    .child(if is_collapsed { IconName::ChevronRight } else { IconName::ChevronDown })
-                                    .child(if is_collapsed { IconName::FolderClosed } else { IconName::FolderOpen })
+                                    .child(if is_collapsed {
+                                        IconName::ChevronRight
+                                    } else {
+                                        IconName::ChevronDown
+                                    })
+                                    .child(if is_collapsed {
+                                        IconName::FolderClosed
+                                    } else {
+                                        IconName::FolderOpen
+                                    })
                                     .child(name),
                             );
                         }
                         TreeRow::File { index, name, depth } => {
-                            col = col.child(self.file_row(id, index, &files[index], name, depth, group, cx));
+                            col = col.child(self.file_row(
+                                id,
+                                index,
+                                &files[index],
+                                name,
+                                depth,
+                                group,
+                                cx,
+                            ));
                         }
                     }
                 }
@@ -340,7 +424,13 @@ impl RepoView {
         };
         let is_open = match (&self.open_file, &target) {
             (Some(o), Some(t)) => o.path == f.path && o.target == *t,
-            (Some(o), None) => o.path == f.path && matches!(o.target, DiffTarget::Commit { .. } | DiffTarget::Range { .. }),
+            (Some(o), None) => {
+                o.path == f.path
+                    && matches!(
+                        o.target,
+                        DiffTarget::Commit { .. } | DiffTarget::Range { .. }
+                    )
+            }
             _ => false,
         };
         let f2 = f.clone();
@@ -392,31 +482,59 @@ impl RepoView {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_color(hex(if f.kind == ChangeKind::Deleted { Palette::TEXT_DIM } else { Palette::TEXT }))
+                    .text_color(hex(if f.kind == ChangeKind::Deleted {
+                        Palette::TEXT_DIM
+                    } else {
+                        Palette::TEXT
+                    }))
                     .when(f.kind == ChangeKind::Deleted, |d| d.line_through())
                     .child(name),
             )
-            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tooltip_path.clone()).build(window, cx));
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tooltip_path.clone()).build(window, cx)
+            });
 
         match group {
             FileGroup::Commit => {}
             FileGroup::Staged => {
                 let p = path.clone();
                 row = row.child(
-                    icon_button(SharedString::from(format!("unstage-{index}")), IconName::Minus, text::UNSTAGE)
-                        .on_click(cx.listener(move |this, _, window, cx| this.unstage_paths(vec![p.clone()], window, cx))),
+                    icon_button(
+                        SharedString::from(format!("unstage-{index}")),
+                        IconName::Minus,
+                        text::UNSTAGE,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.unstage_paths(vec![p.clone()], window, cx)
+                    })),
                 );
             }
             FileGroup::Unstaged => {
                 let (p1, p2) = (path.clone(), path.clone());
                 row = row
                     .child(
-                        icon_button(SharedString::from(format!("discard-{index}")), IconName::Undo2, text::DISCARD)
-                            .on_click(cx.listener(move |this, _, window, cx| this.ask_discard(vec![p1.clone()], window, cx))),
+                        icon_button(
+                            SharedString::from(format!("discard-{index}")),
+                            IconName::Undo2,
+                            text::DISCARD,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.ask_discard(vec![p1.clone()], window, cx)
+                            },
+                        )),
                     )
                     .child(
-                        icon_button(SharedString::from(format!("stage-{index}")), IconName::Plus, text::STAGE)
-                            .on_click(cx.listener(move |this, _, window, cx| this.stage_paths(vec![p2.clone()], window, cx))),
+                        icon_button(
+                            SharedString::from(format!("stage-{index}")),
+                            IconName::Plus,
+                            text::STAGE,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.stage_paths(vec![p2.clone()], window, cx)
+                            },
+                        )),
                     );
             }
         }
@@ -427,8 +545,18 @@ impl RepoView {
 
     fn render_staging(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _ = window;
-        let staged: Vec<FileChange> = self.status.staged.iter().map(|e| e.change.clone()).collect();
-        let unstaged: Vec<FileChange> = self.status.unstaged.iter().map(|e| e.change.clone()).collect();
+        let staged: Vec<FileChange> = self
+            .status
+            .staged
+            .iter()
+            .map(|e| e.change.clone())
+            .collect();
+        let unstaged: Vec<FileChange> = self
+            .status
+            .unstaged
+            .iter()
+            .map(|e| e.change.clone())
+            .collect();
         let unstaged_paths: Vec<String> = unstaged.iter().map(|f| f.path.clone()).collect();
 
         let mut col = div().flex().flex_col().gap_1().p_3();
@@ -464,7 +592,9 @@ impl RepoView {
                                         .label(text::CONTINUE_REBASE)
                                         .small()
                                         .primary()
-                                        .on_click(cx.listener(|this, _, window, cx| this.continue_rebase(window, cx))),
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.continue_rebase(window, cx)
+                                        })),
                                 )
                             })
                             .child(
@@ -472,7 +602,9 @@ impl RepoView {
                                     .label(text::ABORT)
                                     .small()
                                     .danger()
-                                    .on_click(cx.listener(|this, _, window, cx| this.abort_in_progress(window, cx))),
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.abort_in_progress(window, cx)
+                                    })),
                             ),
                     ),
             );
@@ -483,13 +615,16 @@ impl RepoView {
             self.files_header(&format!("{}（{}）", text::UNSTAGED, unstaged.len()), cx)
                 .when(!unstaged.is_empty(), |h| {
                     h.child(
-                        icon_button("discard-all", IconName::Undo2, text::DISCARD_ALL).on_click(cx.listener(
-                            move |this, _, window, cx| this.ask_discard(unstaged_paths.clone(), window, cx),
-                        )),
+                        icon_button("discard-all", IconName::Undo2, text::DISCARD_ALL).on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                this.ask_discard(unstaged_paths.clone(), window, cx)
+                            }),
+                        ),
                     )
                     .child(
-                        icon_button("stage-all", IconName::ChevronsDown, text::STAGE_ALL)
-                            .on_click(cx.listener(|this, _, window, cx| this.stage_all(window, cx))),
+                        icon_button("stage-all", IconName::ChevronsDown, text::STAGE_ALL).on_click(
+                            cx.listener(|this, _, window, cx| this.stage_all(window, cx)),
+                        ),
                     )
                 }),
         );
@@ -501,7 +636,9 @@ impl RepoView {
                 .when(!staged.is_empty(), |h| {
                     h.child(
                         icon_button("unstage-all", IconName::ChevronsUp, text::UNSTAGE_ALL)
-                            .on_click(cx.listener(|this, _, window, cx| this.unstage_all(window, cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.unstage_all(window, cx)),
+                            ),
                     )
                 }),
         );
@@ -548,8 +685,20 @@ fn meta_row(label: &'static str, value: String) -> impl IntoElement {
         .flex()
         .flex_row()
         .gap_2()
-        .child(div().w(px(64.)).flex_shrink_0().text_color(hex(Palette::TEXT_DIM)).child(label))
-        .child(div().flex_1().min_w_0().text_color(hex(Palette::TEXT)).child(value))
+        .child(
+            div()
+                .w(px(64.))
+                .flex_shrink_0()
+                .text_color(hex(Palette::TEXT_DIM))
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(hex(Palette::TEXT))
+                .child(value),
+        )
 }
 
 fn set_file_view(view: FileView, cx: &mut App) {
@@ -576,7 +725,10 @@ mod tests {
                 TreeRow::File { name, depth, .. } => format!("{}{}", " ".repeat(*depth), name),
             })
             .collect();
-        assert_eq!(names, vec!["src/", " ui/", "  b.rs", " a.rs", " c.rs", "README.md"]);
+        assert_eq!(
+            names,
+            vec!["src/", " ui/", "  b.rs", " a.rs", " c.rs", "README.md"]
+        );
 
         let mut collapsed = HashSet::new();
         collapsed.insert("src/ui".to_string());

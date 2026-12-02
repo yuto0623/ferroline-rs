@@ -97,8 +97,10 @@ pub const UNSTAGE_HUNK: &str = "この部分を取り消し";
 pub const CLOSE: &str = "閉じる";
 
 // ---- 進行中の操作 ----
-pub const MERGE_IN_PROGRESS: &str = "マージの途中です。コンフリクトを解決してコミットするか、中止してください。";
-pub const REBASE_IN_PROGRESS: &str = "リベースの途中です。コンフリクトを解決して続けるか、中止してください。";
+pub const MERGE_IN_PROGRESS: &str =
+    "マージの途中です。コンフリクトを解決してコミットするか、中止してください。";
+pub const REBASE_IN_PROGRESS: &str =
+    "リベースの途中です。コンフリクトを解決して続けるか、中止してください。";
 pub const CHERRY_PICK_IN_PROGRESS: &str = "チェリーピックの途中です。";
 pub const REVERT_IN_PROGRESS: &str = "リバートの途中です。";
 pub const ABORT: &str = "中止";
@@ -168,7 +170,10 @@ pub fn confirm_discard(paths: &[String]) -> String {
     if paths.len() == 1 {
         format!("「{}」の変更を破棄します。元に戻せません。", paths[0])
     } else {
-        format!("{} 個のファイルの変更を破棄します。元に戻せません。", paths.len())
+        format!(
+            "{} 個のファイルの変更を破棄します。元に戻せません。",
+            paths.len()
+        )
     }
 }
 pub fn confirm_reset(branch: &str, hash: &str) -> String {
@@ -310,9 +315,10 @@ pub fn initials(name: &str) -> String {
                 s.extend(c.to_uppercase());
                 // ASCII の名前は 2 文字、日本語などは 1 文字
                 if c.is_ascii_alphabetic()
-                    && let Some(c2) = chars.next() {
-                        s.extend(c2.to_lowercase());
-                    }
+                    && let Some(c2) = chars.next()
+                {
+                    s.extend(c2.to_lowercase());
+                }
             }
         }
         _ => {

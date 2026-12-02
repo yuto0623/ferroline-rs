@@ -88,7 +88,10 @@ where
             let color = lanes[first].as_ref().map(|l| l.color).unwrap_or(0);
             (first, color)
         } else {
-            let free = lanes.iter().position(Option::is_none).unwrap_or(lanes.len());
+            let free = lanes
+                .iter()
+                .position(Option::is_none)
+                .unwrap_or(lanes.len());
             let color = next_color;
             next_color += 1;
             (free, color)
@@ -135,9 +138,10 @@ where
             if parents[..k].contains(p) {
                 continue;
             }
-            let existing = lanes.iter().enumerate().position(|(i, l)| {
-                i != lane && matches!(l, Some(l) if &l.waiting_for == p)
-            });
+            let existing = lanes
+                .iter()
+                .enumerate()
+                .position(|(i, l)| i != lane && matches!(l, Some(l) if &l.waiting_for == p));
             match existing {
                 Some(j) => {
                     let c = lanes[j].as_ref().map(|l| l.color).unwrap_or(0);
@@ -226,7 +230,14 @@ mod tests {
         assert_eq!(lanes(&g), vec![0, 0, 0]);
         assert_eq!(g.max_width, 1);
         assert_eq!(g.rows[0].upper, vec![]);
-        assert_eq!(g.rows[0].lower, vec![Line { from: 0, to: 0, color: 0 }]);
+        assert_eq!(
+            g.rows[0].lower,
+            vec![Line {
+                from: 0,
+                to: 0,
+                color: 0
+            }]
+        );
         assert_eq!(g.rows[2].lower, vec![]);
     }
 
@@ -239,22 +250,39 @@ mod tests {
         //  a |
         //  |/
         //  r
-        let g = run(&[
-            ("m", &["a", "f"]),
-            ("f", &["r"]),
-            ("a", &["r"]),
-            ("r", &[]),
-        ]);
+        let g = run(&[("m", &["a", "f"]), ("f", &["r"]), ("a", &["r"]), ("r", &[])]);
         assert_eq!(lanes(&g), vec![0, 1, 0, 0]);
         // マージで第 2 親のレーンを開く
         assert_eq!(
             g.rows[0].lower,
-            vec![Line { from: 0, to: 0, color: 0 }, Line { from: 0, to: 1, color: 1 }]
+            vec![
+                Line {
+                    from: 0,
+                    to: 0,
+                    color: 0
+                },
+                Line {
+                    from: 0,
+                    to: 1,
+                    color: 1
+                }
+            ]
         );
         // r で 2 本が合流する
         assert_eq!(
             g.rows[3].upper,
-            vec![Line { from: 0, to: 0, color: 0 }, Line { from: 1, to: 0, color: 1 }]
+            vec![
+                Line {
+                    from: 0,
+                    to: 0,
+                    color: 0
+                },
+                Line {
+                    from: 1,
+                    to: 0,
+                    color: 1
+                }
+            ]
         );
         assert_eq!(g.rows[3].color, 0);
     }
@@ -264,7 +292,14 @@ mod tests {
         // b1 と b2 がどちらも r から分かれている
         let g = run(&[("b1", &["r"]), ("b2", &["r"]), ("r", &[])]);
         assert_eq!(lanes(&g), vec![0, 1, 0]);
-        assert_eq!(g.rows[1].upper, vec![Line { from: 0, to: 0, color: 0 }]);
+        assert_eq!(
+            g.rows[1].upper,
+            vec![Line {
+                from: 0,
+                to: 0,
+                color: 0
+            }]
+        );
         assert_eq!(g.rows[2].upper.len(), 2);
     }
 

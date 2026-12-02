@@ -13,7 +13,11 @@ use crate::ui::repo_view::{RepoView, Section};
 use crate::ui::theme::{Palette, hex, hexa};
 
 impl RepoView {
-    pub fn render_sidebar(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_sidebar(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let view = cx.entity().downgrade();
         let current = self.current_branch().map(str::to_string);
         let mut col = div()
@@ -28,7 +32,13 @@ impl RepoView {
 
         // ローカル
         let locals: Vec<RefLabel> = self.refs.branches().cloned().collect();
-        col = col.child(self.section_header(Section::Local, text::LOCAL, IconName::Monitor, locals.len(), cx));
+        col = col.child(self.section_header(
+            Section::Local,
+            text::LOCAL,
+            IconName::Monitor,
+            locals.len(),
+            cx,
+        ));
         if !self.collapsed_sections.contains(&Section::Local) {
             for (i, l) in locals.iter().enumerate() {
                 col = col.child(self.ref_row(("local", i), l, current.as_deref(), 1, &view, cx));
@@ -37,7 +47,13 @@ impl RepoView {
 
         // リモート（リモートごとにまとめる）
         let remotes: Vec<RefLabel> = self.refs.remote_branches().cloned().collect();
-        col = col.child(self.section_header(Section::Remote, text::REMOTE, IconName::Globe, remotes.len(), cx));
+        col = col.child(self.section_header(
+            Section::Remote,
+            text::REMOTE,
+            IconName::Globe,
+            remotes.len(),
+            cx,
+        ));
         if !self.collapsed_sections.contains(&Section::Remote) {
             let mut k = 0;
             for remote in self.refs.remotes.clone() {
@@ -58,7 +74,8 @@ impl RepoView {
                     .iter()
                     .filter(|l| matches!(&l.kind, RefKind::Remote { remote: r } if *r == remote))
                 {
-                    col = col.child(self.ref_row(("remote", k), l, current.as_deref(), 2, &view, cx));
+                    col =
+                        col.child(self.ref_row(("remote", k), l, current.as_deref(), 2, &view, cx));
                     k += 1;
                 }
             }
@@ -66,7 +83,13 @@ impl RepoView {
 
         // タグ
         let tags: Vec<RefLabel> = self.refs.tags().cloned().collect();
-        col = col.child(self.section_header(Section::Tags, text::TAGS, IconName::Tag, tags.len(), cx));
+        col = col.child(self.section_header(
+            Section::Tags,
+            text::TAGS,
+            IconName::Tag,
+            tags.len(),
+            cx,
+        ));
         if !self.collapsed_sections.contains(&Section::Tags) {
             for (i, l) in tags.iter().enumerate() {
                 col = col.child(self.ref_row(("tag", i), l, current.as_deref(), 1, &view, cx));
@@ -75,14 +98,24 @@ impl RepoView {
 
         // スタッシュ
         let stashes = self.refs.stashes.clone();
-        col = col.child(self.section_header(Section::Stashes, text::STASHES, IconName::Archive, stashes.len(), cx));
+        col = col.child(self.section_header(
+            Section::Stashes,
+            text::STASHES,
+            IconName::Archive,
+            stashes.len(),
+            cx,
+        ));
         if !self.collapsed_sections.contains(&Section::Stashes) {
             for (i, s) in stashes.into_iter().enumerate() {
                 let v = view.clone();
                 let s2 = s.clone();
                 col = col.child(
                     sidebar_row(("stash", i), 1)
-                        .child(div().text_color(hex(Palette::TEXT_DIM)).child(IconName::Archive))
+                        .child(
+                            div()
+                                .text_color(hex(Palette::TEXT_DIM))
+                                .child(IconName::Archive),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -136,7 +169,11 @@ impl RepoView {
             .child(icon)
             .child(title)
             .child(div().flex_1())
-            .child(div().font_weight(FontWeight::NORMAL).child(count.to_string()))
+            .child(
+                div()
+                    .font_weight(FontWeight::NORMAL)
+                    .child(count.to_string()),
+            )
     }
 
     fn ref_row(
@@ -167,12 +204,19 @@ impl RepoView {
         let current_s = current.map(str::to_string);
         let in_graph = self.index_of.contains_key(&l.target);
         let mut row = sidebar_row(id, depth)
-            .when(is_current, |d| d.bg(hexa(Palette::ACCENT, 0.14)).font_weight(FontWeight::BOLD))
+            .when(is_current, |d| {
+                d.bg(hexa(Palette::ACCENT, 0.14))
+                    .font_weight(FontWeight::BOLD)
+            })
             .when(!in_graph, |d| d.text_color(hex(Palette::TEXT_FAINT)))
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_color(hex(if is_current { Palette::ACCENT } else { Palette::TEXT_DIM }))
+                    .text_color(hex(if is_current {
+                        Palette::ACCENT
+                    } else {
+                        Palette::TEXT_DIM
+                    }))
                     .child(icon),
             )
             .child(
@@ -189,7 +233,9 @@ impl RepoView {
             })
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 if ev.click_count() >= 2 && !matches!(label.kind, RefKind::Tag { .. }) {
-                    if !(label.kind == RefKind::Branch && this.current_branch() == Some(label.name.as_str())) {
+                    if !(label.kind == RefKind::Branch
+                        && this.current_branch() == Some(label.name.as_str()))
+                    {
                         this.ask_checkout(&label, window, cx);
                     }
                 } else {
@@ -213,7 +259,9 @@ impl RepoView {
                     this.ask_drop_branch(d.name.clone(), target_name.clone(), window, cx);
                 }));
         }
-        row.context_menu(move |m, _w, _cx| menus::ref_menu_items(m, &v, &label2, current_s.as_deref()))
+        row.context_menu(move |m, _w, _cx| {
+            menus::ref_menu_items(m, &v, &label2, current_s.as_deref())
+        })
     }
 }
 
