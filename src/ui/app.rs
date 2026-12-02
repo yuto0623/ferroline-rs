@@ -290,7 +290,15 @@ impl FerrolineApp {
         let relative = Opt::new(text::SETTING_DATE_RELATIVE, s.commit_list.date_format == DateFormat::Relative);
         let date_order = Opt::new(text::SETTING_DATE_ORDER, s.graph.order == CommitOrder::Date);
         let remotes = Opt::new(text::SETTING_SHOW_REMOTES, s.graph.show_remote_branches);
-        let (rh, pg, rel, dord, rem) = (row_h.clone(), page.clone(), relative.clone(), date_order.clone(), remotes.clone());
+        let avatars = Opt::new(text::SETTING_AVATARS, s.avatars.enabled);
+        let (rh, pg, rel, dord, rem, av) = (
+            row_h.clone(),
+            page.clone(),
+            relative.clone(),
+            date_order.clone(),
+            remotes.clone(),
+            avatars.clone(),
+        );
         let tabs = self.tabs.clone();
         Confirm::new(text::SETTINGS_TITLE, text::SETTING_FILE)
         .target(crate::settings::Settings::path().display().to_string())
@@ -299,6 +307,8 @@ impl FerrolineApp {
         .option(relative)
         .option(date_order)
         .option(remotes)
+        .option(avatars)
+        .note(text::AVATARS_NOTE)
         .ok(text::OK)
         .open(window, cx, move |_window, cx| {
             let (rhv, pgv) = (rh.value(cx), pg.value(cx));
@@ -312,6 +322,7 @@ impl FerrolineApp {
             g.0.commit_list.date_format = if rel.get() { DateFormat::Relative } else { DateFormat::Absolute };
             g.0.graph.order = if dord.get() { CommitOrder::Date } else { CommitOrder::Topo };
             g.0.graph.show_remote_branches = rem.get();
+            g.0.avatars.enabled = av.get();
             let _ = g.0.save();
             for t in &tabs {
                 t.update(cx, |t, cx| t.reload(cx));

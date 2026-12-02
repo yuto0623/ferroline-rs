@@ -144,6 +144,8 @@ pub struct Confirm {
     pub fields: Vec<Field>,
     pub choice: Option<Choice>,
     pub options: Vec<Opt>,
+    /// 選択肢の下に出す補足
+    pub note: Option<String>,
     pub ok_label: &'static str,
     pub danger: bool,
 }
@@ -157,6 +159,7 @@ impl Confirm {
             fields: Vec::new(),
             choice: None,
             options: Vec::new(),
+            note: None,
             ok_label: text::OK,
             danger: false,
         }
@@ -175,6 +178,10 @@ impl Confirm {
     }
     pub fn option(mut self, o: Opt) -> Self {
         self.options.push(o);
+        self
+    }
+    pub fn note(mut self, n: impl Into<String>) -> Self {
+        self.note = Some(n.into());
         self
     }
     pub fn ok(mut self, label: &'static str) -> Self {
@@ -276,6 +283,17 @@ impl Confirm {
                             v.set(*checked);
                             window.refresh();
                         }),
+                );
+            }
+            if let Some(n) = &this.note {
+                body = body.child(
+                    div()
+                        .p_2()
+                        .rounded_md()
+                        .bg(hex(Palette::BG))
+                        .text_xs()
+                        .text_color(hex(Palette::TEXT_DIM))
+                        .child(n.clone()),
                 );
             }
             let ok = on_ok.clone();
