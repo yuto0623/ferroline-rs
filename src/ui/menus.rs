@@ -1,0 +1,220 @@
+//! 右クリックメニュー（仕様書 6 章: 対象ごとに出し分ける）。
+
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::*;
+
+use crate::git::{RefKind, RefLabel, StashEntry};
+use crate::text;
+use crate::ui::repo_view::RepoView;
+
+fn item(
+    view: &WeakEntity<RepoView>,
+    label: impl Into<SharedString>,
+    f: impl Fn(&mut RepoView, &mut Window, &mut Context<RepoView>) + 'static,
+) -> PopupMenuItem {
+    let view = view.clone();
+    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+        view.update(cx, |this, cx| f(this, window, cx)).ok();
+    })
+}
+
+fn copy_item(label: &'static str, value: String) -> PopupMenuItem {
+    PopupMenuItem::new(label).on_click(move |_, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
+    })
+}
+
+/// コミットの行のメニュー。
+pub fn commit_menu(
+    mut menu: PopupMenu,
+    view: &WeakEntity<RepoView>,
+    hash: &str,
+    subject: &str,
+    labels: &[RefLabel],
+    current: Option<&str>,
+    selected_other: bool,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let h = hash.to_string();
+    menu = menu
+        .item(item(view, text::CREATE_BRANCH_HERE, {
+            let h = h.clone();
+            move |this, w, cx| this.ask_create_branch(h.clone(), w, cx)
+        }))
+        .item(item(view, text::CREATE_TAG_HERE, {
+            let h = h.clone();
+            move |this, w, cx| this.ask_create_tag(h.clone(), w, cx)
+        }))
+        .item(item(view, text::CHECKOUT_COMMIT, {
+            let h = h.clone();
+            move |this, w, cx| this.ask_checkout_commit(h.clone(), w, cx)
+        }))
+        .separator()
+        .item(item(view, text::CHERRY_PICK, {
+            let h = h.clone();
+            move |this, w, cx| this.ask_cherry_pick(h.clone(), w, cx)
+        }))
+        .item(item(view, text::REVERT, {
+            let h = h.clone();
+            move |this, w, cx| this.ask_revert(h.clone(), w, cx)
+        }))
+        .item(item(view, text::RESET_TO_HERE, {
+            let h = h.clone();
+            move |this, w, cx| this.ask_reset(h.clone(), w, cx)
+        }));
+    if selected_other {
+        menu = menu.separator().item(item(view, text::COMPARE_WITH_SELECTED, {
+            let h = h.clone();
+            move |this, _w, cx| this.compare_with_selected(h.clone(), cx)
+        }));
+    }
+    menu = menu
+        .separator()
+        .item(copy_item(text::COPY_HASH, h.clone()))
+        .item(copy_item(text::COPY_MESSAGE, subject.to_string()));
+
+    // このコミットに付いているブランチ・タグの操作は小メニューにまとめる
+    for label in labels {
+        let title = match &label.kind {
+            RefKind::Branch => format!("ブランチ {}", label.name),
+            RefKind::Remote { .. } => format!("リモートブランチ {}", label.name),
+            RefKind::Tag { .. } => format!("タグ {}", label.name),
+        };
+        let view = view.clone();
+        let label = label.clone();
+        let current = current.map(str::to_string);
+        menu = menu.separator().submenu(title, window, cx, move |m, _w, _cx| {
+            ref_menu_items(m, &view, &label, current.as_deref())
+        });
+    }
+    menu
+}
+
+/// ブランチ・タグのメニュー項目。
+pub fn ref_menu_items(
+    mut menu: PopupMenu,
+    view: &WeakEntity<RepoView>,
+    label: &RefLabel,
+    current: Option<&str>,
+) -> PopupMenu {
+    let l = label.clone();
+    match &label.kind {
+        RefKind::Branch => {
+            let name = label.name.clone();
+            let is_current = current == Some(name.as_str());
+            if !is_current {
+                menu = menu.item(item(view, text::CHECKOUT, {
+                    let l = l.clone();
+                    move |this, w, cx| this.ask_checkout(&l, w, cx)
+                }));
+                if let Some(cur) = current {
+                    let cur = cur.to_string();
+                    menu = menu
+                        .item(item(view, text::merge_into_current(&name, &cur), {
+                            let (n, c) = (name.clone(), cur.clone());
+                            move |this, w, cx| this.ask_merge(n.clone(), c.clone(), w, cx)
+                        }))
+                        .item(item(view, text::rebase_current_onto(&cur, &name), {
+                            let (n, c) = (name.clone(), cur.clone());
+                            move |this, w, cx| this.ask_rebase(c.clone(), n.clone(), w, cx)
+                        }));
+                }
+            }
+            menu = menu
+                .item(item(view, text::PUSH, {
+                    let n = name.clone();
+                    move |this, w, cx| this.ask_push(Some(n.clone()), w, cx)
+                }))
+                .item(item(view, text::OPEN_PR, {
+                    let n = name.clone();
+                    move |this, _w, cx| this.open_pull_request_page(n.clone(), cx)
+                }))
+                .separator()
+                .item(item(view, text::RENAME_BRANCH, {
+                    let n = name.clone();
+                    move |this, w, cx| this.ask_rename_branch(n.clone(), w, cx)
+                }));
+            if !is_current {
+                menu = menu.item(
+                    item(view, text::DELETE_BRANCH, {
+                        let n = name.clone();
+                        move |this, w, cx| this.ask_delete_branch(n.clone(), w, cx)
+                    })
+                    .danger(),
+                );
+            }
+            menu = menu.separator().item(copy_item(text::COPY_HASH, label.target.clone()));
+        }
+        RefKind::Remote { .. } => {
+            menu = menu.item(item(view, text::CHECKOUT_REMOTE, {
+                let l = l.clone();
+                move |this, w, cx| this.ask_checkout_remote(&l, w, cx)
+            }));
+            if let Some(cur) = current {
+                let cur = cur.to_string();
+                let name = label.name.clone();
+                menu = menu
+                    .item(item(view, text::merge_into_current(&name, &cur), {
+                        let (n, c) = (name.clone(), cur.clone());
+                        move |this, w, cx| this.ask_merge(n.clone(), c.clone(), w, cx)
+                    }))
+                    .item(item(view, text::rebase_current_onto(&cur, &name), {
+                        let (n, c) = (name.clone(), cur.clone());
+                        move |this, w, cx| this.ask_rebase(c.clone(), n.clone(), w, cx)
+                    }));
+            }
+            menu = menu.separator().item(
+                item(view, text::DELETE_REMOTE_BRANCH, {
+                    let l = l.clone();
+                    move |this, w, cx| this.ask_delete_remote_branch(&l, w, cx)
+                })
+                .danger(),
+            );
+        }
+        RefKind::Tag { .. } => {
+            let name = label.name.clone();
+            menu = menu
+                .item(item(view, text::PUSH_TAG, {
+                    let n = name.clone();
+                    move |this, w, cx| this.push_tag(n.clone(), w, cx)
+                }))
+                .item(
+                    item(view, text::DELETE_TAG, {
+                        let n = name.clone();
+                        move |this, w, cx| this.ask_delete_tag(n.clone(), w, cx)
+                    })
+                    .danger(),
+                );
+        }
+    }
+    menu
+}
+
+pub fn stash_menu(menu: PopupMenu, view: &WeakEntity<RepoView>, stash: &StashEntry) -> PopupMenu {
+    let s = stash.selector.clone();
+    menu.item(item(view, text::STASH_APPLY, {
+        let s = s.clone();
+        move |this, w, cx| this.stash_apply(s.clone(), false, w, cx)
+    }))
+    .item(item(view, text::STASH_POP, {
+        let s = s.clone();
+        move |this, w, cx| this.stash_apply(s.clone(), true, w, cx)
+    }))
+    .separator()
+    .item(
+        item(view, text::STASH_DROP, {
+            let s = s.clone();
+            move |this, w, cx| this.ask_stash_drop(s.clone(), w, cx)
+        })
+        .danger(),
+    )
+}
+
+/// 変更ファイルのメニュー。
+pub fn file_menu(menu: PopupMenu, view: &WeakEntity<RepoView>, path: &str) -> PopupMenu {
+    let p = path.to_string();
+    menu.item(item(view, text::FILE_HISTORY, move |this, w, cx| this.show_file_history(p.clone(), w, cx)))
+        .separator()
+        .item(copy_item(text::COPY_PATH, path.to_string()))
+}
