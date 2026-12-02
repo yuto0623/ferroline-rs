@@ -1,0 +1,858 @@
+//! アプリ全体: ツールバー・タブ・キーボード操作（仕様書 4・6 章）。
+
+use std::path::{Path, PathBuf};
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::git::Repo;
+use crate::settings::{AppState, CommitOrder, DateFormat};
+use crate::text;
+use crate::ui::SettingsGlobal;
+use crate::ui::dialogs::{self, Confirm, Field, Opt, icon_button};
+use crate::ui::repo_view::{RepoView, RepoViewEvent};
+use crate::ui::theme::{Palette, hex, hexa};
+
+gpui_kit::actions!(
+    ferroline,
+    [
+        FocusSearch,
+        Reload,
+        SelectPrev,
+        SelectNext,
+        Dismiss,
+        OpenRepository,
+        CloseTab,
+        NextTab,
+        PrevTab,
+    ]
+);
+
+const CONTEXT: &str = "Ferroline";
+
+/// キーの割り当て（独自）。検索・再読み込み・上下移動・Esc は最初の版から入れる。
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("ctrl-f", FocusSearch, Some(CONTEXT)),
+        KeyBinding::new("f5", Reload, Some(CONTEXT)),
+        KeyBinding::new("ctrl-r", Reload, Some(CONTEXT)),
+        KeyBinding::new("up", SelectPrev, Some(CONTEXT)),
+        KeyBinding::new("down", SelectNext, Some(CONTEXT)),
+        KeyBinding::new("escape", Dismiss, Some(CONTEXT)),
+        KeyBinding::new("ctrl-o", OpenRepository, Some(CONTEXT)),
+        KeyBinding::new("ctrl-w", CloseTab, Some(CONTEXT)),
+        KeyBinding::new("ctrl-tab", NextTab, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-tab", PrevTab, Some(CONTEXT)),
+    ]);
+}
+
+pub struct FerrolineApp {
+    tabs: Vec<Entity<RepoView>>,
+    active: usize,
+    state: AppState,
+    search: Entity<InputState>,
+    search_regex: bool,
+    focus: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl FerrolineApp {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(text::SEARCH_PLACEHOLDER));
+        let sub = cx.subscribe_in(&search, window, |this, state, ev: &InputEvent, window, cx| match ev {
+            InputEvent::Change => {
+                let q = state.read(cx).value().to_string();
+                let regex = this.search_regex;
+                if let Some(t) = this.active_tab() {
+                    t.update(cx, |t, cx| t.set_search(q, regex, cx));
+                }
+            }
+            InputEvent::PressEnter { shift, .. } => {
+                let forward = !*shift;
+                if let Some(t) = this.active_tab() {
+                    t.update(cx, |t, cx| t.next_match(forward, cx));
+                }
+                let _ = window;
+            }
+            _ => {}
+        });
+        let state = AppState::load();
+        let mut app = FerrolineApp {
+            tabs: Vec::new(),
+            active: 0,
+            state,
+            search,
+            search_regex: false,
+            focus: cx.focus_handle(),
+            _subscriptions: vec![sub],
+        };
+
+        // 起動時に開くもの: 確認用の環境変数 → 前回のタブ
+        let debug_open = debug_env("FERROLINE_DEBUG_OPEN");
+        let to_open: Vec<PathBuf> = match &debug_open {
+            Some(v) => v.split(';').filter(|s| !s.is_empty()).map(PathBuf::from).collect(),
+            None => app.state.open_tabs.clone(),
+        };
+        let active = app.state.active_tab;
+        for p in to_open {
+            app.open_path(&p, false, window, cx);
+        }
+        if debug_open.is_none() && active < app.tabs.len() {
+            app.active = active;
+        }
+        app.apply_panel_state(cx);
+        app.check_git_version(window, cx);
+        app.focus.focus(window, cx);
+        app.schedule_debug_hooks(window, cx);
+        app
+    }
+
+    fn active_tab(&self) -> Option<&Entity<RepoView>> {
+        self.tabs.get(self.active)
+    }
+
+    fn check_git_version(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match crate::git::version() {
+            None => dialogs::notify_error(window, cx, text::GIT_NOT_FOUND),
+            Some(v) if v < (2, 30, 0) => dialogs::notify_error(window, cx, &text::git_too_old(v)),
+            _ => {}
+        }
+    }
+
+    /// フォルダを開いてタブに加える（すでに開いていればそのタブへ移る）。
+    pub fn open_path(&mut self, path: &Path, save: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let repo = match Repo::open(path) {
+            Ok(r) => r,
+            Err(e) => {
+                if save {
+                    dialogs::show_git_error(window, cx, text::OPEN_REPO_FAILED, &e);
+                }
+                return;
+            }
+        };
+        if let Some(i) = self.tabs.iter().position(|t| t.read(cx).repo == repo) {
+            self.activate(i, window, cx);
+            return;
+        }
+        let root = repo.root().to_path_buf();
+        let view = cx.new(|cx| RepoView::new(repo, window, cx));
+        self._subscriptions
+            .push(cx.subscribe(&view, |_this, _, _e: &RepoViewEvent, cx| cx.notify()));
+        self.tabs.push(view);
+        self.state.touch_recent(&root);
+        let last = self.tabs.len() - 1;
+        self.activate(last, window, cx);
+        if save {
+            self.save_state(cx);
+        }
+    }
+
+    fn activate(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        self.active = i;
+        // 検索欄はタブごとの検索語に合わせる
+        let q = self.tabs[i].read(cx).search.clone();
+        self.search.update(cx, |s, cx| s.set_value(q, window, cx));
+        self.apply_panel_state(cx);
+        self.save_state(cx);
+        cx.notify();
+    }
+
+    fn close_tab(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        let t = self.tabs.remove(i);
+        let root = t.read(cx).repo.root().to_path_buf();
+        self.state.touch_recent(&root);
+        if self.active >= self.tabs.len() && self.active > 0 {
+            self.active -= 1;
+        } else if i < self.active {
+            self.active -= 1;
+        }
+        if !self.tabs.is_empty() {
+            self.activate(self.active, window, cx);
+        }
+        self.save_state(cx);
+        cx.notify();
+    }
+
+    fn close_other_tabs(&mut self, keep: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if keep >= self.tabs.len() {
+            return;
+        }
+        let kept = self.tabs[keep].clone();
+        for t in &self.tabs {
+            if *t != kept {
+                let root = t.read(cx).repo.root().to_path_buf();
+                self.state.touch_recent(&root);
+            }
+        }
+        self.state.touch_recent(kept.read(cx).repo.root());
+        self.tabs = vec![kept];
+        self.activate(0, window, cx);
+    }
+
+    fn save_state(&mut self, cx: &mut Context<Self>) {
+        self.state.open_tabs = self
+            .tabs
+            .iter()
+            .map(|t| t.read(cx).repo.root().to_path_buf())
+            .collect();
+        self.state.active_tab = self.active;
+        if let Some(t) = self.active_tab() {
+            let t = t.read(cx);
+            self.state.sidebar_width = Some(t.sidebar_width);
+            self.state.detail_width = Some(t.detail_width);
+            self.state.sidebar_hidden = t.sidebar_hidden;
+            self.state.detail_hidden = t.detail_hidden;
+        }
+        if debug_env("FERROLINE_DEBUG_OPEN").is_none() {
+            let _ = self.state.save();
+        }
+    }
+
+    /// サイドバー・右パネルの幅と表示を、どのタブでも同じにする。
+    fn apply_panel_state(&mut self, cx: &mut Context<Self>) {
+        let s = self.state.clone();
+        for t in &self.tabs {
+            t.update(cx, |t, cx| {
+                if let Some(w) = s.sidebar_width {
+                    t.sidebar_width = w;
+                }
+                if let Some(w) = s.detail_width {
+                    t.detail_width = w;
+                }
+                t.sidebar_hidden = s.sidebar_hidden;
+                t.detail_hidden = s.detail_hidden;
+                cx.notify();
+            });
+        }
+    }
+
+    fn prompt_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(text::OPEN_REPO.into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else { return };
+            let Some(p) = paths.into_iter().next() else { return };
+            this.update_in(cx, |this, window, cx| this.open_path(&p, true, window, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn with_active(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut RepoView, &mut Context<RepoView>)) {
+        if let Some(t) = self.active_tab() {
+            t.update(cx, f);
+        }
+    }
+
+    fn with_active_window(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut RepoView, &mut Window, &mut Context<RepoView>),
+    ) {
+        if let Some(t) = self.active_tab().cloned() {
+            t.update(cx, |t, cx| f(t, window, cx));
+        }
+    }
+
+    fn toggle_panel(&mut self, sidebar: bool, cx: &mut Context<Self>) {
+        if sidebar {
+            self.state.sidebar_hidden = !self.state.sidebar_hidden;
+        } else {
+            self.state.detail_hidden = !self.state.detail_hidden;
+        }
+        self.apply_panel_state(cx);
+        let _ = self.state.save();
+        cx.notify();
+    }
+
+    // ---- 設定画面 ----
+
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let s = cx.global::<SettingsGlobal>().0.clone();
+        let row_h = Field::new(text::SETTING_ROW_HEIGHT, &s.graph.row_height.to_string(), window, cx);
+        let page = Field::new(text::SETTING_PAGE_SIZE, &s.commit_list.page_size.to_string(), window, cx);
+        let relative = Opt::new(text::SETTING_DATE_RELATIVE, s.commit_list.date_format == DateFormat::Relative);
+        let date_order = Opt::new(text::SETTING_DATE_ORDER, s.graph.order == CommitOrder::Date);
+        let remotes = Opt::new(text::SETTING_SHOW_REMOTES, s.graph.show_remote_branches);
+        let (rh, pg, rel, dord, rem) = (row_h.clone(), page.clone(), relative.clone(), date_order.clone(), remotes.clone());
+        let tabs = self.tabs.clone();
+        Confirm::new(text::SETTINGS_TITLE, text::SETTING_FILE)
+        .target(crate::settings::Settings::path().display().to_string())
+        .field(row_h)
+        .field(page)
+        .option(relative)
+        .option(date_order)
+        .option(remotes)
+        .ok(text::OK)
+        .open(window, cx, move |_window, cx| {
+            let (rhv, pgv) = (rh.value(cx), pg.value(cx));
+            let g = cx.global_mut::<SettingsGlobal>();
+            if let Ok(v) = rhv.parse::<f32>() {
+                g.0.graph.row_height = v.clamp(20.0, 60.0);
+            }
+            if let Ok(v) = pgv.parse::<usize>() {
+                g.0.commit_list.page_size = v.clamp(100, 100_000);
+            }
+            g.0.commit_list.date_format = if rel.get() { DateFormat::Relative } else { DateFormat::Absolute };
+            g.0.graph.order = if dord.get() { CommitOrder::Date } else { CommitOrder::Topo };
+            g.0.graph.show_remote_branches = rem.get();
+            let _ = g.0.save();
+            for t in &tabs {
+                t.update(cx, |t, cx| t.reload(cx));
+            }
+            true
+        });
+    }
+
+    // ---- 確認用フック（デバッグビルドのみ） ----
+
+    /// 環境変数で操作を再現し、画面を撮って確かめるためのフック（仕様書 11 章）。
+    /// - `FERROLINE_DEBUG_OPEN`   開くリポジトリ（`;` 区切り）
+    /// - `FERROLINE_DEBUG_SELECT` 選ぶ行の番号
+    /// - `FERROLINE_DEBUG_FILE`   開く変更ファイルの番号
+    /// - `FERROLINE_DEBUG_SEARCH` 検索語
+    /// - `FERROLINE_DEBUG_DIALOG` 開くダイアログ（`settings` / `branch` / `push` / `discard` / `error` / `history` / `author`）
+    fn schedule_debug_hooks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if debug_env("FERROLINE_DEBUG_OPEN").is_none() {
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+            this.update_in(cx, |this, window, cx| {
+                if let Some(q) = debug_env("FERROLINE_DEBUG_SEARCH") {
+                    this.search.update(cx, |s, cx| s.set_value(q.clone(), window, cx));
+                    let regex = this.search_regex;
+                    this.with_active(cx, |t, cx| t.set_search(q, regex, cx));
+                }
+                if let Some(row) = debug_env("FERROLINE_DEBUG_SELECT").and_then(|s| s.parse::<usize>().ok()) {
+                    this.with_active(cx, |t, cx| t.select_row(row, cx));
+                }
+            })
+            .ok();
+            cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
+            this.update_in(cx, |this, window, cx| {
+                if let Some(n) = debug_env("FERROLINE_DEBUG_FILE").and_then(|s| s.parse::<usize>().ok()) {
+                    this.with_active(cx, |t, cx| t.debug_open_file(n, cx));
+                }
+                match debug_env("FERROLINE_DEBUG_DIALOG").as_deref() {
+                    Some("settings") => this.open_settings(window, cx),
+                    Some("branch") => this.with_active_window(window, cx, |t, w, cx| t.ask_create_branch("HEAD".into(), w, cx)),
+                    Some("history") => this.with_active_window(window, cx, |t, w, cx| t.show_file_history("README.md".into(), w, cx)),
+                    Some("author") => this.with_active_window(window, cx, |t, w, cx| t.ask_repo_author(w, cx)),
+                    Some("push") => this.with_active_window(window, cx, |t, w, cx| t.ask_push(None, w, cx)),
+                    Some("discard") => this.with_active_window(window, cx, |t, w, cx| {
+                        let p: Vec<String> = t.status.unstaged.iter().map(|e| e.change.path.clone()).collect();
+                        t.ask_discard(p, w, cx)
+                    }),
+                    Some("error") => dialogs::show_git_error(
+                        window,
+                        cx,
+                        &text::failed(text::PUSH),
+                        &crate::git::GitError {
+                            command: "git push origin main".into(),
+                            message: "error: failed to push some refs to 'origin'".into(),
+                        },
+                    ),
+                    _ => {}
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+fn debug_env(name: &str) -> Option<String> {
+    if cfg!(debug_assertions) {
+        std::env::var(name).ok().filter(|s| !s.is_empty())
+    } else {
+        None
+    }
+}
+
+impl Render for FerrolineApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let title = match self.active_tab() {
+            Some(t) => format!("{} — {}", t.read(cx).repo.name(), text::APP_TITLE),
+            None => text::APP_TITLE.to_string(),
+        };
+        window.set_window_title(&title);
+
+        let body = match self.active_tab() {
+            Some(t) => div().flex_1().min_h_0().child(t.clone()).into_any_element(),
+            None => self.render_welcome(cx).into_any_element(),
+        };
+
+        div()
+            .key_context(CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.search.update(cx, |s, cx| s.focus(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &Reload, _, cx| this.with_active(cx, |t, cx| t.reload(cx))))
+            .on_action(cx.listener(|this, _: &SelectPrev, _, cx| this.with_active(cx, |t, cx| t.move_selection(-1, cx))))
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.with_active(cx, |t, cx| t.move_selection(1, cx))))
+            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
+                let searching = this.search.read(cx).focus_handle(cx).is_focused(window);
+                if searching {
+                    this.search.update(cx, |s, cx| s.set_value("", window, cx));
+                    let regex = this.search_regex;
+                    this.with_active(cx, |t, cx| t.set_search(String::new(), regex, cx));
+                    this.focus.focus(window, cx);
+                } else {
+                    this.with_active(cx, |t, cx| t.close_diff(cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenRepository, window, cx| this.prompt_open(window, cx)))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                let i = this.active;
+                this.close_tab(i, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| {
+                if !this.tabs.is_empty() {
+                    let i = (this.active + 1) % this.tabs.len();
+                    this.activate(i, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PrevTab, window, cx| {
+                if !this.tabs.is_empty() {
+                    let i = (this.active + this.tabs.len() - 1) % this.tabs.len();
+                    this.activate(i, window, cx);
+                }
+            }))
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(hex(Palette::BG))
+            .text_color(hex(Palette::TEXT))
+            .font_family("Yu Gothic UI")
+            .child(self.render_toolbar(cx))
+            .child(self.render_busy(cx))
+            .child(self.render_tabs(cx))
+            .child(body)
+    }
+}
+
+impl FerrolineApp {
+    fn render_toolbar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (name, branch, busy) = match self.active_tab() {
+            Some(t) => {
+                let t = t.read(cx);
+                (
+                    t.repo.name(),
+                    t.current_branch()
+                        .map(str::to_string)
+                        .unwrap_or_else(|| text::DETACHED_HEAD.to_string()),
+                    t.busy.is_some(),
+                )
+            }
+            None => (String::new(), String::new(), false),
+        };
+        let has_repo = self.active_tab().is_some();
+        let matches = self
+            .active_tab()
+            .map(|t| {
+                let t = t.read(cx);
+                (!t.search.trim().is_empty()).then(|| t.matches.len())
+            })
+            .unwrap_or(None);
+
+        let tool = |id: &'static str, icon: IconName, label: &'static str| {
+            Button::new(id)
+                .icon(icon)
+                .label(label)
+                .ghost()
+                .small()
+                .disabled(!has_repo || busy)
+        };
+
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .h(px(44.))
+            .px_2()
+            .flex_shrink_0()
+            .bg(hex(Palette::CHROME))
+            .border_b_1()
+            .border_color(hex(Palette::BORDER))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .min_w(px(160.))
+                    .child(div().text_color(hex(Palette::ACCENT)).child(IconName::GitCommitHorizontal))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(if has_repo { name } else { text::APP_NAME.to_string() }),
+                            )
+                            .when(has_repo, |d| {
+                                d.child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_1()
+                                        .text_xs()
+                                        .text_color(hex(Palette::TEXT_DIM))
+                                        .child(IconName::GitBranch)
+                                        .child(branch),
+                                )
+                            }),
+                    ),
+            )
+            .child(div().w(px(1.)).h(px(24.)).bg(hex(Palette::BORDER)))
+            .child(
+                tool("fetch", IconName::CloudDownload, text::FETCH).on_click(cx.listener(|this, _, window, cx| {
+                    this.with_active_window(window, cx, |t, w, cx| t.fetch(w, cx))
+                })),
+            )
+            .child(
+                tool("pull", IconName::ArrowDownToLine, text::PULL).on_click(cx.listener(|this, _, window, cx| {
+                    this.with_active_window(window, cx, |t, w, cx| t.ask_pull(w, cx))
+                })),
+            )
+            .child(
+                tool("push", IconName::ArrowUpFromLine, text::PUSH).on_click(cx.listener(|this, _, window, cx| {
+                    this.with_active_window(window, cx, |t, w, cx| t.ask_push(None, w, cx))
+                })),
+            )
+            .child(
+                tool("branch", IconName::GitBranchPlus, text::NEW_BRANCH).on_click(cx.listener(|this, _, window, cx| {
+                    this.with_active_window(window, cx, |t, w, cx| t.ask_create_branch("HEAD".into(), w, cx))
+                })),
+            )
+            .child(
+                tool("stash", IconName::Archive, text::STASH).on_click(cx.listener(|this, _, window, cx| {
+                    this.with_active_window(window, cx, |t, w, cx| t.ask_stash(w, cx))
+                })),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .w(px(340.))
+                    .child(Input::new(&self.search).small().prefix(IconName::Search).cleanable(true)),
+            )
+            .child(
+                Button::new("regex")
+                    .label(".*")
+                    .ghost()
+                    .small()
+                    .toggled(self.search_regex)
+                    .tooltip(text::SEARCH_REGEX)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.search_regex = !this.search_regex;
+                        let q = this.search.read(cx).value().to_string();
+                        let regex = this.search_regex;
+                        this.with_active(cx, |t, cx| t.set_search(q, regex, cx));
+                        cx.notify();
+                    })),
+            )
+            .when_some(matches, |d, n| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(hex(Palette::TEXT_DIM))
+                        .min_w(px(40.))
+                        .child(format!("{n} 件")),
+                )
+            })
+            .child(div().w(px(1.)).h(px(24.)).bg(hex(Palette::BORDER)))
+            .child(
+                icon_button("reload", IconName::RefreshCw, text::RELOAD)
+                    .disabled(!has_repo)
+                    .on_click(cx.listener(|this, _, _, cx| this.with_active(cx, |t, cx| t.reload(cx)))),
+            )
+            .child(
+                icon_button("toggle-sidebar", IconName::PanelLeft, text::TOGGLE_SIDEBAR)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(true, cx))),
+            )
+            .child(
+                icon_button("toggle-detail", IconName::PanelRight, text::TOGGLE_DETAIL)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(false, cx))),
+            )
+            .child(
+                icon_button("settings", IconName::Settings, text::SETTINGS)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
+            )
+    }
+
+    /// git の処理中は上部に進行状況を出す（仕様書 6 章）。
+    fn render_busy(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let busy = self.active_tab().and_then(|t| t.read(cx).busy.clone());
+        div().when_some(busy, |d, label| {
+            d.flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .h(px(24.))
+                .px_3()
+                .flex_shrink_0()
+                .bg(hexa(Palette::ACCENT, 0.18))
+                .border_b_1()
+                .border_color(hex(Palette::ACCENT))
+                .text_xs()
+                .child(gpui_kit::component::spinner::Spinner::new().small().color(hex(Palette::ACCENT)))
+                .child(label)
+        })
+    }
+
+    fn render_tabs(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut row = div()
+            .id("tabs")
+            .flex()
+            .flex_row()
+            .items_end()
+            .h(px(34.))
+            .px_1()
+            .gap(px(2.))
+            .flex_shrink_0()
+            .bg(hex(Palette::CHROME))
+            .border_b_1()
+            .border_color(hex(Palette::BORDER))
+            .overflow_x_scroll();
+        let me = cx.entity().downgrade();
+        for (i, t) in self.tabs.iter().enumerate() {
+            let tr = t.read(cx);
+            let active = i == self.active;
+            let name = tr.repo.name();
+            let path = tr.repo.root().to_path_buf();
+            let dirty = !tr.status.is_clean();
+            let me2 = me.clone();
+            row = row.child(
+                div()
+                    .id(("tab", i))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .h(px(30.))
+                    .pl_3()
+                    .pr_1()
+                    .rounded_t_md()
+                    .text_sm()
+                    .cursor_pointer()
+                    .when(active, |d| {
+                        d.bg(hex(Palette::BG))
+                            .border_t_2()
+                            .border_color(hex(Palette::ACCENT))
+                    })
+                    .when(!active, |d| d.text_color(hex(Palette::TEXT_DIM)).hover(|s| s.bg(hexa(0xffffff, 0.04))))
+                    .on_click(cx.listener(move |this, _, window, cx| this.activate(i, window, cx)))
+                    .child(IconName::FolderGit2)
+                    .child(name)
+                    .when(dirty, |d| {
+                        d.child(div().size(px(6.)).rounded_full().bg(hex(Palette::WARNING)))
+                    })
+                    .child(
+                        icon_button(("close-tab", i), IconName::X, text::CLOSE_TAB).xsmall().on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.close_tab(i, window, cx)
+                            },
+                        )),
+                    )
+                    .context_menu(move |menu, _w, _cx| {
+                        let (m1, m2, m3) = (me2.clone(), me2.clone(), me2.clone());
+                        let p = path.clone();
+                        menu.item(PopupMenuItem::new(text::CLOSE_TAB).on_click(move |_, window, cx| {
+                            m1.update(cx, |this, cx| this.close_tab(i, window, cx)).ok();
+                        }))
+                        .item(PopupMenuItem::new(text::CLOSE_OTHER_TABS).on_click(move |_, window, cx| {
+                            m2.update(cx, |this, cx| this.close_other_tabs(i, window, cx)).ok();
+                        }))
+                        .separator()
+                        .item(PopupMenuItem::new(text::REPO_AUTHOR).on_click(move |_, window, cx| {
+                            m3.update(cx, |this, cx| {
+                                if let Some(t) = this.tabs.get(i).cloned() {
+                                    t.update(cx, |t, cx| t.ask_repo_author(window, cx));
+                                }
+                            })
+                            .ok();
+                        }))
+                        .item(PopupMenuItem::new(text::SHOW_IN_EXPLORER).on_click(move |_, _, cx| {
+                            cx.open_with_system(&p);
+                        }))
+                    }),
+            );
+        }
+        row.child(
+            div().flex().items_center().h(px(30.)).child(
+                icon_button("add-tab", IconName::Plus, text::OPEN_REPO)
+                    .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
+            ),
+        )
+    }
+
+    fn render_welcome(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut recent = div().flex().flex_col().gap_1().w(px(520.));
+        let open: Vec<PathBuf> = self
+            .tabs
+            .iter()
+            .map(|t| t.read(cx).repo.root().to_path_buf())
+            .collect();
+        let items: Vec<PathBuf> = self
+            .state
+            .recent
+            .iter()
+            .filter(|p| !open.contains(p))
+            .cloned()
+            .collect();
+        if !items.is_empty() {
+            recent = recent.child(
+                div()
+                    .mt_6()
+                    .mb_1()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(hex(Palette::TEXT_DIM))
+                    .child(text::RECENT_REPOS),
+            );
+        }
+        for (i, p) in items.into_iter().enumerate() {
+            let (p1, p2) = (p.clone(), p.clone());
+            let name = p
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            recent = recent.child(
+                div()
+                    .id(("recent", i))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .bg(hex(Palette::PANEL))
+                    .hover(|s| s.bg(hex(Palette::RAISED)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.open_path(&p1, true, window, cx)))
+                    .child(div().text_color(hex(Palette::ACCENT)).child(IconName::FolderGit2))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_sm().child(name))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_family(dialogs::MONO)
+                                    .text_color(hex(Palette::TEXT_DIM))
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(p.display().to_string()),
+                            ),
+                    )
+                    .child(
+                        icon_button(("forget", i), IconName::X, text::REMOVE_FROM_RECENT).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.state.recent.retain(|r| *r != p2);
+                                let _ = this.state.save();
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            );
+        }
+        div()
+            .id("welcome")
+            .flex()
+            .flex_col()
+            .items_center()
+            .flex_1()
+            .pt(px(90.))
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .text_color(hex(Palette::ACCENT))
+                    .text_size(px(40.))
+                    .child(IconName::GitCommitHorizontal),
+            )
+            .child(div().mt_2().text_xl().font_weight(FontWeight::BOLD).child(text::APP_TITLE))
+            .child(div().mt_6().text_base().child(text::NO_REPO_TITLE))
+            .child(div().mt_1().text_sm().text_color(hex(Palette::TEXT_DIM)).child(text::NO_REPO_HINT))
+            .child(
+                div().mt_4().child(
+                    Button::new("open-repo")
+                        .icon(IconName::FolderOpen)
+                        .label(text::OPEN_REPO)
+                        .primary()
+                        .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
+                ),
+            )
+            .child(recent)
+    }
+}
+
+impl RepoView {
+    /// 確認用: n 番目の変更ファイルを開く。
+    pub fn debug_open_file(&mut self, n: usize, cx: &mut Context<Self>) {
+        use crate::git::ops::DiffTarget;
+        use crate::ui::repo_view::{OpenFile, Selection};
+        match self.selection {
+            Some(Selection::Uncommitted) => {
+                let all: Vec<(DiffTarget, crate::git::FileChange)> = self
+                    .status
+                    .unstaged
+                    .iter()
+                    .map(|e| {
+                        let t = if e.change.kind == crate::git::ChangeKind::Untracked {
+                            DiffTarget::Untracked
+                        } else {
+                            DiffTarget::Unstaged
+                        };
+                        (t, e.change.clone())
+                    })
+                    .chain(self.status.staged.iter().map(|e| (DiffTarget::Staged, e.change.clone())))
+                    .collect();
+                if let Some((t, f)) = all.get(n).cloned() {
+                    self.open(
+                        OpenFile {
+                            target: t,
+                            path: f.path,
+                            old_path: f.old_path,
+                        },
+                        cx,
+                    );
+                }
+            }
+            _ => {
+                if let Some(f) = self.detail.as_ref().and_then(|d| d.files.get(n)).cloned() {
+                    self.open_commit_file(&f, cx);
+                }
+            }
+        }
+    }
+}
