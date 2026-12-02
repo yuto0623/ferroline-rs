@@ -171,12 +171,13 @@ impl RepoView {
             _ => false,
         };
         let is_match = !self.search.trim().is_empty() && self.matches.binary_search(&ix).is_ok();
+        // 帯は選んだ行だけはっきり色を付け、ほかは一覧が色に染まらないよう薄くする
         let band_alpha = if selected || compared {
-            0.30
+            0.28
         } else if is_match {
-            0.18
+            0.14
         } else {
-            0.08
+            0.035
         };
         let view = cx.entity().downgrade();
 
