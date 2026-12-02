@@ -1,3 +1,4 @@
 //! Ferroline for Git — A Git client written in Rust.
 
 pub mod git;
+pub mod graph;
