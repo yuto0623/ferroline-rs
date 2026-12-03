@@ -24,6 +24,9 @@ notify = "8"
 ureq = { version = "3", features = ["json"] }
 regex = "1"
 
+[build-dependencies]
+embed-resource = "3"
+
 [dev-dependencies]
 tempfile = "3"
 
