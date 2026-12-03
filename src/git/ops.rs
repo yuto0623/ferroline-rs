@@ -33,6 +33,8 @@ pub enum DiffTarget {
     Unstaged,
     /// まだ追跡されていないファイル
     Untracked,
+    /// コンフリクトしているファイル（解決画面で開く）
+    Conflict,
 }
 
 /// マージの方法。
@@ -232,7 +234,9 @@ impl Repo {
                 args.extend(&paths);
                 self.run(args)?
             }
-            DiffTarget::Unstaged => self.run(["diff", "--no-ext-diff", "--", path])?,
+            DiffTarget::Unstaged | DiffTarget::Conflict => {
+                self.run(["diff", "--no-ext-diff", "--", path])?
+            }
             DiffTarget::Untracked => {
                 // 差分があると終了コード 1 になるので、結果を直接見る
                 let out = self.run_raw([

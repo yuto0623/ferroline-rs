@@ -3,7 +3,7 @@
 use gpui_kit::*;
 
 use crate::git::ops::{self as gitops, MergeOptions, PushOptions, ResetMode};
-use crate::git::{RefLabel, parse::short};
+use crate::git::{RefLabel, Side, parse::short};
 use crate::text;
 use crate::ui::dialogs::{self, Choice, Confirm, Field, Opt};
 use crate::ui::repo_view::{OpenFile, RepoView};
@@ -351,22 +351,145 @@ impl RepoView {
         });
     }
 
-    pub fn abort_in_progress(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::git::ops::InProgress;
+    // ---- 途中で止まっている操作 ----
+
+    pub fn ask_abort_in_progress(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ip) = self.in_progress else { return };
-        self.quick_op(text::ABORT, window, cx, move |r| match ip {
-            InProgress::Merge => r.abort_merge(),
-            InProgress::Rebase => r.abort_rebase(),
-            InProgress::CherryPick => r.run(["cherry-pick", "--abort"]).map(drop),
-            InProgress::Revert => r.run(["revert", "--abort"]).map(drop),
+        let run = Self::with_self(cx);
+        Confirm::new(text::TITLE_ABORT, text::CONFIRM_ABORT)
+            .ok(text::ABORT)
+            .danger()
+            .open(window, cx, move |window, cx| {
+                run(window, cx, &|this, window, cx| {
+                    this.quick_op(text::ABORT, window, cx, move |r| r.abort_in_progress(ip));
+                });
+                true
+            });
+    }
+
+    pub fn continue_in_progress(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ip) = self.in_progress else { return };
+        self.quick_op(text::CONTINUE, window, cx, move |r| {
+            r.continue_in_progress(ip).map(drop)
         });
     }
 
-    pub fn continue_rebase(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.quick_op(text::CONTINUE_REBASE, window, cx, |r| {
-            r.run_with_input(["-c", "core.editor=true", "rebase", "--continue"], None)
-                .map(drop)
+    pub fn ask_skip_in_progress(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ip) = self.in_progress.filter(|ip| ip.can_skip()) else {
+            return;
+        };
+        let run = Self::with_self(cx);
+        Confirm::new(text::TITLE_SKIP, text::CONFIRM_SKIP)
+            .ok(text::SKIP_COMMIT)
+            .danger()
+            .open(window, cx, move |window, cx| {
+                run(window, cx, &|this, window, cx| {
+                    this.quick_op(text::SKIP_COMMIT, window, cx, move |r| {
+                        r.skip_in_progress(ip).map(drop)
+                    });
+                });
+                true
+            });
+    }
+
+    // ---- コンフリクトの解決 ----
+
+    /// コンフリクトしているファイルを解決画面で開く。
+    pub fn open_conflict(&mut self, path: String, cx: &mut Context<Self>) {
+        self.open(
+            OpenFile {
+                target: gitops::DiffTarget::Conflict,
+                path,
+                old_path: None,
+            },
+            cx,
+        );
+    }
+
+    /// ファイルごとどちらかの版にして解決済みにする。
+    pub fn ask_resolve_with_side(
+        &mut self,
+        path: String,
+        side: Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let side_name = match side {
+            Side::Ours => text::OURS,
+            Side::Theirs => text::THEIRS,
+        };
+        let ok = match side {
+            Side::Ours => text::USE_OURS,
+            Side::Theirs => text::USE_THEIRS,
+        };
+        let run = Self::with_self(cx);
+        Confirm::new(
+            text::TITLE_USE_SIDE,
+            text::confirm_use_side(side_name, &path),
+        )
+        .target(path.clone())
+        .ok(ok)
+        .open(window, cx, move |window, cx| {
+            let path = path.clone();
+            run(window, cx, &|this, window, cx| {
+                let path = path.clone();
+                this.quick_op(ok, window, cx, move |r| r.resolve_with_side(&path, side));
+            });
+            true
         });
+    }
+
+    /// 作業ツリーの今の中身で解決済みにする。印が残っていれば確かめる。
+    pub fn ask_mark_resolved(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.repo.has_conflict_markers(&path) {
+            self.quick_op(text::MARK_RESOLVED, window, cx, move |r| {
+                r.mark_resolved(&path)
+            });
+            return;
+        }
+        let run = Self::with_self(cx);
+        Confirm::new(text::TITLE_MARK_RESOLVED, text::CONFIRM_MARKERS_LEFT)
+            .target(path.clone())
+            .ok(text::MARK_RESOLVED)
+            .danger()
+            .open(window, cx, move |window, cx| {
+                let path = path.clone();
+                run(window, cx, &|this, window, cx| {
+                    let path = path.clone();
+                    this.quick_op(text::MARK_RESOLVED, window, cx, move |r| {
+                        r.mark_resolved(&path)
+                    });
+                });
+                true
+            });
+    }
+
+    /// 解決画面で選んだとおりにファイルを書き直し、解決済みにする。
+    pub fn save_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(c) = self.conflict.clone() else {
+            return;
+        };
+        let Some(file) = c.file.as_ref().filter(|_| c.all_picked()) else {
+            return;
+        };
+        let content = file.resolve(&c.picks);
+        let path = c.path.clone();
+        self.run_op(
+            text::SAVE_AND_RESOLVE,
+            window,
+            cx,
+            move |r| r.save_resolution(&path, &content),
+            |this, resolved, _, cx| {
+                if resolved {
+                    this.close_diff(cx);
+                }
+            },
+        );
+    }
+
+    /// ファイルを OS で関連付けられたアプリで開く。
+    pub fn open_in_editor(&mut self, path: String, cx: &mut Context<Self>) {
+        cx.open_with_system(&self.repo.root().join(path));
     }
 
     // ---- リモート ----

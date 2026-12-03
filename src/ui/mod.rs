@@ -3,6 +3,7 @@
 pub mod app;
 pub mod avatars;
 pub mod commit_list;
+pub mod conflict_view;
 pub mod details;
 pub mod dialogs;
 pub mod diff_view;

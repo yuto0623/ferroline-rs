@@ -8,9 +8,11 @@ use std::time::Duration;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::*;
 
+use crate::git::conflict::parse_conflicts;
 use crate::git::ops::{DiffTarget, InProgress, Order};
 use crate::git::{
-    Commit, CommitDetail, FileChange, FileDiff, GitError, GitResult, Refs, Repo, Status,
+    Commit, CommitDetail, ConflictFile, ConflictKind, FileChange, FileDiff, GitError, GitResult,
+    Pick, Refs, Repo, Status,
 };
 use crate::graph::{self, Graph};
 use crate::settings::{CommitOrder, Settings};
@@ -39,6 +41,29 @@ pub struct OpenFile {
     pub target: DiffTarget,
     pub path: String,
     pub old_path: Option<String>,
+}
+
+/// 解決画面で開いているコンフリクトのファイル。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictState {
+    pub path: String,
+    pub kind: Option<ConflictKind>,
+    /// 読み込んだ中身（読み込み中は None）
+    pub file: Option<ConflictFile>,
+    /// テキストとして読めない
+    pub binary: bool,
+    /// コンフリクトごとの選び方
+    pub picks: Vec<Option<Pick>>,
+}
+
+impl ConflictState {
+    pub fn picked(&self) -> usize {
+        self.picks.iter().filter(|p| p.is_some()).count()
+    }
+
+    pub fn all_picked(&self) -> bool {
+        !self.picks.is_empty() && self.picks.iter().all(Option::is_some)
+    }
 }
 
 /// 縦横の分割線のドラッグ中。
@@ -86,6 +111,8 @@ pub struct RepoView {
     pub open_file: Option<OpenFile>,
     pub diff: Option<FileDiff>,
     diff_gen: u64,
+    /// 解決画面（`open_file` の対象が `DiffTarget::Conflict` のとき）
+    pub conflict: Option<ConflictState>,
     pub compare_with: Option<String>,
 
     // 検索
@@ -163,6 +190,7 @@ impl RepoView {
             open_file: None,
             diff: None,
             diff_gen: 0,
+            conflict: None,
             compare_with: None,
             search: String::new(),
             search_regex: false,
@@ -281,6 +309,7 @@ impl RepoView {
                 {
                     this.status = status;
                     this.in_progress = ip;
+                    this.close_stale_conflict();
                     this.rebuild_rows();
                     this.reload_open_diff(cx);
                     cx.emit(RepoViewEvent::Changed);
@@ -301,6 +330,7 @@ impl RepoView {
         self.status = l.status;
         self.in_progress = l.in_progress;
         self.github = l.github;
+        self.close_stale_conflict();
         self.rebuild_rows();
         self.update_matches();
 
@@ -534,6 +564,47 @@ impl RepoView {
     pub fn close_diff(&mut self, cx: &mut Context<Self>) {
         self.open_file = None;
         self.diff = None;
+        self.conflict = None;
+        cx.notify();
+    }
+
+    /// 解決画面で開いているファイルが、もうコンフリクトしていなければ閉じる。
+    fn close_stale_conflict(&mut self) {
+        let Some(f) = &self.open_file else { return };
+        if f.target == DiffTarget::Conflict
+            && !self.status.conflicts().any(|e| e.change.path == f.path)
+        {
+            self.open_file = None;
+            self.diff = None;
+            self.conflict = None;
+        }
+    }
+
+    /// 解決画面で、i 番目のコンフリクトの選び方を変える（同じものを選び直すと外す）。
+    pub fn set_pick(&mut self, i: usize, pick: Pick, cx: &mut Context<Self>) {
+        if let Some(c) = &mut self.conflict
+            && let Some(p) = c.picks.get_mut(i)
+        {
+            *p = if *p == Some(pick) { None } else { Some(pick) };
+            cx.notify();
+        }
+    }
+
+    /// 解決画面で、すべてのコンフリクトを同じ選び方にする。
+    pub fn set_all_picks(&mut self, pick: Pick, cx: &mut Context<Self>) {
+        if let Some(c) = &mut self.conflict {
+            c.picks.iter_mut().for_each(|p| *p = Some(pick));
+            cx.notify();
+        }
+    }
+
+    /// 解決画面のファイルを読み直す（選んだものは消える）。
+    pub fn reload_conflict(&mut self, cx: &mut Context<Self>) {
+        if let Some(c) = &mut self.conflict {
+            c.picks.clear();
+            c.file = None;
+        }
+        self.reload_open_diff(cx);
         cx.notify();
     }
 
@@ -541,6 +612,11 @@ impl RepoView {
         let Some(file) = self.open_file.clone() else {
             return;
         };
+        if file.target == DiffTarget::Conflict {
+            self.load_conflict(file.path, cx);
+            return;
+        }
+        self.conflict = None;
         let repo = self.repo.clone();
         self.diff_gen += 1;
         let generation = self.diff_gen;
@@ -560,6 +636,72 @@ impl RepoView {
                     Err(e) => {
                         this.diff = Some(FileDiff::default());
                         this.load_error = Some(e.to_string());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// コンフリクトしたファイルを読み、印で分ける。
+    /// 読み直しても、コンフリクトの数が変わらなければ選んだものは残す。
+    fn load_conflict(&mut self, path: String, cx: &mut Context<Self>) {
+        let kind = self
+            .status
+            .conflicts()
+            .find(|e| e.change.path == path)
+            .and_then(|e| e.conflict);
+        if self.conflict.as_ref().is_none_or(|c| c.path != path) {
+            self.conflict = Some(ConflictState {
+                path: path.clone(),
+                kind,
+                file: None,
+                binary: false,
+                picks: Vec::new(),
+            });
+        } else if let Some(c) = &mut self.conflict {
+            c.kind = kind;
+        }
+        let repo = self.repo.clone();
+        self.diff_gen += 1;
+        let generation = self.diff_gen;
+        let p = path.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    // 片方で削除されたファイルは作業ツリーにないことがある
+                    let bytes = repo.read_worktree_file(&p).unwrap_or_default();
+                    if bytes.contains(&0) {
+                        return None;
+                    }
+                    String::from_utf8(bytes).ok().map(|t| parse_conflicts(&t))
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.diff_gen != generation {
+                    return;
+                }
+                let Some(c) = &mut this.conflict else { return };
+                if c.path != path {
+                    return;
+                }
+                match result {
+                    Some(f) => {
+                        let n = f.conflict_count();
+                        if c.picks.len() != n {
+                            c.picks = vec![None; n];
+                            debug_picks(&mut c.picks);
+                        }
+                        c.binary = false;
+                        c.file = Some(f);
+                    }
+                    None => {
+                        c.binary = true;
+                        c.picks.clear();
+                        c.file = Some(ConflictFile::default());
                     }
                 }
                 cx.notify();
@@ -671,14 +813,30 @@ impl RepoView {
         cx.notify();
         let repo = self.repo.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx
+            let (result, conflicted) = cx
                 .background_executor()
-                .spawn(async move { op(&repo) })
+                .spawn(async move {
+                    let had_conflicts = repo.status().is_ok_and(|s| s.conflicted());
+                    let r = op(&repo);
+                    // マージなどが新しくコンフリクトして止まったのかを見分ける
+                    let conflicted =
+                        r.is_err() && !had_conflicts && repo.status().is_ok_and(|s| s.conflicted());
+                    (r, conflicted)
+                })
                 .await;
             this.update_in(cx, |this, window, cx| {
                 this.busy = None;
                 match result {
                     Ok(v) => done(this, v, window, cx),
+                    Err(_) if conflicted => {
+                        dialogs::notify_error(window, cx, text::CONFLICT_OCCURRED);
+                        this.selection = Some(Selection::Uncommitted);
+                        this.detail = None;
+                        this.compare_with = None;
+                        this.open_file = None;
+                        this.diff = None;
+                        this.conflict = None;
+                    }
                     Err(e) => dialogs::show_git_error(window, cx, &text::failed(&what), &e),
                 }
                 this.reload(cx);
@@ -738,6 +896,26 @@ impl RepoView {
     /// 一覧の行に付くラベルの、その行での色（グラフのレーン色）。
     pub fn row_color(&self, row: usize) -> usize {
         self.graph.rows.get(row).map(|r| r.color).unwrap_or(0)
+    }
+}
+
+/// 確認用（デバッグビルドのみ）: `FERROLINE_DEBUG_PICKS` の選び方を解決画面に入れる。
+/// `o`（自分）・`t`（相手）・`ot`（両方 自分→相手）・`to`（両方 相手→自分）・`-`（未選択）を `,` 区切りで並べる。
+fn debug_picks(picks: &mut [Option<Pick>]) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let Ok(s) = std::env::var("FERROLINE_DEBUG_PICKS") else {
+        return;
+    };
+    for (p, v) in picks.iter_mut().zip(s.split(',')) {
+        *p = match v.trim() {
+            "o" => Some(Pick::Ours),
+            "t" => Some(Pick::Theirs),
+            "ot" => Some(Pick::OursThenTheirs),
+            "to" => Some(Pick::TheirsThenOurs),
+            _ => None,
+        };
     }
 }
 

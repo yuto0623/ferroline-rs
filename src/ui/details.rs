@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::git::ops::{DiffTarget, InProgress};
-use crate::git::{ChangeKind, FileChange, parse::short};
+use crate::git::{ChangeKind, FileChange, Side, parse::short};
 use crate::settings::FileView;
 use crate::text;
 use crate::ui::SettingsGlobal;
@@ -101,6 +101,7 @@ enum FileGroup {
     Commit,
     Staged,
     Unstaged,
+    Conflict,
 }
 
 impl RepoView {
@@ -412,9 +413,10 @@ impl RepoView {
         depth: usize,
         group: FileGroup,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> AnyElement {
         let target = match group {
             FileGroup::Commit => None,
+            FileGroup::Conflict => Some(DiffTarget::Conflict),
             FileGroup::Staged => Some(DiffTarget::Staged),
             FileGroup::Unstaged => Some(if f.kind == ChangeKind::Untracked {
                 DiffTarget::Untracked
@@ -496,6 +498,51 @@ impl RepoView {
 
         match group {
             FileGroup::Commit => {}
+            FileGroup::Conflict => {
+                let (p1, p2, p3) = (path.clone(), path.clone(), path.clone());
+                row = row
+                    .child(
+                        icon_button(
+                            SharedString::from(format!("ours-{index}")),
+                            IconName::ArrowLeft,
+                            text::USE_OURS,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.ask_resolve_with_side(p1.clone(), Side::Ours, window, cx)
+                            },
+                        )),
+                    )
+                    .child(
+                        icon_button(
+                            SharedString::from(format!("theirs-{index}")),
+                            IconName::ArrowRight,
+                            text::USE_THEIRS,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.ask_resolve_with_side(p2.clone(), Side::Theirs, window, cx)
+                            },
+                        )),
+                    )
+                    .child(
+                        icon_button(
+                            SharedString::from(format!("resolved-{index}")),
+                            IconName::Check,
+                            text::MARK_RESOLVED,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.ask_mark_resolved(p3.clone(), window, cx)
+                            },
+                        )),
+                    );
+                let p = path.clone();
+                let view = cx.entity().downgrade();
+                return row
+                    .context_menu(move |m, _w, _cx| menus::conflict_menu(m, &view, &p))
+                    .into_any_element();
+            }
             FileGroup::Staged => {
                 let p = path.clone();
                 row = row.child(
@@ -541,6 +588,7 @@ impl RepoView {
         let p = path.clone();
         let view = cx.entity().downgrade();
         row.context_menu(move |m, _w, _cx| menus::file_menu(m, &view, &p))
+            .into_any_element()
     }
 
     fn render_staging(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -555,8 +603,11 @@ impl RepoView {
             .status
             .unstaged
             .iter()
+            .filter(|e| e.conflict.is_none())
             .map(|e| e.change.clone())
             .collect();
+        let conflicts: Vec<FileChange> =
+            self.status.conflicts().map(|e| e.change.clone()).collect();
         let unstaged_paths: Vec<String> = unstaged.iter().map(|f| f.path.clone()).collect();
 
         let mut col = div().flex().flex_col().gap_1().p_3();
@@ -569,6 +620,12 @@ impl RepoView {
                 InProgress::CherryPick => text::CHERRY_PICK_IN_PROGRESS,
                 InProgress::Revert => text::REVERT_IN_PROGRESS,
             };
+            let detail = if conflicts.is_empty() {
+                text::ALL_CONFLICTS_RESOLVED.to_string()
+            } else {
+                text::conflicts_remaining(conflicts.len())
+            };
+            let idle = self.busy.is_none();
             col = col.child(
                 div()
                     .flex()
@@ -580,20 +637,52 @@ impl RepoView {
                     .border_1()
                     .border_color(hex(Palette::WARNING))
                     .text_sm()
-                    .child(msg)
                     .child(
                         div()
                             .flex()
                             .flex_row()
+                            .items_center()
                             .gap_2()
-                            .when(ip == InProgress::Rebase, |d| {
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(
+                                div()
+                                    .text_color(hex(Palette::WARNING))
+                                    .child(IconName::TriangleAlert),
+                            )
+                            .child(msg),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(hex(Palette::TEXT_DIM))
+                            .whitespace_normal()
+                            .child(detail),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                Button::new("continue")
+                                    .label(text::CONTINUE)
+                                    .small()
+                                    .primary()
+                                    .disabled(!conflicts.is_empty() || !idle)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.continue_in_progress(window, cx)
+                                    })),
+                            )
+                            .when(ip.can_skip(), |d| {
                                 d.child(
-                                    Button::new("continue-rebase")
-                                        .label(text::CONTINUE_REBASE)
+                                    Button::new("skip")
+                                        .label(text::SKIP_COMMIT)
                                         .small()
-                                        .primary()
+                                        .ghost()
+                                        .disabled(!idle)
                                         .on_click(cx.listener(|this, _, window, cx| {
-                                            this.continue_rebase(window, cx)
+                                            this.ask_skip_in_progress(window, cx)
                                         })),
                                 )
                             })
@@ -602,12 +691,22 @@ impl RepoView {
                                     .label(text::ABORT)
                                     .small()
                                     .danger()
+                                    .disabled(!idle)
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        this.abort_in_progress(window, cx)
+                                        this.ask_abort_in_progress(window, cx)
                                     })),
                             ),
                     ),
             );
+        }
+
+        // コンフリクト
+        if !conflicts.is_empty() {
+            col = col.child(
+                self.files_header(&format!("{}（{}）", text::CONFLICTS, conflicts.len()), cx),
+            );
+            col =
+                col.child(self.render_file_list("conflicts", &conflicts, FileGroup::Conflict, cx));
         }
 
         // 未ステージ

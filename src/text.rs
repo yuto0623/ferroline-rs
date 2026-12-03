@@ -97,14 +97,78 @@ pub const UNSTAGE_HUNK: &str = "この部分を取り消し";
 pub const CLOSE: &str = "閉じる";
 
 // ---- 進行中の操作 ----
-pub const MERGE_IN_PROGRESS: &str =
-    "マージの途中です。コンフリクトを解決してコミットするか、中止してください。";
-pub const REBASE_IN_PROGRESS: &str =
-    "リベースの途中です。コンフリクトを解決して続けるか、中止してください。";
+pub const MERGE_IN_PROGRESS: &str = "マージの途中です。";
+pub const REBASE_IN_PROGRESS: &str = "リベースの途中です。";
 pub const CHERRY_PICK_IN_PROGRESS: &str = "チェリーピックの途中です。";
 pub const REVERT_IN_PROGRESS: &str = "リバートの途中です。";
 pub const ABORT: &str = "中止";
-pub const CONTINUE_REBASE: &str = "リベースを続ける";
+pub const CONTINUE: &str = "続行";
+pub const SKIP_COMMIT: &str = "このコミットを飛ばす";
+pub const ALL_CONFLICTS_RESOLVED: &str = "コンフリクトはすべて解決しました。「続行」で完了します（メッセージは git が用意したものを使います）。";
+pub const TITLE_ABORT: &str = "中止";
+pub const CONFIRM_ABORT: &str =
+    "途中の操作を中止して、始める前の状態に戻します。解決した内容も失われます。";
+pub const TITLE_SKIP: &str = "コミットを飛ばす";
+pub const CONFIRM_SKIP: &str =
+    "今のコミットを取り込まずに次へ進みます。このコミットの変更は失われます。";
+pub const CONFLICT_OCCURRED: &str =
+    "コンフリクトが起きました。右のパネルの「コンフリクト」から解決してください。";
+
+pub fn conflicts_remaining(n: usize) -> String {
+    format!("コンフリクトが {n} 件残っています。すべて解決すると続行できます。")
+}
+
+// ---- コンフリクトの解決 ----
+pub const CONFLICTS: &str = "コンフリクト";
+pub const USE_OURS: &str = "自分の版を使う";
+pub const USE_THEIRS: &str = "相手の版を使う";
+pub const MARK_RESOLVED: &str = "解決済みにする";
+pub const OURS: &str = "自分";
+pub const THEIRS: &str = "相手";
+pub const BASE: &str = "共通の祖先";
+pub const PICK_OURS: &str = "自分";
+pub const PICK_THEIRS: &str = "相手";
+pub const PICK_OURS_THEN_THEIRS: &str = "両方（自分→相手）";
+pub const PICK_THEIRS_THEN_OURS: &str = "両方（相手→自分）";
+pub const ALL_OURS: &str = "すべて自分";
+pub const ALL_THEIRS: &str = "すべて相手";
+pub const NOT_PICKED: &str = "未選択";
+pub const SAVE_AND_RESOLVE: &str = "保存して解決済みにする";
+pub const OPEN_IN_EDITOR: &str = "外部エディタで開く";
+pub const RELOAD_FILE: &str = "ファイルを読み直す";
+pub const TITLE_USE_SIDE: &str = "版を選んで解決";
+pub const TITLE_MARK_RESOLVED: &str = "解決済みにする";
+pub const CONFIRM_MARKERS_LEFT: &str =
+    "ファイルにコンフリクトの印（<<<<<<< など）が残っています。このまま解決済みにしますか？";
+pub const NO_MARKERS_LEFT: &str = "コンフリクトの印（<<<<<<<）は残っていません。内容を確かめて「解決済みにする」を押してください。";
+pub const BINARY_CONFLICT: &str =
+    "テキストとして読めないファイルです。どちらかの版を選んでください。";
+pub const CONFLICT_DELETED_BY_US: &str = "自分の側で削除され、相手の側で変更されています。";
+pub const CONFLICT_DELETED_BY_THEM: &str = "相手の側で削除され、自分の側で変更されています。";
+pub const CONFLICT_BOTH_DELETED: &str =
+    "両方の側で削除されています（名前の変更が食い違っています）。";
+pub const CONFLICT_ADDED_BY_US: &str = "自分の側だけで追加されています。";
+pub const CONFLICT_ADDED_BY_THEM: &str = "相手の側だけで追加されています。";
+pub const KEEP_FILE: &str = "（ファイルを残す）";
+pub const DELETE_FILE: &str = "（ファイルを削除する）";
+
+pub fn conflict_title(i: usize, n: usize) -> String {
+    format!("コンフリクト {i} / {n}")
+}
+
+pub fn conflicts_picked(picked: usize, n: usize) -> String {
+    format!("{n} 件中 {picked} 件を選択")
+}
+
+pub fn confirm_use_side(side: &str, path: &str) -> String {
+    format!(
+        "「{path}」をファイルごと{side}の版にして、解決済みにします。作業ツリーで手を加えた内容は失われます。"
+    )
+}
+
+pub fn fold_lines(n: usize) -> String {
+    format!("… {n} 行 …")
+}
 
 // ---- 右クリックメニュー: コミット ----
 pub const CHECKOUT_COMMIT: &str = "このコミットをチェックアウト（detached）";

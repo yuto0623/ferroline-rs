@@ -59,6 +59,9 @@ impl RepoView {
         let Some(file) = self.open_file.clone() else {
             return div().into_any_element();
         };
+        if file.target == DiffTarget::Conflict {
+            return self.render_conflict_view(cx);
+        }
         let can_stage = matches!(file.target, DiffTarget::Unstaged | DiffTarget::Staged);
         let staged = file.target == DiffTarget::Staged;
         let title = match &file.old_path {
@@ -68,6 +71,7 @@ impl RepoView {
         let target_label = match &file.target {
             DiffTarget::Staged => text::STAGED.to_string(),
             DiffTarget::Unstaged | DiffTarget::Untracked => text::UNSTAGED.to_string(),
+            DiffTarget::Conflict => text::CONFLICTS.to_string(),
             DiffTarget::Commit { hash, .. } => crate::git::parse::short(hash).to_string(),
             DiffTarget::Range { from, to } => format!(
                 "{} … {}",

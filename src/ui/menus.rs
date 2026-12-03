@@ -3,7 +3,7 @@
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
-use crate::git::{RefKind, RefLabel, StashEntry};
+use crate::git::{RefKind, RefLabel, Side, StashEntry};
 use crate::text;
 use crate::ui::repo_view::RepoView;
 
@@ -219,6 +219,35 @@ pub fn stash_menu(menu: PopupMenu, view: &WeakEntity<RepoView>, stash: &StashEnt
 }
 
 /// 変更ファイルのメニュー。
+/// コンフリクトしているファイルの行のメニュー。
+pub fn conflict_menu(menu: PopupMenu, view: &WeakEntity<RepoView>, path: &str) -> PopupMenu {
+    let (p1, p2, p3, p4, p5) = (
+        path.to_string(),
+        path.to_string(),
+        path.to_string(),
+        path.to_string(),
+        path.to_string(),
+    );
+    menu.item(item(view, text::USE_OURS, move |this, w, cx| {
+        this.ask_resolve_with_side(p1.clone(), Side::Ours, w, cx)
+    }))
+    .item(item(view, text::USE_THEIRS, move |this, w, cx| {
+        this.ask_resolve_with_side(p2.clone(), Side::Theirs, w, cx)
+    }))
+    .item(item(view, text::MARK_RESOLVED, move |this, w, cx| {
+        this.ask_mark_resolved(p3.clone(), w, cx)
+    }))
+    .separator()
+    .item(item(view, text::OPEN_IN_EDITOR, move |this, _, cx| {
+        this.open_in_editor(p4.clone(), cx)
+    }))
+    .item(item(view, text::FILE_HISTORY, move |this, w, cx| {
+        this.show_file_history(p5.clone(), w, cx)
+    }))
+    .separator()
+    .item(copy_item(text::COPY_PATH, path.to_string()))
+}
+
 pub fn file_menu(menu: PopupMenu, view: &WeakEntity<RepoView>, path: &str) -> PopupMenu {
     let p = path.to_string();
     menu.item(item(view, text::FILE_HISTORY, move |this, w, cx| {

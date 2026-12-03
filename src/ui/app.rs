@@ -1049,18 +1049,25 @@ impl RepoView {
         use crate::ui::repo_view::{OpenFile, Selection};
         match self.selection {
             Some(Selection::Uncommitted) => {
+                // 画面と同じ順（コンフリクト → 未ステージ → ステージ済み）
                 let all: Vec<(DiffTarget, crate::git::FileChange)> = self
                     .status
-                    .unstaged
-                    .iter()
-                    .map(|e| {
-                        let t = if e.change.kind == crate::git::ChangeKind::Untracked {
-                            DiffTarget::Untracked
-                        } else {
-                            DiffTarget::Unstaged
-                        };
-                        (t, e.change.clone())
-                    })
+                    .conflicts()
+                    .map(|e| (DiffTarget::Conflict, e.change.clone()))
+                    .chain(
+                        self.status
+                            .unstaged
+                            .iter()
+                            .filter(|e| e.conflict.is_none())
+                            .map(|e| {
+                                let t = if e.change.kind == crate::git::ChangeKind::Untracked {
+                                    DiffTarget::Untracked
+                                } else {
+                                    DiffTarget::Unstaged
+                                };
+                                (t, e.change.clone())
+                            }),
+                    )
                     .chain(
                         self.status
                             .staged
