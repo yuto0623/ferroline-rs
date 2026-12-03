@@ -29,6 +29,21 @@ pub struct Settings {
     pub diff: DiffSettings,
     pub files: FileSettings,
     pub avatars: AvatarSettings,
+    pub appearance: AppearanceSettings,
+}
+
+/// 見た目。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AppearanceSettings {
+    /// ウィンドウを半透明のすりガラスにする
+    pub translucent: bool,
+}
+
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        AppearanceSettings { translucent: true }
+    }
 }
 
 /// 作者のアイコン（仕様書 9 章: 初期値はオフ）。
@@ -197,6 +212,7 @@ mod tests {
         assert_eq!(s.graph.order, CommitOrder::Topo);
         assert_eq!(s.commit_list.page_size, 1000);
         assert!(!s.avatars.enabled, "アイコンの取得は初期値でオフ");
+        assert!(s.appearance.translucent);
     }
 
     #[test]

@@ -261,6 +261,7 @@ pub const SETTING_DATE_ORDER: &str = "日付順に並べる（オフならトポ
 pub const SETTING_PAGE_SIZE: &str = "一度に読み込むコミット数";
 pub const SETTING_SHOW_REMOTES: &str = "リモートブランチをグラフに出す";
 pub const SETTING_FILE: &str = "設定ファイル";
+pub const SETTING_TRANSLUCENT: &str = "ウィンドウを半透明のすりガラスにする";
 pub const SETTING_AVATARS: &str = "作者のアイコンを GitHub から取得する";
 pub const AVATARS_NOTE: &str = "オンにすると、次の情報を GitHub に送ります。\n\
 ・作者のメールが GitHub の noreply アドレスなら、ユーザー ID（avatars.githubusercontent.com へ）\n\
