@@ -15,6 +15,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplicationsFilter=ferroline.exe
 RestartApplications=no
 WizardStyle=modern
+SetupIconFile=..\assets\ferroline.ico
 OutputBaseFilename=Ferroline-{#AppVersion}-windows-x64-setup
 
 [Languages]
