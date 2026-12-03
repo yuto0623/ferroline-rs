@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use super::conflict::ConflictKind;
+
 /// 一覧に出す 1 コミット分の情報。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Commit {
@@ -184,15 +186,20 @@ impl Status {
     }
 
     pub fn conflicted(&self) -> bool {
-        self.unstaged
-            .iter()
-            .any(|e| e.change.kind == ChangeKind::Conflicted)
+        self.unstaged.iter().any(|e| e.conflict.is_some())
+    }
+
+    /// コンフリクトしているファイル。
+    pub fn conflicts(&self) -> impl Iterator<Item = &StatusEntry> {
+        self.unstaged.iter().filter(|e| e.conflict.is_some())
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct StatusEntry {
     pub change: FileChange,
+    /// コンフリクトしているときはその種類
+    pub conflict: Option<ConflictKind>,
 }
 
 /// `git status --porcelain=v1 -z` の出力を読む。
@@ -214,23 +221,14 @@ pub fn parse_status(out: &str) -> Status {
             None
         };
 
-        let conflict = matches!(
-            (x, y),
-            ('D', 'D')
-                | ('A', 'U')
-                | ('U', 'D')
-                | ('U', 'A')
-                | ('D', 'U')
-                | ('A', 'A')
-                | ('U', 'U')
-        );
-        if conflict {
+        if let Some(conflict) = ConflictKind::from_xy(x, y) {
             status.unstaged.push(StatusEntry {
                 change: FileChange {
                     kind: ChangeKind::Conflicted,
                     path,
                     old_path: None,
                 },
+                conflict: Some(conflict),
             });
             continue;
         }
@@ -241,6 +239,7 @@ pub fn parse_status(out: &str) -> Status {
                     path,
                     old_path: None,
                 },
+                conflict: None,
             });
             continue;
         }
@@ -254,6 +253,7 @@ pub fn parse_status(out: &str) -> Status {
                     path: path.clone(),
                     old_path: old_path.clone(),
                 },
+                conflict: None,
             });
         }
         if let Some(kind) = ChangeKind::from_letter(y) {
@@ -263,6 +263,7 @@ pub fn parse_status(out: &str) -> Status {
                     path,
                     old_path,
                 },
+                conflict: None,
             });
         }
     }
