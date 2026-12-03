@@ -15,7 +15,7 @@ use gpui_kit::*;
 
 use crate::git::GitError;
 use crate::text;
-use crate::ui::theme::{Palette, hex};
+use crate::ui::theme::{Palette, dialog_bg, hex};
 
 pub fn notify_error(window: &mut Window, cx: &mut App, message: &str) {
     window.push_notification(Notification::error(message.to_string()), cx);
@@ -34,6 +34,7 @@ pub fn show_git_error(window: &mut Window, cx: &mut App, title: &str, err: &GitE
         dialog
             .title(title.clone())
             .w(px(620.))
+            .bg(dialog_bg())
             .child(
                 v_flex_gap()
                     .child(
@@ -328,6 +329,7 @@ impl Confirm {
             dialog
                 .title(this.title)
                 .w(px(480.))
+                .bg(dialog_bg())
                 .on_ok(move |_, window, cx| ok2(window, cx))
                 .child(body)
                 .footer(

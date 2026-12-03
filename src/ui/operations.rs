@@ -1109,7 +1109,11 @@ impl RepoView {
                                 .child(div().w(px(120.)).child(text::format_date(c.author_time))),
                         );
                     }
-                    dialog.title(title.clone()).w(px(760.)).child(list)
+                    dialog
+                        .title(title.clone())
+                        .w(px(760.))
+                        .bg(crate::ui::theme::dialog_bg())
+                        .child(list)
                 });
             })
             .ok();

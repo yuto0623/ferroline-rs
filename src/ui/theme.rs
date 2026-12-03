@@ -117,6 +117,14 @@ pub fn panel() -> Hsla {
     surface(Palette::PANEL, 0.50)
 }
 
+/// ダイアログの面。すりガラスのときも不透明にする（後ろの一覧と文字が重なって読めなくなるため）。
+///
+/// gpui-component のダイアログはテーマの背景色で塗るが、すりガラスのときはその色を
+/// 透明にしている（`apply_theme`）ので、ダイアログを開くところで必ずこの色を指定する。
+pub fn dialog_bg() -> Hsla {
+    hex(Palette::PANEL)
+}
+
 /// ツールバー・タブ列
 pub fn chrome() -> Hsla {
     surface(Palette::CHROME, 0.50)
