@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::conflict::{Side, has_markers};
 use super::diff::{FileDiff, parse_diff};
-use super::parse::{self, Commit, CommitDetail, FileChange, Refs, Status};
+use super::parse::{self, Commit, CommitDetail, FileChange, Head, Refs, Status};
 use super::{GitError, GitResult, Repo};
 
 /// コミットの並べ方。
@@ -85,10 +85,26 @@ impl Repo {
         order: Order,
         include_remotes: bool,
     ) -> GitResult<Vec<Commit>> {
+        // ふつうは HEAD を含めて 1 回で読む。まだコミットのない HEAD だと失敗するので、
+        // そのときだけ HEAD を確かめて読み直す（git の起動は 1 回ごとに時間がかかる）
+        if let Ok(out) = self.run(self.log_args(limit, order, include_remotes, true)) {
+            return Ok(parse::parse_log(&out));
+        }
         let has_head = self.has_head()?;
         if !has_head && self.run(["for-each-ref", "--count=1"])?.trim().is_empty() {
             return Ok(Vec::new());
         }
+        let args = self.log_args(limit, order, include_remotes, has_head);
+        Ok(parse::parse_log(&self.run(&args)?))
+    }
+
+    fn log_args(
+        &self,
+        limit: usize,
+        order: Order,
+        include_remotes: bool,
+        has_head: bool,
+    ) -> Vec<String> {
         let mut args: Vec<String> = vec![
             "log".into(),
             parse::LOG_FORMAT.into(),
@@ -107,7 +123,7 @@ impl Repo {
             args.push("HEAD".into());
         }
         args.push("--".into());
-        Ok(parse::parse_log(&self.run(&args)?))
+        args
     }
 
     /// 特定のファイルを変えたコミットの一覧（名前変更をたどる）。
@@ -132,28 +148,51 @@ impl Repo {
 
     pub fn remotes(&self) -> GitResult<Vec<String>> {
         Ok(self
-            .run(["remote"])?
-            .lines()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
+            .remote_urls()?
+            .into_iter()
+            .map(|(name, _)| name)
             .collect())
     }
 
+    /// リモートの名前と URL（URL のないリモートは空文字）を、設定の順に読む。
+    pub fn remote_urls(&self) -> GitResult<Vec<(String, String)>> {
+        // 該当する設定がないと終了コード 1 になる
+        let out = self.run_raw(["config", "--get-regexp", r"^remote\."])?;
+        if out.status > 1 {
+            return Err(GitError {
+                command: "git config --get-regexp ^remote\\.".into(),
+                message: out.stderr.trim().to_string(),
+            });
+        }
+        Ok(parse::parse_remote_config(&out.stdout))
+    }
+
     /// ブランチ・タグ・スタッシュ・HEAD をまとめて読む。
+    /// git の起動は 1 回ごとに時間がかかるので、互いに関係のない読み取りは同時に走らせる。
     pub fn refs(&self) -> GitResult<Refs> {
-        let remotes = self.remotes()?;
-        let out = self.run(["for-each-ref", parse::REF_FORMAT])?;
-        let labels = parse::parse_refs(&out, &remotes);
-        let head_out = self.run_raw(["rev-parse", "--verify", "-q", "HEAD"])?;
-        let head = (head_out.status == 0).then(|| head_out.stdout.trim().to_string());
-        let branch_out = self.run_raw(["symbolic-ref", "-q", "--short", "HEAD"])?;
-        let head_branch = (branch_out.status == 0).then(|| branch_out.stdout.trim().to_string());
-        let stashes = if head.is_some() {
-            let out = self.run_raw(["stash", "list", parse::STASH_FORMAT])?;
-            parse::parse_stashes(&out.stdout)
-        } else {
-            Vec::new()
+        let (refs_out, remotes, stashes, head) = std::thread::scope(|s| {
+            let refs = s.spawn(|| self.run(["for-each-ref", parse::REF_FORMAT]));
+            let remotes = s.spawn(|| self.remote_urls());
+            let stashes = s.spawn(|| self.stashes());
+            let head = s.spawn(|| self.read_head());
+            (join(refs), join(remotes), join(stashes), join(head))
+        });
+        let (refs_out, remote_urls, stashes, head) = (refs_out?, remotes?, stashes?, head?);
+        let remotes: Vec<String> = remote_urls.iter().map(|(n, _)| n.clone()).collect();
+        let labels = parse::parse_refs(&refs_out, &remotes);
+        let (head, head_branch) = match head {
+            Head::Branch(full) => {
+                let hash = labels
+                    .iter()
+                    .find(|l| l.full_name == full)
+                    .map(|l| l.target.clone());
+                let name = full
+                    .strip_prefix("refs/heads/")
+                    .unwrap_or(&full)
+                    .to_string();
+                (hash, Some(name))
+            }
+            Head::Detached(hash) => (Some(hash), None),
         };
         let mut refs = Refs {
             head,
@@ -161,12 +200,40 @@ impl Repo {
             labels,
             stashes,
             remotes,
+            remote_urls,
             ..Default::default()
         };
         for (i, l) in refs.labels.iter().enumerate() {
             refs.by_commit.entry(l.target.clone()).or_default().push(i);
         }
         Ok(refs)
+    }
+
+    /// スタッシュの一覧。スタッシュの記録がなければ git を呼ばない。
+    fn stashes(&self) -> GitResult<Vec<parse::StashEntry>> {
+        if !self.common_dir().join("logs/refs/stash").exists() {
+            return Ok(Vec::new());
+        }
+        let out = self.run_raw(["stash", "list", parse::STASH_FORMAT])?;
+        Ok(parse::parse_stashes(&out.stdout))
+    }
+
+    /// HEAD が指すもの。ふつうは `.git/HEAD` を直接読み、読めないときだけ git に聞く。
+    fn read_head(&self) -> GitResult<Head> {
+        // reftable 形式のリポジトリでは HEAD ファイルに本当の値が入っていない
+        if !self.git_dir().join("reftable").exists()
+            && !self.common_dir().join("reftable").exists()
+            && let Ok(text) = std::fs::read_to_string(self.git_dir().join("HEAD"))
+            && let Some(head) = parse::parse_head_file(&text)
+        {
+            return Ok(head);
+        }
+        let branch = self.run_raw(["symbolic-ref", "-q", "HEAD"])?;
+        if branch.status == 0 {
+            return Ok(Head::Branch(branch.stdout.trim().to_string()));
+        }
+        let hash = self.run(["rev-parse", "--verify", "-q", "HEAD"])?;
+        Ok(Head::Detached(hash.trim().to_string()))
     }
 
     pub fn status(&self) -> GitResult<Status> {
@@ -176,12 +243,22 @@ impl Repo {
 
     /// コミットの詳細と、第 1 親との間の変更ファイル。
     pub fn commit_detail(&self, hash: &str) -> GitResult<CommitDetail> {
-        let out = self.run(["show", "-s", parse::DETAIL_FORMAT, hash, "--"])?;
-        let mut detail = parse::parse_detail(&out).ok_or_else(|| GitError {
+        // 詳細と変更ファイルを同時に読む。変更ファイルは第 1 親（`hash^`）と比べ、
+        // 親のない最初のコミットだけ、詳細を読んでから読み直す
+        let first_parent = format!("{hash}^");
+        let (out, files) = std::thread::scope(|s| {
+            let files = s.spawn(|| self.changed_files(Some(&first_parent), hash));
+            let out = self.run(["show", "-s", parse::DETAIL_FORMAT, hash, "--"]);
+            (out, join(files))
+        });
+        let mut detail = parse::parse_detail(&out?).ok_or_else(|| GitError {
             command: format!("git show {hash}"),
             message: "unexpected output".into(),
         })?;
-        detail.files = self.changed_files(detail.parents.first().map(String::as_str), hash)?;
+        detail.files = match detail.parents.first() {
+            Some(_) => files?,
+            None => self.changed_files(None, hash)?,
+        };
         Ok(detail)
     }
 
@@ -657,6 +734,16 @@ impl Repo {
     pub fn stash_drop(&self, selector: &str) -> GitResult<()> {
         self.run(["stash", "drop", selector]).map(drop)
     }
+}
+
+/// スレッドの結果を受け取る（中で落ちたらエラーにする）。
+fn join<T>(h: std::thread::ScopedJoinHandle<'_, GitResult<T>>) -> GitResult<T> {
+    h.join().unwrap_or_else(|_| {
+        Err(GitError {
+            command: "git".into(),
+            message: "internal error: reader thread panicked".into(),
+        })
+    })
 }
 
 /// 途中で止まっている操作。

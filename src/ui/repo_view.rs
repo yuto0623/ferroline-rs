@@ -812,13 +812,14 @@ impl RepoView {
         cx.emit(RepoViewEvent::Changed);
         cx.notify();
         let repo = self.repo.clone();
+        let had_conflicts = self.status.conflicted();
         cx.spawn_in(window, async move |this, cx| {
             let (result, conflicted) = cx
                 .background_executor()
                 .spawn(async move {
-                    let had_conflicts = repo.status().is_ok_and(|s| s.conflicted());
                     let r = op(&repo);
-                    // マージなどが新しくコンフリクトして止まったのかを見分ける
+                    // マージなどが新しくコンフリクトして止まったのかを見分ける。
+                    // 状態を読むのは失敗したときだけ（成功したときに余計な git を呼ばない）
                     let conflicted =
                         r.is_err() && !had_conflicts && repo.status().is_ok_and(|s| s.conflicted());
                     (r, conflicted)
@@ -899,6 +900,16 @@ impl RepoView {
     }
 }
 
+/// スレッドの結果を受け取る（中で落ちたらエラーにする）。
+fn join<T>(h: std::thread::ScopedJoinHandle<'_, GitResult<T>>) -> GitResult<T> {
+    h.join().unwrap_or_else(|_| {
+        Err(GitError {
+            command: "git".into(),
+            message: "internal error: reader thread panicked".into(),
+        })
+    })
+}
+
 /// 確認用（デバッグビルドのみ）: `FERROLINE_DEBUG_PICKS` の選び方を解決画面に入れる。
 /// `o`（自分）・`t`（相手）・`ot`（両方 自分→相手）・`to`（両方 相手→自分）・`-`（未選択）を `,` 区切りで並べる。
 fn debug_picks(picks: &mut [Option<Pick>]) {
@@ -920,15 +931,19 @@ fn debug_picks(picks: &mut [Option<Pick>]) {
 }
 
 fn load_all(repo: &Repo, limit: usize, order: Order, remotes: bool) -> GitResult<Loaded> {
-    let refs = repo.refs()?;
-    let commits = repo.log_with(limit, order, remotes)?;
-    let status = repo.status()?;
+    // git の起動は 1 回ごとに時間がかかるので、互いに関係のない読み込みは同時に走らせる
+    let (refs, commits, status) = std::thread::scope(|s| {
+        let refs = s.spawn(|| repo.refs());
+        let commits = s.spawn(|| repo.log_with(limit, order, remotes));
+        let status = repo.status();
+        (join(refs), join(commits), status)
+    });
+    let (refs, commits, status) = (refs?, commits?, status?);
     // origin を優先して、GitHub のリモートを探す
-    let mut remotes = refs.remotes.clone();
-    remotes.sort_by_key(|r| r != "origin");
-    let github = remotes.iter().find_map(|r| {
-        let url = repo.remote_url(r).ok()??;
-        crate::avatar::GitHubRepo::from_page_url(&crate::git::ops::github_repo_url(&url)?)
+    let mut urls = refs.remote_urls.clone();
+    urls.sort_by_key(|(name, _)| name != "origin");
+    let github = urls.iter().find_map(|(_, url)| {
+        crate::avatar::GitHubRepo::from_page_url(&crate::git::ops::github_repo_url(url)?)
     });
     Ok(Loaded {
         commits,

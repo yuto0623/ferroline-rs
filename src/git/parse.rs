@@ -322,6 +322,8 @@ pub struct Refs {
     pub by_commit: HashMap<String, Vec<usize>>,
     pub stashes: Vec<StashEntry>,
     pub remotes: Vec<String>,
+    /// リモートの名前と URL（`remotes` と同じ順）
+    pub remote_urls: Vec<(String, String)>,
 }
 
 impl Refs {
@@ -452,9 +454,81 @@ pub fn parse_version(out: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
+/// HEAD が指すもの。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Head {
+    /// ブランチ（完全な名前。例: `refs/heads/main`）。まだコミットのないブランチのこともある
+    Branch(String),
+    /// コミットを直接指している（detached）
+    Detached(String),
+}
+
+/// `.git/HEAD` の中身を読む。形がおかしければ None。
+pub fn parse_head_file(text: &str) -> Option<Head> {
+    let t = text.trim();
+    if let Some(r) = t.strip_prefix("ref:") {
+        let r = r.trim();
+        return (!r.is_empty()).then(|| Head::Branch(r.to_string()));
+    }
+    (t.len() >= 40 && t.chars().all(|c| c.is_ascii_hexdigit())).then(|| Head::Detached(t.into()))
+}
+
+/// `git config --get-regexp ^remote\.` の出力から、リモートの名前と URL を出てきた順に読む。
+pub fn parse_remote_config(out: &str) -> Vec<(String, String)> {
+    let mut remotes: Vec<(String, String)> = Vec::new();
+    for line in out.lines() {
+        let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+        // 名前に `.` が入ることもあるので、最後の `.` で区切る
+        let Some((name, var)) = key.strip_prefix("remote.").and_then(|k| k.rsplit_once('.')) else {
+            continue;
+        };
+        let i = match remotes.iter().position(|(n, _)| n == name) {
+            Some(i) => i,
+            None => {
+                remotes.push((name.to_string(), String::new()));
+                remotes.len() - 1
+            }
+        };
+        if var == "url" && remotes[i].1.is_empty() {
+            remotes[i].1 = value.to_string();
+        }
+    }
+    remotes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn head_file() {
+        assert_eq!(
+            parse_head_file("ref: refs/heads/main\n"),
+            Some(Head::Branch("refs/heads/main".into()))
+        );
+        let h = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(
+            parse_head_file(&format!("{h}\n")),
+            Some(Head::Detached(h.into()))
+        );
+        assert_eq!(parse_head_file("garbage"), None);
+    }
+
+    #[test]
+    fn remote_config() {
+        let out = "remote.origin.url git@github.com:a/b.git\n\
+                   remote.origin.fetch +refs/heads/*:refs/remotes/origin/*\n\
+                   remote.my.fork.url https://example.invalid/x.git\n\
+                   remote.nourl.fetch +refs/heads/*:refs/remotes/nourl/*\n";
+        assert_eq!(
+            parse_remote_config(out),
+            vec![
+                ("origin".into(), "git@github.com:a/b.git".into()),
+                ("my.fork".into(), "https://example.invalid/x.git".into()),
+                ("nourl".into(), String::new()),
+            ]
+        );
+    }
 
     #[test]
     fn status_with_rename_and_untracked() {

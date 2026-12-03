@@ -488,3 +488,60 @@ fn rebase_conflict_continue_and_skip() {
     assert_eq!(repo.in_progress(), None);
     assert_eq!(fs::read_to_string(p.join("f.txt")).unwrap(), "feature 2\n");
 }
+
+#[test]
+fn refs_head_stash_and_remotes_without_extra_calls() {
+    let (d, repo) = new_repo();
+    let p = d.path();
+    commit_file(p, "a.txt", "1\n", "one");
+    commit_file(p, "a.txt", "2\n", "two");
+    git(
+        p,
+        &["remote", "add", "origin", "git@github.com:owner/repo.git"],
+    );
+    git(
+        p,
+        &[
+            "remote",
+            "add",
+            "my.fork",
+            "https://example.invalid/fork.git",
+        ],
+    );
+
+    let refs = repo.refs().unwrap();
+    assert_eq!(refs.head_branch.as_deref(), Some("main"));
+    let head = refs.head.clone().unwrap();
+    assert_eq!(refs.remotes, vec!["origin", "my.fork"]);
+    assert_eq!(refs.remote_urls[1].1, "https://example.invalid/fork.git");
+    assert!(refs.stashes.is_empty());
+
+    // スタッシュはワークツリーからも見える
+    fs::write(p.join("a.txt"), "dirty\n").unwrap();
+    repo.stash_push("wip", false).unwrap();
+    let wt = p.join("wt");
+    git(
+        p,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt.to_str().unwrap(),
+            "HEAD~1",
+        ],
+    );
+    let wrepo = Repo::open(&wt).unwrap();
+    let wrefs = wrepo.refs().unwrap();
+    assert_eq!(wrefs.stashes.len(), 1);
+    // ワークツリーは detached で、1 つ前のコミットを指している
+    assert_eq!(wrefs.head_branch, None);
+    assert_ne!(wrefs.head.as_deref(), Some(head.as_str()));
+    assert_eq!(wrefs.head.unwrap().len(), 40);
+
+    // 元のリポジトリを detached にする
+    git(p, &["checkout", "-q", "--detach"]);
+    let refs = repo.refs().unwrap();
+    assert_eq!(refs.head_branch, None);
+    assert_eq!(refs.head.as_deref(), Some(head.as_str()));
+}

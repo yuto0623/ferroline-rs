@@ -42,6 +42,10 @@ pub type GitResult<T> = Result<T, GitError>;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Repo {
     root: PathBuf,
+    /// `.git` フォルダ（ワークツリーやサブモジュールでは別の場所になる）
+    git_dir: PathBuf,
+    /// ワークツリーの間で共有する `.git` フォルダ（スタッシュなどがある）
+    common_dir: PathBuf,
 }
 
 /// 実行結果。終了コードが 0 以外でも成功扱いにしたい呼び出し（`diff --no-index` など）向け。
@@ -55,16 +59,34 @@ impl Repo {
     /// フォルダからリポジトリを開く。フォルダがリポジトリの中なら最上位を探す。
     pub fn open(path: impl AsRef<Path>) -> GitResult<Repo> {
         let path = path.as_ref();
-        let out = run_in(path, ["rev-parse", "--show-toplevel"], None)?;
-        if out.status != 0 {
+        // 場所はここで 1 度だけ聞いて覚えておく（git の起動は 1 回ごとに時間がかかる）
+        let args = [
+            "rev-parse",
+            "--show-toplevel",
+            "--absolute-git-dir",
+            "--git-common-dir",
+        ];
+        let out = run_in(path, args, None)?;
+        let mut lines = out.stdout.lines().map(str::trim);
+        let (0, Some(top), Some(git_dir), Some(common)) =
+            (out.status, lines.next(), lines.next(), lines.next())
+        else {
             return Err(GitError {
-                command: "git rev-parse --show-toplevel".into(),
-                message: out.stderr.trim().to_string(),
+                command: describe(&args.map(std::ffi::OsString::from)),
+                message: pick_message(&out),
             });
-        }
-        let top = out.stdout.trim();
+        };
+        // --git-common-dir は実行した場所からの相対で返ることがある
+        let common = Path::new(common);
+        let common_dir = if common.is_absolute() {
+            common.to_path_buf()
+        } else {
+            path.join(common)
+        };
         Ok(Repo {
             root: PathBuf::from(top),
+            git_dir: PathBuf::from(git_dir),
+            common_dir,
         })
     }
 
@@ -82,10 +104,12 @@ impl Repo {
 
     /// `.git` フォルダの場所（ワークツリーやサブモジュールでは別の場所になる）。
     pub fn git_dir(&self) -> PathBuf {
-        match self.run(["rev-parse", "--absolute-git-dir"]) {
-            Ok(s) => PathBuf::from(s.trim()),
-            Err(_) => self.root.join(".git"),
-        }
+        self.git_dir.clone()
+    }
+
+    /// ワークツリーの間で共有する `.git` フォルダ。
+    pub fn common_dir(&self) -> &Path {
+        &self.common_dir
     }
 
     /// git を実行し、成功（終了コード 0）なら標準出力を返す。
@@ -144,9 +168,8 @@ impl Repo {
         S: AsRef<OsStr>,
     {
         let args: Vec<_> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
-        let mut cmd = Command::new("git");
+        let mut cmd = git_command();
         cmd.current_dir(&self.root).args(&args).stdin(Stdio::null());
-        hide_console(&mut cmd);
         let out = cmd.output().map_err(|e| GitError {
             command: describe(&args),
             message: e.to_string(),
@@ -211,7 +234,7 @@ where
     S: AsRef<OsStr>,
 {
     let args: Vec<_> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
-    let mut cmd = Command::new("git");
+    let mut cmd = git_command();
     cmd.current_dir(dir)
         .args(["-c", "core.quotepath=false", "-c", "color.ui=false"])
         .args(&args)
@@ -226,7 +249,6 @@ where
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    hide_console(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| GitError {
         command: describe(&args),
         message: e.to_string(),
@@ -247,11 +269,23 @@ where
     })
 }
 
+/// git を起動するコマンド（コンソールの窓は出さない）。
+fn git_command() -> Command {
+    let mut cmd = Command::new("git");
+    hide_console(&mut cmd);
+    cmd
+}
+
+/// git をコンソールなしで起動する。
+///
+/// `CREATE_NO_WINDOW` だと見えないコンソールを毎回作るため、1 回あたり 25 ms ほど余計にかかる。
+/// 入出力はパイプでつなぐのでコンソールは要らない。git がさらに起動するもの（ssh・フック）にも
+/// 窓は出ない（コンソールのない親から起動されると、git が窓を出さないように起動する）。
 #[cfg(windows)]
 fn hide_console(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    cmd.creation_flags(DETACHED_PROCESS);
 }
 
 #[cfg(not(windows))]
