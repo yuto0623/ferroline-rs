@@ -71,12 +71,34 @@ impl AssetSource for AppAssets {
     }
 }
 
+/// 暗いテーマを当てる。すりガラスのときは、ウィンドウ全体の土台を透明にする
+/// （gpui-component は土台をテーマの背景色で不透明に塗るため）。
+pub fn apply_theme(translucent: bool, cx: &mut App) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    Theme::change(ThemeMode::Dark, None, cx);
+    theme::set_translucent(translucent);
+    if translucent {
+        Theme::global_mut(cx).tokens.background = transparent_black().into();
+    }
+}
+
+/// すりガラスにするときは、後ろをぼかして透かす（Windows のアクリル）。
+pub fn background_appearance(translucent: bool) -> WindowBackgroundAppearance {
+    if translucent {
+        WindowBackgroundAppearance::Blurred
+    } else {
+        WindowBackgroundAppearance::Opaque
+    }
+}
+
 /// アプリを起動する。
 pub fn run() {
     gpui_kit::application().with_assets(AppAssets).run(|cx| {
         gpui_kit::init(cx);
-        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-        cx.set_global(SettingsGlobal(Settings::load()));
+        let settings = Settings::load();
+        let translucent = settings.appearance.translucent;
+        apply_theme(translucent, cx);
+        cx.set_global(SettingsGlobal(settings));
         avatars::AvatarStore::init(cx);
         app::bind_keys(cx);
 
@@ -90,6 +112,7 @@ pub fn run() {
                 ..gpui_kit::component::TitleBar::title_bar_options()
             }),
             window_min_size: Some(size(px(900.), px(560.))),
+            window_background: background_appearance(translucent),
             ..base
         };
         gpui_kit::open_window(options, cx, |window, cx| {

@@ -13,7 +13,7 @@ use crate::text;
 use crate::ui::SettingsGlobal;
 use crate::ui::dialogs::{MONO, icon_button};
 use crate::ui::repo_view::RepoView;
-use crate::ui::theme::{Palette, hex, hexa};
+use crate::ui::theme::{Palette, bg, hex, hexa, panel};
 
 /// 表示する 1 行。
 #[derive(Clone)]
@@ -86,7 +86,7 @@ impl RepoView {
             .flex_shrink_0()
             .border_b_1()
             .border_color(hex(Palette::BORDER))
-            .bg(hex(Palette::PANEL))
+            .bg(panel())
             .child(
                 div()
                     .text_color(hex(Palette::TEXT_DIM))
@@ -156,7 +156,7 @@ impl RepoView {
             .flex()
             .flex_col()
             .size_full()
-            .bg(hex(Palette::BG))
+            .bg(bg())
             .font_family(MONO)
             .child(header)
             .child(body)

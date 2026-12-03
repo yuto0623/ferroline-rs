@@ -19,7 +19,7 @@ use crate::ui::SettingsGlobal;
 use crate::ui::dialogs::{MONO, icon_button};
 use crate::ui::menus;
 use crate::ui::repo_view::{OpenFile, RepoView, Selection};
-use crate::ui::theme::{Palette, hex, hexa};
+use crate::ui::theme::{Palette, hex, hexa, panel};
 
 /// ツリー表示の 1 行。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,7 +110,7 @@ impl RepoView {
             .flex()
             .flex_col()
             .size_full()
-            .bg(hex(Palette::PANEL))
+            .bg(panel())
             .overflow_y_scroll();
         match self.selection.clone() {
             None => panel

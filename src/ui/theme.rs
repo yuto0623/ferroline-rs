@@ -2,6 +2,8 @@
 //!
 //! 背景は青みのない黒鉄の灰色、差し色は控えめな鋼色。色が目立つのはグラフの線だけにする。
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use gpui_kit::{Hsla, Rgba, rgb, rgba};
 
 /// 16 進の色を Hsla にする。
@@ -72,4 +74,50 @@ pub fn lane_color(index: usize) -> Hsla {
 
 pub fn lane_color_alpha(index: usize, alpha: f32) -> Hsla {
     hexa(LANE_COLORS[index % LANE_COLORS.len()], alpha)
+}
+
+// ---- すりガラス（ウィンドウを半透明にして、後ろをぼかして透かす） ----
+
+static TRANSLUCENT: AtomicBool = AtomicBool::new(false);
+
+/// すりガラスにするかどうかを切り替える（ウィンドウ側の設定は呼ぶ側で行う）。
+pub fn set_translucent(on: bool) {
+    TRANSLUCENT.store(on, Ordering::Relaxed);
+}
+
+pub fn is_translucent() -> bool {
+    TRANSLUCENT.load(Ordering::Relaxed)
+}
+
+/// 面の色。すりガラスのときは `alpha` の濃さにし、そうでなければ不透明にする。
+///
+/// 面は「アプリ全体の下地」の上に重なるので、見た目の濃さは
+/// 1 - (1 - 下地) × (1 - 面) になる（下地 0.45・面 0.50 で約 0.73）。
+/// 後ろが明るくても文字が読めるよう、7 割ほどの濃さにしている。
+fn surface(color: u32, alpha: f32) -> Hsla {
+    if is_translucent() {
+        hexa(color, alpha)
+    } else {
+        hex(color)
+    }
+}
+
+/// アプリ全体の下地（何も置いていない所の濃さ）
+pub fn root_bg() -> Hsla {
+    surface(Palette::BG, 0.45)
+}
+
+/// コミット一覧・差分など、中心の面
+pub fn bg() -> Hsla {
+    surface(Palette::BG, 0.50)
+}
+
+/// サイドバー・右パネル・見出し
+pub fn panel() -> Hsla {
+    surface(Palette::PANEL, 0.50)
+}
+
+/// ツールバー・タブ列
+pub fn chrome() -> Hsla {
+    surface(Palette::CHROME, 0.50)
 }

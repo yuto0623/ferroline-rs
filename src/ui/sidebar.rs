@@ -10,7 +10,7 @@ use crate::text;
 use crate::ui::commit_list::{DragPreview, DraggedBranch};
 use crate::ui::menus;
 use crate::ui::repo_view::{RepoView, Section};
-use crate::ui::theme::{Palette, hex, hexa};
+use crate::ui::theme::{Palette, hex, hexa, panel};
 
 impl RepoView {
     pub fn render_sidebar(
@@ -27,7 +27,7 @@ impl RepoView {
             .size_full()
             .overflow_y_scroll()
             .py_1()
-            .bg(hex(Palette::PANEL))
+            .bg(panel())
             .text_sm();
 
         // ローカル

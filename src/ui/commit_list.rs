@@ -14,7 +14,7 @@ use crate::settings::DateFormat;
 use crate::text;
 use crate::ui::menus;
 use crate::ui::repo_view::{DisplayRow, RepoView, Selection};
-use crate::ui::theme::{Palette, hex, hexa, lane_color, lane_color_alpha};
+use crate::ui::theme::{Palette, bg, hex, hexa, lane_color, lane_color_alpha, panel};
 
 pub const LABEL_W: f32 = 180.0;
 pub const LANE_W: f32 = 24.0;
@@ -100,7 +100,7 @@ impl RepoView {
             .flex_shrink_0()
             .border_b_1()
             .border_color(hex(Palette::BORDER))
-            .bg(hex(Palette::PANEL))
+            .bg(panel())
             .text_xs()
             .text_color(hex(Palette::TEXT_DIM))
             .child(div().w(px(LABEL_W)).px_2().child(text::COL_LABELS))
@@ -150,7 +150,7 @@ impl RepoView {
             .flex()
             .flex_col()
             .size_full()
-            .bg(hex(Palette::BG))
+            .bg(bg())
             .child(header)
             .child(body)
     }

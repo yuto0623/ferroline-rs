@@ -17,7 +17,7 @@ use crate::text;
 use crate::ui::SettingsGlobal;
 use crate::ui::dialogs::{self, Confirm, Field, Opt, icon_button};
 use crate::ui::repo_view::{RepoView, RepoViewEvent};
-use crate::ui::theme::{Palette, hex, hexa};
+use crate::ui::theme::{Palette, bg, chrome, hex, hexa, panel, root_bg};
 
 gpui_kit::actions!(
     ferroline,
@@ -325,7 +325,9 @@ impl FerrolineApp {
         );
         let date_order = Opt::new(text::SETTING_DATE_ORDER, s.graph.order == CommitOrder::Date);
         let remotes = Opt::new(text::SETTING_SHOW_REMOTES, s.graph.show_remote_branches);
+        let translucent = Opt::new(text::SETTING_TRANSLUCENT, s.appearance.translucent);
         let avatars = Opt::new(text::SETTING_AVATARS, s.avatars.enabled);
+        let tr = translucent.clone();
         let (rh, pg, rel, dord, rem, av) = (
             row_h.clone(),
             page.clone(),
@@ -342,10 +344,11 @@ impl FerrolineApp {
             .option(relative)
             .option(date_order)
             .option(remotes)
+            .option(translucent)
             .option(avatars)
             .note(text::AVATARS_NOTE)
             .ok(text::OK)
-            .open(window, cx, move |_window, cx| {
+            .open(window, cx, move |window, cx| {
                 let (rhv, pgv) = (rh.value(cx), pg.value(cx));
                 let g = cx.global_mut::<SettingsGlobal>();
                 if let Ok(v) = rhv.parse::<f32>() {
@@ -366,7 +369,11 @@ impl FerrolineApp {
                 };
                 g.0.graph.show_remote_branches = rem.get();
                 g.0.avatars.enabled = av.get();
+                g.0.appearance.translucent = tr.get();
                 let _ = g.0.save();
+                crate::ui::apply_theme(tr.get(), cx);
+                window.set_background_appearance(crate::ui::background_appearance(tr.get()));
+                window.refresh();
                 for t in &tabs {
                     t.update(cx, |t, cx| t.reload(cx));
                 }
@@ -576,7 +583,7 @@ impl Render for FerrolineApp {
             .flex()
             .flex_col()
             .size_full()
-            .bg(hex(Palette::BG))
+            .bg(root_bg())
             .text_color(hex(Palette::TEXT))
             .font_family("Yu Gothic UI")
             .child(self.render_toolbar(window, cx))
@@ -627,7 +634,7 @@ impl FerrolineApp {
             .items_center()
             .h(px(44.))
             .flex_shrink_0()
-            .bg(hex(Palette::CHROME))
+            .bg(chrome())
             .border_b_1()
             .border_color(hex(Palette::BORDER))
             .child(
@@ -825,7 +832,7 @@ impl FerrolineApp {
             .px_1()
             .gap(px(2.))
             .flex_shrink_0()
-            .bg(hex(Palette::CHROME))
+            .bg(chrome())
             .border_b_1()
             .border_color(hex(Palette::BORDER))
             .overflow_x_scroll();
@@ -851,9 +858,7 @@ impl FerrolineApp {
                     .text_sm()
                     .cursor_pointer()
                     .when(active, |d| {
-                        d.bg(hex(Palette::BG))
-                            .border_t_2()
-                            .border_color(hex(Palette::ACCENT))
+                        d.bg(bg()).border_t_2().border_color(hex(Palette::ACCENT))
                     })
                     .when(!active, |d| {
                         d.text_color(hex(Palette::TEXT_DIM))
@@ -957,7 +962,7 @@ impl FerrolineApp {
                         .py_2()
                         .rounded_md()
                         .cursor_pointer()
-                        .bg(hex(Palette::PANEL))
+                        .bg(panel())
                         .hover(|s| s.bg(hex(Palette::RAISED)))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_path(&p1, true, window, cx)
