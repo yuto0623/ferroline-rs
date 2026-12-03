@@ -103,8 +103,30 @@ impl Repo {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
+        self.run_full(args, input, &[])
+    }
+
+    /// 環境変数を足して git を実行する（エディタを開かせないときなど）。
+    pub fn run_with_env<I, S>(&self, args: I, envs: &[(&str, &str)]) -> GitResult<String>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        self.run_full(args, None, envs)
+    }
+
+    fn run_full<I, S>(
+        &self,
+        args: I,
+        input: Option<&str>,
+        envs: &[(&str, &str)],
+    ) -> GitResult<String>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
         let args: Vec<_> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
-        let out = run_in(&self.root, &args, input)?;
+        let out = run_in_env(&self.root, &args, input, envs)?;
         if out.status == 0 {
             Ok(out.stdout)
         } else {
@@ -175,6 +197,19 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    run_in_env(dir, args, input, &[])
+}
+
+fn run_in_env<I, S>(
+    dir: &Path,
+    args: I,
+    input: Option<&str>,
+    envs: &[(&str, &str)],
+) -> GitResult<Output>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let args: Vec<_> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
     let mut cmd = Command::new("git");
     cmd.current_dir(dir)
@@ -183,6 +218,7 @@ where
         // 認証などで端末からの入力を待って止まらないようにする（資格情報マネージャーの画面は使える）
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
+        .envs(envs.iter().copied())
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {

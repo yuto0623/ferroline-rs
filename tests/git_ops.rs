@@ -27,6 +27,8 @@ fn new_repo() -> (tempfile::TempDir, Repo) {
     git(p, &["config", "user.name", "Tester"]);
     git(p, &["config", "user.email", "tester@example.invalid"]);
     git(p, &["config", "commit.gpgsign", "false"]);
+    // 端末の設定によらず、作業ツリーの改行を LF のままにする
+    git(p, &["config", "core.autocrlf", "false"]);
     let repo = Repo::open(p).unwrap();
     (dir, repo)
 }
@@ -358,4 +360,131 @@ fn local_author_config_and_file_history() {
     assert_eq!(repo.config_get_local("user.name").unwrap(), None);
     // もともとない設定を消してもエラーにしない
     repo.config_set_local("user.name", "").unwrap();
+}
+
+/// main と feature で同じ行を変えて、feature を main にマージしてコンフリクトさせる。
+fn conflicted_merge() -> (tempfile::TempDir, Repo) {
+    let (d, repo) = new_repo();
+    let p = d.path();
+    commit_file(p, "f.txt", "top\nmid\nbottom\n", "base");
+    commit_file(p, "gone.txt", "keep\n", "add gone");
+    git(p, &["checkout", "-q", "-b", "feature"]);
+    commit_file(p, "f.txt", "top\nfeature\nbottom\n", "feature edit");
+    git(p, &["rm", "-q", "gone.txt"]);
+    git(p, &["commit", "-q", "-m", "feature removes gone"]);
+    git(p, &["checkout", "-q", "main"]);
+    commit_file(p, "f.txt", "top\nmain\nbottom\n", "main edit");
+    commit_file(p, "gone.txt", "changed on main\n", "main edits gone");
+    assert!(repo.merge("feature", MergeOptions::default()).is_err());
+    (d, repo)
+}
+
+#[test]
+fn conflict_status_and_markers() {
+    use ferroline::git::ConflictKind;
+    use ferroline::git::conflict::parse_conflicts;
+    use ferroline::git::ops::InProgress;
+
+    let (_d, repo) = conflicted_merge();
+    assert_eq!(repo.in_progress(), Some(InProgress::Merge));
+    let st = repo.status().unwrap();
+    assert!(st.conflicted());
+    let kinds: Vec<(String, ConflictKind)> = st
+        .conflicts()
+        .map(|e| (e.change.path.clone(), e.conflict.unwrap()))
+        .collect();
+    assert!(kinds.contains(&("f.txt".into(), ConflictKind::BothModified)));
+    assert!(kinds.contains(&("gone.txt".into(), ConflictKind::DeletedByThem)));
+
+    let text = String::from_utf8(repo.read_worktree_file("f.txt").unwrap()).unwrap();
+    let f = parse_conflicts(&text);
+    assert_eq!(f.conflict_count(), 1);
+    let b = f.blocks().next().unwrap();
+    assert_eq!(b.ours, vec!["main\n"]);
+    assert_eq!(b.theirs, vec!["feature\n"]);
+    assert!(repo.has_conflict_markers("f.txt"));
+
+    // 続行はコンフリクトが残っている間は失敗する
+    assert!(repo.continue_in_progress(InProgress::Merge).is_err());
+}
+
+#[test]
+fn resolve_and_continue_merge() {
+    use ferroline::git::conflict::parse_conflicts;
+    use ferroline::git::ops::InProgress;
+    use ferroline::git::{Pick, Side};
+
+    let (d, repo) = conflicted_merge();
+    let p = d.path();
+
+    // 中身を選んで保存すると解決済みになる
+    let text = String::from_utf8(repo.read_worktree_file("f.txt").unwrap()).unwrap();
+    let resolved = parse_conflicts(&text).resolve(&[Some(Pick::TheirsThenOurs)]);
+    // 選んでいないまま保存しても解決済みにはしない
+    assert!(!repo.save_resolution("f.txt", &text).unwrap());
+    assert!(repo.save_resolution("f.txt", &resolved).unwrap());
+    assert_eq!(
+        fs::read_to_string(p.join("f.txt")).unwrap(),
+        "top\nfeature\nmain\nbottom\n"
+    );
+
+    // 相手の側で削除されたファイルを「相手の版」にすると削除になる
+    repo.resolve_with_side("gone.txt", Side::Theirs).unwrap();
+    assert!(!p.join("gone.txt").exists());
+
+    let st = repo.status().unwrap();
+    assert!(!st.conflicted());
+    repo.continue_in_progress(InProgress::Merge).unwrap();
+    assert_eq!(repo.in_progress(), None);
+    let log = repo.log(10, Order::Topo).unwrap();
+    assert_eq!(log[0].parents.len(), 2);
+}
+
+#[test]
+fn resolve_with_ours_keeps_deleted_file() {
+    use ferroline::git::Side;
+    use ferroline::git::ops::InProgress;
+
+    let (d, repo) = conflicted_merge();
+    let p = d.path();
+    repo.resolve_with_side("f.txt", Side::Ours).unwrap();
+    assert_eq!(
+        fs::read_to_string(p.join("f.txt")).unwrap(),
+        "top\nmain\nbottom\n"
+    );
+    repo.resolve_with_side("gone.txt", Side::Ours).unwrap();
+    assert_eq!(
+        fs::read_to_string(p.join("gone.txt")).unwrap(),
+        "changed on main\n"
+    );
+    assert!(!repo.status().unwrap().conflicted());
+    repo.abort_in_progress(InProgress::Merge).unwrap();
+    assert_eq!(repo.in_progress(), None);
+}
+
+#[test]
+fn rebase_conflict_continue_and_skip() {
+    use ferroline::git::Side;
+    use ferroline::git::ops::InProgress;
+
+    let (d, repo) = new_repo();
+    let p = d.path();
+    commit_file(p, "f.txt", "a\n", "base");
+    git(p, &["checkout", "-q", "-b", "feature"]);
+    commit_file(p, "f.txt", "feature 1\n", "feature 1");
+    commit_file(p, "f.txt", "feature 2\n", "feature 2");
+    git(p, &["checkout", "-q", "main"]);
+    commit_file(p, "f.txt", "main\n", "main");
+    git(p, &["checkout", "-q", "feature"]);
+
+    assert!(repo.rebase("main").is_err());
+    assert_eq!(repo.in_progress(), Some(InProgress::Rebase));
+    // 1 つ目は飛ばす → 2 つ目（feature 1 → feature 2 の変更）も main の上ではコンフリクトする
+    assert!(repo.skip_in_progress(InProgress::Rebase).is_err());
+    assert_eq!(repo.in_progress(), Some(InProgress::Rebase));
+    // 2 つ目は相手（feature の版）を採用して続ける
+    repo.resolve_with_side("f.txt", Side::Theirs).unwrap();
+    repo.continue_in_progress(InProgress::Rebase).unwrap();
+    assert_eq!(repo.in_progress(), None);
+    assert_eq!(fs::read_to_string(p.join("f.txt")).unwrap(), "feature 2\n");
 }

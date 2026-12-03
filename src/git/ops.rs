@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use super::conflict::{Side, has_markers};
 use super::diff::{FileDiff, parse_diff};
 use super::parse::{self, Commit, CommitDetail, FileChange, Refs, Status};
 use super::{GitError, GitResult, Repo};
@@ -460,6 +461,97 @@ impl Repo {
         self.run(["rebase", "--abort"]).map(drop)
     }
 
+    /// 途中で止まっている操作を中止する。
+    pub fn abort_in_progress(&self, ip: InProgress) -> GitResult<()> {
+        self.run([ip.command(), "--abort"]).map(drop)
+    }
+
+    /// 途中で止まっている操作を続ける。コミットメッセージは git が用意したものを使う
+    /// （エディタは開かない）。
+    pub fn continue_in_progress(&self, ip: InProgress) -> GitResult<String> {
+        self.run_with_env(
+            [ip.command(), "--continue"],
+            &[("GIT_EDITOR", "true"), ("GIT_SEQUENCE_EDITOR", "true")],
+        )
+    }
+
+    /// 今のコミットを飛ばして続ける（リベース・チェリーピック・リバートのみ）。
+    pub fn skip_in_progress(&self, ip: InProgress) -> GitResult<String> {
+        self.run_with_env(
+            [ip.command(), "--skip"],
+            &[("GIT_EDITOR", "true"), ("GIT_SEQUENCE_EDITOR", "true")],
+        )
+    }
+
+    // ---- コンフリクトの解決 ----
+
+    /// 作業ツリーのファイルの中身。
+    pub fn read_worktree_file(&self, path: &str) -> GitResult<Vec<u8>> {
+        std::fs::read(self.root().join(path)).map_err(|e| GitError {
+            command: format!("read {path}"),
+            message: e.to_string(),
+        })
+    }
+
+    /// コンフリクトしているファイルに、自分（2）・相手（3）の版があるか。
+    fn conflict_sides(&self, path: &str) -> GitResult<(bool, bool)> {
+        let out = self.run(["ls-files", "-u", "-z", "--", path])?;
+        let mut ours = false;
+        let mut theirs = false;
+        for entry in out.split('\0').filter(|s| !s.is_empty()) {
+            // 形式: <mode> <object> <stage>\t<path>
+            let stage = entry.split('\t').next().and_then(|h| h.rsplit(' ').next());
+            match stage {
+                Some("2") => ours = true,
+                Some("3") => theirs = true,
+                _ => {}
+            }
+        }
+        Ok((ours, theirs))
+    }
+
+    /// ファイル全体をどちらかの側の版にして、解決済みにする。
+    /// その側でファイルが削除されていれば、削除して解決済みにする。
+    pub fn resolve_with_side(&self, path: &str, side: Side) -> GitResult<()> {
+        let (ours, theirs) = self.conflict_sides(path)?;
+        let (exists, flag) = match side {
+            Side::Ours => (ours, "--ours"),
+            Side::Theirs => (theirs, "--theirs"),
+        };
+        if exists {
+            self.run(["checkout", flag, "--", path])?;
+            self.run(["add", "--", path]).map(drop)
+        } else {
+            self.run(["rm", "-q", "-f", "--", path]).map(drop)
+        }
+    }
+
+    /// 作業ツリーの今の状態で解決済みにする（ファイルがなければ削除として記録する）。
+    pub fn mark_resolved(&self, path: &str) -> GitResult<()> {
+        self.run(["add", "-A", "--", path]).map(drop)
+    }
+
+    /// 作業ツリーのファイルに git の印（`<<<<<<<` など）が残っているか。
+    pub fn has_conflict_markers(&self, path: &str) -> bool {
+        self.read_worktree_file(path)
+            .map(|b| has_markers(&String::from_utf8_lossy(&b)))
+            .unwrap_or(false)
+    }
+
+    /// 解決した中身を書き込み、印が残っていなければ解決済みにする。
+    /// 解決済みにしたら true を返す。
+    pub fn save_resolution(&self, path: &str, content: &str) -> GitResult<bool> {
+        std::fs::write(self.root().join(path), content).map_err(|e| GitError {
+            command: format!("write {path}"),
+            message: e.to_string(),
+        })?;
+        if has_markers(content) {
+            return Ok(false);
+        }
+        self.mark_resolved(path)?;
+        Ok(true)
+    }
+
     /// 進行中の操作（マージ・リベースなど）。
     pub fn in_progress(&self) -> Option<InProgress> {
         let dir = self.git_dir();
@@ -570,6 +662,23 @@ pub enum InProgress {
     Rebase,
     CherryPick,
     Revert,
+}
+
+impl InProgress {
+    /// 続行・中止に使う git のサブコマンド。
+    pub fn command(self) -> &'static str {
+        match self {
+            InProgress::Merge => "merge",
+            InProgress::Rebase => "rebase",
+            InProgress::CherryPick => "cherry-pick",
+            InProgress::Revert => "revert",
+        }
+    }
+
+    /// 「飛ばす」ができるか（マージにはない）。
+    pub fn can_skip(self) -> bool {
+        self != InProgress::Merge
+    }
 }
 
 /// リモートの URL から GitHub のリポジトリのページを作る（`owner/repo` 形式）。
