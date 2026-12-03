@@ -38,6 +38,7 @@ cargo run --release
 - ブランチの作成・チェックアウト・名前変更・削除、リモートブランチからのチェックアウト
 - マージ（fast-forward しない・squash を選べる）、リベース、ラベルのドラッグ＆ドロップでマージ／リベース
 - フェッチ・プル・プッシュ（upstream の設定、force-with-lease）
+- コンフリクトの解決。コンフリクトごとに「自分」「相手」を左右に並べて、どちらを使うか（両方も可）を選んで保存する。ファイルごと片方の版を使う・解決済みにする・外部エディタで開くこともできる。マージ・リベース・チェリーピック・リバートの続行／飛ばす／中止
 - タグ・スタッシュ・チェリーピック・リバート・リセット（soft / mixed / hard）
 - 検索（メッセージ・作者・ハッシュ・ブランチ名。正規表現も可）
 - `.git` と作業ツリーの変更を監視して自動で読み直す
@@ -104,7 +105,8 @@ cargo run --release --example bench -- <リポジトリ>  # 読み込みとグ�
 | `FERROLINE_CONFIG_DIR` | 設定の保存先を変える |
 | `FERROLINE_DEBUG_OPEN` | 開くリポジトリ（`;` 区切り）。指定すると前回のタブは開かず、状態も保存しない |
 | `FERROLINE_DEBUG_SELECT` | 選ぶ行の番号 |
-| `FERROLINE_DEBUG_FILE` | 開く変更ファイルの番号 |
+| `FERROLINE_DEBUG_FILE` | 開く変更ファイルの番号（コンフリクト → 未ステージ → ステージ済みの順） |
+| `FERROLINE_DEBUG_PICKS` | 解決画面でコンフリクトごとに選ぶもの（`o` 自分 / `t` 相手 / `ot` / `to` 両方 / `-` 未選択、`,` 区切り） |
 | `FERROLINE_DEBUG_SEARCH` | 検索語 |
 | `FERROLINE_DEBUG_DIALOG` | 開くダイアログ（`settings` / `branch` / `push` / `discard` / `error` / `history` / `author`） |
 
