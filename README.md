@@ -18,6 +18,16 @@ cargo run --release
 
 実行ファイルは `target/release/ferroline.exe` にできます。
 
+## Windows インストーラー
+
+`Ferroline-<バージョン>-windows-x64-setup.exe` を実行すると、現在のユーザー向けにインストールされます。スタートメニューの「Ferroline for Git」から起動し、Windows の「設定 → アプリ」からアンインストールできます。Git はあらかじめインストールし、PATH を通してください。
+
+インストーラーの作成には x64 の Rust MSVC ツールチェーンと [Inno Setup](https://jrsoftware.org/inno-setup/downloads) 6.6 以降が必要です。リポジトリ直下で次を実行すると、`target/installer/` に生成されます。
+
+```powershell
+.\scripts\build-installer.ps1 -Iscc "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+```
+
 ## できること
 
 - 複数のリポジトリをタブで開く（閉じたものは「最近のリポジトリ」に残る。次の起動で前回のタブを開き直す）
