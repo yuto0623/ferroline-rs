@@ -33,6 +33,7 @@ cargo run --release
 - `.git` と作業ツリーの変更を監視して自動で読み直す
 - リポジトリごとのコミット作者の設定、GitHub のプルリクエスト作成ページを開く
 - 作者のアイコンを GitHub から取得（設定でオンにしたときだけ）
+- ウィンドウを半透明のすりガラスにする（設定で切り替え。後ろが明るくても読めるよう 7 割ほどの濃さ）
 
 すべての git 操作は実行前に確認ダイアログを出し、失敗したときは git のエラー文をそのまま表示します。
 
@@ -59,7 +60,8 @@ cargo run --release
   "commitList": { "dateFormat": "absolute", "pageSize": 1000 },
   "diff": { "layout": "sideBySide" },
   "files": { "view": "tree" },
-  "avatars": { "enabled": false }
+  "avatars": { "enabled": false },
+  "appearance": { "translucent": true }
 }
 ```
 
