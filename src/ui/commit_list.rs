@@ -367,14 +367,7 @@ impl RepoView {
             // 省いたラベルは、マウスを乗せると名前を出す
             let tip: SharedString = labels[SHOWN..]
                 .iter()
-                .map(|l| {
-                    let kind = match l.kind {
-                        RefKind::Branch => text::LABEL_BRANCH,
-                        RefKind::Remote { .. } => text::LABEL_REMOTE,
-                        RefKind::Tag { .. } => text::LABEL_TAG,
-                    };
-                    format!("{kind}: {}", l.name)
-                })
+                .map(label_line)
                 .collect::<Vec<_>>()
                 .join("\n")
                 .into();
@@ -434,9 +427,14 @@ impl RepoView {
             .child(div().flex_shrink_0().child(icon))
             .child(div().overflow_hidden().text_ellipsis().child(name.clone()));
         let id = SharedString::from(format!("pill-{}-{k}", l.full_name));
+        // 長い名前は途中で切れるので、マウスを乗せると全部の名前を出す
+        let tip: SharedString = label_line(l).into();
         // 先頭（チェックアウト中のブランチなど）は縮めず、2 つめ以降を縮める
         let mut el = div()
             .id(id)
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+            })
             .min_w_0()
             .when(k == 0, |d| d.flex_shrink_0())
             .when(k > 0, |d| d.flex_shrink_1())
@@ -494,6 +492,16 @@ fn cell(w: f32, s: SharedString) -> Div {
 }
 
 /// ラベルを並べる順番: チェックアウト中のブランチ → ローカル → リモート → タグ。
+/// ツールチップに出す、ラベル 1 つ分の行（例: 「タグ: v1.0」）。
+fn label_line(l: &RefLabel) -> String {
+    let kind = match l.kind {
+        RefKind::Branch => text::LABEL_BRANCH,
+        RefKind::Remote { .. } => text::LABEL_REMOTE,
+        RefKind::Tag { .. } => text::LABEL_TAG,
+    };
+    format!("{kind}: {}", l.name)
+}
+
 fn sorted_labels(view: &RepoView, hash: &str) -> Vec<RefLabel> {
     let current = view.current_branch();
     let mut v: Vec<RefLabel> = view.refs.labels_for(hash).cloned().collect();
