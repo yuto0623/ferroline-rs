@@ -83,9 +83,9 @@ pub enum Resizing {
     },
     /// コミット一覧の列の幅
     Column {
-        col: crate::settings::Column,
+        boundary: crate::settings::Boundary,
         start_x: f32,
-        start_w: f32,
+        start: crate::settings::ColumnWidths,
     },
 }
 

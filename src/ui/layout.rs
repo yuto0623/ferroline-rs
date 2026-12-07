@@ -3,10 +3,19 @@
 
 use gpui_kit::*;
 
-use crate::settings::Column;
+use crate::settings::ColumnWidths;
 use crate::ui::SettingsGlobal;
 use crate::ui::repo_view::{RepoView, Resizing};
 use crate::ui::theme::{Palette, hex, hexa};
+
+/// 境目のドラッグを終える。列の幅は全部のタブで共通の設定なので、ここで保存する。
+fn finish_resizing(this: &mut RepoView, cx: &mut Context<RepoView>) {
+    if matches!(this.resizing, Some(Resizing::Column { .. })) {
+        let _ = cx.global::<SettingsGlobal>().0.save();
+        cx.refresh_windows();
+    }
+    this.resizing = None;
+}
 
 fn f(p: Pixels) -> f32 {
     p / px(1.0)
@@ -62,7 +71,8 @@ impl Render for RepoView {
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
                 let Some(r) = this.resizing else { return };
                 if ev.pressed_button != Some(MouseButton::Left) {
-                    this.resizing = None;
+                    // 一覧の外でボタンを離したとき（離したことはここで初めてわかる）
+                    finish_resizing(this, cx);
                     return;
                 }
                 let size = window.viewport_size();
@@ -80,36 +90,20 @@ impl Render for RepoView {
                             .clamp(120.0, f(size.height) * 0.8);
                     }
                     Resizing::Column {
-                        col,
+                        boundary,
                         start_x,
-                        start_w,
+                        start,
                     } => {
-                        // ブランチ・タグの列は右の境目、作者より右の列は左の境目をつかむ
                         let dx = f(ev.position.x) - start_x;
-                        let w = if col == Column::Labels {
-                            start_w + dx
-                        } else {
-                            start_w - dx
-                        };
-                        cx.global_mut::<SettingsGlobal>()
-                            .0
-                            .commit_list
-                            .columns
-                            .set(col, w);
+                        cx.global_mut::<SettingsGlobal>().0.commit_list.columns =
+                            ColumnWidths::dragged(start, boundary, dx);
                     }
                 }
                 cx.notify();
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    if matches!(this.resizing, Some(Resizing::Column { .. })) {
-                        // 列の幅は全部のタブで共通の設定なので、離したときに保存する
-                        let _ = cx.global::<SettingsGlobal>().0.save();
-                        cx.refresh_windows();
-                    }
-                    this.resizing = None;
-                }),
+                cx.listener(|this, _: &MouseUpEvent, _, cx| finish_resizing(this, cx)),
             );
 
         if !self.sidebar_hidden {

@@ -10,7 +10,7 @@ use gpui_kit::*;
 
 use crate::git::{RefKind, RefLabel};
 use crate::graph::Row as GraphRow;
-use crate::settings::{Column, ColumnWidths, DateFormat};
+use crate::settings::{Boundary, Column, ColumnWidths, DateFormat};
 use crate::text;
 use crate::ui::SettingsGlobal;
 use crate::ui::menus;
@@ -404,7 +404,8 @@ impl RepoView {
     }
 
     /// 列の見出し。境目をドラッグすると幅を変え、ダブルクリックで初期の幅に戻す。
-    /// ブランチ・タグの列は右の境目、作者より右の列は左の境目（メッセージ列との間）をつかむ。
+    /// ブランチ・タグの列は右の境目、作者より右の列は左の境目を持つ。
+    /// 2 つの列の間の境目は、両隣の列の間で幅をやりとりする（`ColumnWidths::dragged`）。
     fn header_cell(
         &self,
         col: Column,
@@ -413,6 +414,12 @@ impl RepoView {
         cx: &mut Context<Self>,
     ) -> Div {
         let w = cols.get(col);
+        let boundary = match col {
+            Column::Labels => Boundary::LabelsGraph,
+            Column::Author => Boundary::MessageAuthor,
+            Column::Date => Boundary::AuthorDate,
+            Column::Hash => Boundary::DateHash,
+        };
         let handle = div()
             .id(SharedString::from(format!("col-handle-{col:?}")))
             .absolute()
@@ -428,18 +435,16 @@ impl RepoView {
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                     if ev.click_count >= 2 {
                         let g = cx.global_mut::<SettingsGlobal>();
-                        g.0.commit_list
-                            .columns
-                            .set(col, ColumnWidths::default().get(col));
+                        g.0.commit_list.columns.reset(boundary);
                         let _ = g.0.save();
                         cx.refresh_windows();
                         this.resizing = None;
                         return;
                     }
                     this.resizing = Some(Resizing::Column {
-                        col,
+                        boundary,
                         start_x: ev.position.x / px(1.0),
-                        start_w: w,
+                        start: cols,
                     });
                 }),
             );

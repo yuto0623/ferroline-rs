@@ -173,6 +173,67 @@ impl ColumnWidths {
             Column::Hash => self.hash = w,
         }
     }
+
+    /// 境目を `start` の状態から `dx` だけ動かしたときの幅（右へ動かすと dx が正）。
+    ///
+    /// 2 つの列の間の境目は、両隣の列の間で幅をやりとりする（片方が広がった分だけ、
+    /// もう片方が狭くなる）。メッセージの列と接する境目は、相手がメッセージの列なので
+    /// 片側の列だけを変え、残りはメッセージの列が使う。
+    pub fn dragged(start: ColumnWidths, boundary: Boundary, dx: f32) -> ColumnWidths {
+        let mut w = start;
+        match boundary {
+            Boundary::LabelsGraph => w.set(Column::Labels, start.get(Column::Labels) + dx),
+            Boundary::MessageAuthor => w.set(Column::Author, start.get(Column::Author) - dx),
+            Boundary::AuthorDate => w.trade(start, Column::Author, Column::Date, dx),
+            Boundary::DateHash => w.trade(start, Column::Date, Column::Hash, dx),
+        }
+        w
+    }
+
+    /// 左の列を dx 広げ、右の列を同じだけ狭める（どちらも範囲に収まるところまで）。
+    fn trade(&mut self, start: ColumnWidths, left: Column, right: Column, dx: f32) {
+        let (l, r) = (start.get(left), start.get(right));
+        let (lmin, lmax) = left.range();
+        let (rmin, rmax) = right.range();
+        let lo = (lmin - l).max(r - rmax);
+        let hi = (lmax - l).min(r - rmin);
+        let dx = dx.clamp(lo.min(0.0), hi.max(0.0));
+        self.set(left, l + dx);
+        self.set(right, r - dx);
+    }
+
+    /// 境目をダブルクリックしたとき: その境目で幅の変わる列を初期の幅に戻す。
+    pub fn reset(&mut self, boundary: Boundary) {
+        let d = ColumnWidths::default();
+        for col in boundary.columns() {
+            self.set(*col, d.get(*col));
+        }
+    }
+}
+
+/// コミット一覧の、幅を変えられる境目。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Boundary {
+    /// ブランチ・タグ ｜ グラフ
+    LabelsGraph,
+    /// メッセージ ｜ 作者
+    MessageAuthor,
+    /// 作者 ｜ 日時
+    AuthorDate,
+    /// 日時 ｜ ハッシュ
+    DateHash,
+}
+
+impl Boundary {
+    /// この境目を動かすと幅の変わる列。
+    pub fn columns(self) -> &'static [Column] {
+        match self {
+            Boundary::LabelsGraph => &[Column::Labels],
+            Boundary::MessageAuthor => &[Column::Author],
+            Boundary::AuthorDate => &[Column::Author, Column::Date],
+            Boundary::DateHash => &[Column::Date, Column::Hash],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -302,6 +363,28 @@ mod tests {
         let mut c = ColumnWidths::default();
         c.set(Column::Date, 150.4);
         assert_eq!(c.get(Column::Date), 150.0);
+    }
+
+    #[test]
+    fn dragging_a_boundary_trades_width_between_neighbors() {
+        let d = ColumnWidths::default();
+        // 作者｜日時 を右へ 30: 作者が広がり、日時が同じだけ狭くなる（合計は変わらない）
+        let w = ColumnWidths::dragged(d, Boundary::AuthorDate, 30.0);
+        assert_eq!((w.author, w.date, w.hash), (150.0, 88.0, 76.0));
+        assert_eq!(w.author + w.date, d.author + d.date);
+        // 日時の下限（60）を超えては動かない。作者も日時を食った分しか広がらない
+        let w = ColumnWidths::dragged(d, Boundary::AuthorDate, 500.0);
+        assert_eq!((w.author, w.date), (178.0, 60.0));
+        // メッセージ｜作者 を左へ 40: 作者だけが広がる（メッセージの列が狭くなる）
+        let w = ColumnWidths::dragged(d, Boundary::MessageAuthor, -40.0);
+        assert_eq!((w.author, w.date), (160.0, 118.0));
+        // ブランチ・タグ｜グラフ を右へ 100
+        let w = ColumnWidths::dragged(d, Boundary::LabelsGraph, 100.0);
+        assert_eq!(w.labels, 280.0);
+        // ダブルクリックで両隣を戻す
+        let mut w = ColumnWidths::dragged(d, Boundary::DateHash, 20.0);
+        w.reset(Boundary::DateHash);
+        assert_eq!(w, d);
     }
 
     #[test]
