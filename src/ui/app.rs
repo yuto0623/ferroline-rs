@@ -389,6 +389,7 @@ impl FerrolineApp {
     /// - `FERROLINE_DEBUG_FILE`   開く変更ファイルの番号
     /// - `FERROLINE_DEBUG_SEARCH` 検索語
     /// - `FERROLINE_DEBUG_DIALOG` 開くダイアログ（`settings` / `branch` / `push` / `discard` / `error` / `history` / `author`）
+    /// - `FERROLINE_DEBUG_BUSY`   処理中の表示に出す操作名（例: `フェッチ`）。表示だけで、操作は実行しない
     fn schedule_debug_hooks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if debug_env("FERROLINE_DEBUG_OPEN").is_none() {
             return;
@@ -419,6 +420,12 @@ impl FerrolineApp {
                     debug_env("FERROLINE_DEBUG_FILE").and_then(|s| s.parse::<usize>().ok())
                 {
                     this.with_active(cx, |t, cx| t.debug_open_file(n, cx));
+                }
+                if let Some(what) = debug_env("FERROLINE_DEBUG_BUSY") {
+                    this.with_active(cx, |t, cx| {
+                        t.busy = Some(text::running(&what).into());
+                        cx.notify();
+                    });
                 }
                 match debug_env("FERROLINE_DEBUG_DIALOG").as_deref() {
                     Some("settings") => this.open_settings(window, cx),
@@ -587,7 +594,6 @@ impl Render for FerrolineApp {
             .text_color(hex(Palette::TEXT))
             .font_family("Yu Gothic UI")
             .child(self.render_toolbar(window, cx))
-            .child(self.render_busy(cx))
             .child(self.render_tabs(cx))
             .child(body)
     }
@@ -732,6 +738,7 @@ impl FerrolineApp {
                             },
                         )),
                     )
+                    .child(self.render_busy(cx))
                     // ボタンの間の空きをつかんでウィンドウを動かす。
                     // （ボタンの上まで掴む範囲にすると、Windows がクリックを奪ってボタンが押せなくなる）
                     .child(
@@ -798,27 +805,39 @@ impl FerrolineApp {
             .child(window_controls(window))
     }
 
-    /// git の処理中は上部に進行状況を出す（仕様書 6 章）。
+    /// git の処理中は、ツールバーのボタンの右に進行状況を出す（仕様書 6 章）。
+    /// もともと空いている所に出すので、出たり消えたりしても画面はずれない。
     fn render_busy(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.active_tab().and_then(|t| t.read(cx).busy.clone());
         div().when_some(busy, |d, label| {
             d.flex()
                 .flex_row()
                 .items_center()
-                .gap_2()
+                .gap(px(6.))
                 .h(px(24.))
-                .px_3()
-                .flex_shrink_0()
+                .ml_2()
+                .px_2()
+                .min_w_0()
+                .max_w(px(280.))
+                .flex_shrink(1.)
+                .rounded_md()
                 .bg(hexa(Palette::ACCENT, 0.18))
-                .border_b_1()
-                .border_color(hex(Palette::ACCENT))
+                .border_1()
+                .border_color(hexa(Palette::ACCENT, 0.6))
                 .text_xs()
                 .child(
                     gpui_kit::component::spinner::Spinner::new()
                         .small()
                         .color(hex(Palette::ACCENT)),
                 )
-                .child(label)
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(label),
+                )
         })
     }
 

@@ -107,6 +107,7 @@ cargo run --release --example bench -- <リポジトリ>  # 読み込みとグ�
 | `FERROLINE_DEBUG_SELECT` | 選ぶ行の番号 |
 | `FERROLINE_DEBUG_FILE` | 開く変更ファイルの番号（コンフリクト → 未ステージ → ステージ済みの順） |
 | `FERROLINE_DEBUG_PICKS` | 解決画面でコンフリクトごとに選ぶもの（`o` 自分 / `t` 相手 / `ot` / `to` 両方 / `-` 未選択、`,` 区切り） |
+| `FERROLINE_DEBUG_BUSY` | 処理中の表示に出す操作名（例: `フェッチ`）。表示だけで、操作は実行しない |
 | `FERROLINE_DEBUG_SEARCH` | 検索語 |
 | `FERROLINE_DEBUG_DIALOG` | 開くダイアログ（`settings` / `branch` / `push` / `discard` / `error` / `history` / `author`） |
 
