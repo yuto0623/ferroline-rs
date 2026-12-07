@@ -170,6 +170,11 @@ pub fn fold_lines(n: usize) -> String {
     format!("… {n} 行 …")
 }
 
+// ---- ラベル列（省いたラベルの一覧） ----
+pub const LABEL_BRANCH: &str = "ブランチ";
+pub const LABEL_REMOTE: &str = "リモート";
+pub const LABEL_TAG: &str = "タグ";
+
 // ---- 右クリックメニュー: コミット ----
 pub const CHECKOUT_COMMIT: &str = "このコミットをチェックアウト（detached）";
 pub const CREATE_BRANCH_HERE: &str = "ここからブランチを作成…";

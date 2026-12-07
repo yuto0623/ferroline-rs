@@ -364,10 +364,32 @@ impl RepoView {
             cellv = cellv.child(self.render_pill(l, current, color, k, cx));
         }
         if labels.len() > SHOWN {
+            // 省いたラベルは、マウスを乗せると名前を出す
+            let tip: SharedString = labels[SHOWN..]
+                .iter()
+                .map(|l| {
+                    let kind = match l.kind {
+                        RefKind::Branch => text::LABEL_BRANCH,
+                        RefKind::Remote { .. } => text::LABEL_REMOTE,
+                        RefKind::Tag { .. } => text::LABEL_TAG,
+                    };
+                    format!("{kind}: {}", l.name)
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into();
             cellv = cellv.child(
-                pill_base(color, false)
-                    .text_color(hex(Palette::TEXT_DIM))
-                    .child(format!("+{}", labels.len() - SHOWN)),
+                div()
+                    .id(SharedString::from(format!("more-{}", labels[0].target)))
+                    .flex_shrink_0()
+                    .child(
+                        pill_base(color, false)
+                            .text_color(hex(Palette::TEXT_DIM))
+                            .child(format!("+{}", labels.len() - SHOWN)),
+                    )
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    }),
             );
         }
         // ラベルからコミットの丸までをつなぐ線
