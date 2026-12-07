@@ -1,0 +1,154 @@
+# 引き継ぎメモ（AI 向け）
+
+このリポジトリで作業を続ける AI のためのメモです。最初にこれと [README.md](README.md)、[docs/SPEC.md](docs/SPEC.md) を読んでください。
+
+最終更新: 2026-12-07（`main` = `3ae8630`）
+
+---
+
+## 1. これは何か
+
+**Ferroline for Git** — Rust で書いた、Windows 向けのデスクトップ Git クライアント。コミットグラフが中心。
+
+- 画面: [GPUI](https://gpui-kit.com)（crate は `gpui-kit` 0.12。中身は `gpui-component` 0.12 と `gpui-fast`）
+- Git 操作: libgit2 は使わず、インストール済みの `git` コマンドを子プロセスで呼ぶ
+- UI の言語: 日本語のみ（文言はすべて [src/text.rs](src/text.rs) に集める）
+- ライセンス: MIT。既存の Git ツール（GitKraken など）の名前・見た目をまねない（仕様書 12 章）
+- 利用者はこのアプリを普段使いしている。インストール先は `%LOCALAPPDATA%\Programs\Ferroline\`
+
+## 2. ビルド・テスト・起動
+
+```powershell
+cargo build                     # デバッグ版（初回は数分）
+cargo test                      # 単体テスト 35 件 + git 操作のテスト 15 件（一時リポジトリで実際に git を動かす）
+cargo clippy --all-targets      # 警告ゼロを保つ
+cargo fmt
+cargo run --release --example bench -- <リポジトリ> [件数]   # 読み込みの時間を測る
+```
+
+- 環境: Windows 11、rustc 1.100、git 2.56（Git for Windows）
+- **この PC は `core.autocrlf=true`**。テスト用リポジトリでは `core.autocrlf false` にしている（[tests/git_ops.rs](tests/git_ops.rs) の `new_repo`）
+- 作業ツリーのファイルは CRLF と LF が混ざっている（インデックスは LF）。git が直すので気にしなくてよい
+
+## 3. コードの地図
+
+```
+src/
+  git/            git コマンドを呼ぶ層（UI に依存しない。テストはここを叩く）
+    mod.rs        Repo（root / git_dir / common_dir を開いたときに 1 回だけ聞いて覚える）、git の起動
+    ops.rs        読み取り・書き込みの操作すべて（log, refs, status, diff, merge, rebase, stash, コンフリクト解決…）
+    parse.rs      git の出力の解析（status, refs, log, HEAD ファイル, remote 設定…）
+    diff.rs       差分の解析と hunk 単位のパッチ
+    conflict.rs   コンフリクトの印（<<<<<<< 等）の解析と、選んだ側での書き直し
+  graph.rs        コミットグラフのレーン計算（仕様書 7 章）
+  settings.rs     settings.json / state.json。列の幅・表示もここ
+  text.rs         画面の文言（日本語）と日付の整形
+  watch.rs        .git と作業ツリーの監視（notify）
+  avatar.rs       GitHub からの作者アイコン取得（設定でオンのときだけ）
+  ui/
+    app.rs        ウィンドウ全体: ツールバー（処理中の札もここ）、タブ、キー操作、確認用フック
+    repo_view.rs  タブ 1 つ分の状態と読み込み・run_op（git 操作の実行）
+    layout.rs     サイドバー｜一覧＋差分｜右パネルの配置と、境目のドラッグ
+    commit_list.rs コミット一覧（見出し・列幅・列の表示・ラベル・グラフ）
+    details.rs    右パネル（コミット詳細／ステージング／コンフリクトの区分）
+    diff_view.rs  差分ビュー
+    conflict_view.rs コンフリクトの解決画面（差分ビューの場所に出す）
+    operations.rs 確認ダイアログを経て git 操作を呼ぶ関数群
+    menus.rs      右クリックメニュー（対象ごと）
+    dialogs.rs    確認ダイアログ・エラー表示
+    sidebar.rs / theme.rs / avatars.rs
+tests/git_ops.rs  一時リポジトリで git 操作の層を確かめる結合テスト
+examples/bench.rs 読み込み時間の計測
+scripts/          Windows インストーラー（Inno Setup）
+```
+
+### 大事な仕組み
+
+- **git 操作は `RepoView::run_op` / `quick_op` で背景スレッドに出す**。実行中は `busy` に操作名が入り、ほかの操作を受け付けない。終わったら必ず `reload`。失敗したら git のエラー文をそのまま見せる（訳さない）
+- **操作が新しくコンフリクトして止まったら**、エラーではなく案内を出して「未コミットの変更」の行を選ぶ（`run_op` 内。操作の前の状態は画面が持っている `self.status` を使い、失敗したときだけ git status を読む）
+- **読み込みは並行**: `load_all` で refs / log / status を `std::thread::scope` で同時に読む。`Repo::refs` の中もさらに並行
+- **git の起動は `DETACHED_PROCESS`**（[src/git/mod.rs](src/git/mod.rs) `hide_console`）。`CREATE_NO_WINDOW` だと 1 回 25 ms ほど余計にかかった。git がさらに起動する ssh・フックにも窓が出ないことは確認済み
+- **設定は `SettingsGlobal`（gpui の Global）**。変えたら `save()` して `cx.refresh_windows()`
+- 取り返しのつかない操作（削除・hard reset・破棄・force push・版を選んでの解決）は確認ダイアログで対象名を見せる（仕様書 6 章）
+
+## 4. 作業の進め方（利用者との約束）
+
+- **返事・コメント・コミットメッセージは日本語**。コードの識別子は英語
+- **コミットは頼まれたときだけ**。`main` にいたらブランチを切ってからコミットし、「main に取り込む」と言われたら `git merge --ff-only` で取り込む（マージコミットを作らない）。**push はしない**（リモートは未設定）
+- コミットメッセージは Conventional Commits ＋日本語の件名、本文に「なぜ」と「何を」を書く（`git log` を参照）
+- 変更したら `cargo fmt` → `cargo build` → `cargo clippy --all-targets` → `cargo test` を通し、**画面も撮って確かめる**（6 章）
+- README の「できること」・設定の例・確認用フックの表は、機能を足したら更新する
+- 利用者は「インストール済みのアプリも更新して」と頼むことが多い（5 章の手順）
+
+## 5. インストール済みアプリの更新
+
+Inno Setup はこの PC に入っていないので、セットアップ exe は作らず **exe を差し替える**。セットアップがしていることも「exe とライセンス 2 つのコピー」だけなので、バージョンが同じなら結果は同じ。
+
+```powershell
+cargo build --locked --release --bin ferroline
+$src = "target\release\ferroline.exe"; $dst = "$env:LOCALAPPDATA\Programs\Ferroline\ferroline.exe"
+$procs = Get-Process ferroline -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $dst }
+foreach ($p in $procs) { $p.CloseMainWindow() | Out-Null }
+foreach ($p in $procs) { if (-not $p.WaitForExit(5000)) { Stop-Process -Id $p.Id -Force } }
+Copy-Item $dst "$dst.bak" -Force; Copy-Item $src $dst -Force
+Start-Process $dst -WorkingDirectory (Split-Path $dst)
+# 起動して応答するのを確かめてから "$dst.bak" を消す（アンインストールで消えない余計なファイルを残さない）
+```
+
+起動中のアプリを閉じるので、利用者に頼まれたときだけ行う。
+
+## 6. 画面の確かめ方
+
+デバッグビルドは環境変数で状態を再現できる（README の表）。主なもの:
+
+| 変数 | 内容 |
+|---|---|
+| `FERROLINE_CONFIG_DIR` | 設定の保存先（**普段の設定を汚さないよう必ず一時フォルダにする**） |
+| `FERROLINE_DEBUG_OPEN` | 開くリポジトリ（`;` 区切り）。前回のタブは開かず、状態も保存しない |
+| `FERROLINE_DEBUG_SELECT` / `_FILE` / `_SEARCH` / `_DIALOG` | 行・ファイル・検索・ダイアログ |
+| `FERROLINE_DEBUG_PICKS` | 解決画面の選び方（`o,t,ot,to,-`） |
+| `FERROLINE_DEBUG_BUSY` | 処理中の札だけ出す |
+
+**撮り方の注意**:
+- `Graphics.CopyFromScreen` は使わない。窓が手前に来ず、**利用者の別の窓（ブラウザなど）が写る**ことがあった。`PrintWindow(hwnd, hdc, 2)`（PW_RENDERFULLCONTENT）でアプリの窓だけを撮る
+- 設定で `"appearance": { "translucent": false }` にすると見やすい（すりガラスの確認のときだけ true）
+- マウス操作は `PostMessage` で送れる（窓が手前になくてよい）: `WM_MOUSEMOVE 0x200`、`WM_LBUTTONDOWN 0x201 / UP 0x202`（wParam=1）、`WM_RBUTTONDOWN 0x204 / UP 0x205`（wParam=2）。lParam はクライアント座標（`ClientToScreen` と `GetWindowRect` の差で、撮った画像の座標から直す）。ドラッグは DOWN → wParam=1 の MOVE を数回 → UP。ダブルクリックは DOWN/UP を 2 回続けて送る（`WM_LBUTTONDBLCLK` では反応しない）
+- 画面の倍率は 125%（論理 1px = 画像 1.25px）
+- 撮ったものに利用者の個人的な内容が写っていたら、すぐ消して使わない
+
+確認用のリポジトリは一時フォルダに作る（コンフリクト中のもの、5 万コミットのものなど）。5 万コミットは `git fast-import` に生成した入力を流すと数秒でできる。
+
+## 7. 最近やったこと（新しい順）
+
+| コミット | 内容 | 決めたこと・理由 |
+|---|---|---|
+| `3ae8630` | 見出しの右クリックで列を出す・隠す | 案 A〜D から A を利用者が選んだ。メッセージ列は常に出す。`commitList.shown` に保存 |
+| `83b1317` | 列の境目のドラッグを直した | 2 列の間の境目は**両隣で幅をやりとり**する。メッセージ列と接する境目はその列だけ変える（`settings::Boundary`） |
+| `25a2062` | 列の幅をドラッグで変える | `commitList.columns` に保存。ダブルクリックで初期の幅 |
+| `2ae8006` `355a100` | ラベルと「+N」にツールチップ | ラベルは 1 コミット 2 つまで表示（`SHOWN = 2`）、残りは「+N」 |
+| `e318418` | 処理中の表示をツールバー内の札に | タブ列の下の帯は出るたびに画面がずれた。案 A〜D から A |
+| `1c4ca60` | すりガラスでダイアログが透ける問題 | すりガラスでは `tokens.background` を透明にしている（`apply_theme`）。**ダイアログを開くときは必ず `.bg(theme::dialog_bg())`** |
+| `b74d486` | 読み込みの高速化（0.71 秒 → 約 0.1 秒） | 本体の git を直接起動する案は**効果なし**で入れていない（遅さの原因はコンソールだった） |
+| `17add90`〜`0bb318c` | コンフリクトの解決画面 | 行ごとに自分／相手／両方を選んで保存。片方で削除・バイナリは版を選ぶだけ。続行・飛ばす・中止 |
+
+## 8. まだないもの（候補）
+
+利用者の関心は「GitKraken にある機能をそろえる」こと。次の候補（仕様書 5 章の優先度つき）:
+
+- 表示するブランチの絞り込み（サイドバーで表示／非表示、1 本だけ表示）— 優先度 B だが未実装
+- 対話的リベース（並べ替え・squash・メッセージ変更）— C。利用者が「コンフリクト解決」の次に挙げた候補
+- 直前の操作の取り消し（undo）、blame、行単位のステージ — C
+- リモートの追加・編集・削除、サブモジュール、PR 一覧 — C
+- 仕様書にないもの: clone / init、worktree、LFS、署名、bisect、reflog、パッチの作成・適用、GitHub 以外の連携
+
+画面の案を出すときは、利用者は**画像（図）で複数案を並べて**見せると選びやすいようだった。
+
+## 9. はまりどころ
+
+- **gpui-component のダイアログ**は `tokens.background` で塗る → すりガラスで透ける（7 章）。`Dialog` は `.bg()` を後から上書きできる
+- `flex_shrink()` は引数を取る（`flex_shrink(1.)`）。ツールチップ・ドラッグには `.id(...)` が要る
+- Git Bash のヒアドキュメントで Python を流すと、`'\0'` `'\t'` が本物の NUL・タブになったり、`'''` で bash が止まったりした。**長い書き換えはスクリプトをファイルに書いてから実行**するか、Edit ツールを使う
+- `git apply --cached --unidiff-zero` で一部の塊だけを入れると、**追加だけの塊が違う位置に入る**ことがあった。コミットを細かく分けるときは、`git hash-object -w` ＋ `git update-index --cacheinfo` で中身を直接入れ、途中のコミットごとにビルドとテストを通して確かめる
+- `--git-common-dir` は相対パスで返ることがある（`Repo::open` で開いた場所からの相対として扱っている）
+- reftable 形式のリポジトリでは `.git/HEAD` に本当の値が入っていないので、git に聞き直す（`Repo::read_head`）
+- `git log HEAD` はコミットのない HEAD で失敗するので、そのときだけ読み直す（`log_with`）
