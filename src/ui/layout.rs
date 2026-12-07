@@ -3,6 +3,8 @@
 
 use gpui_kit::*;
 
+use crate::settings::Column;
+use crate::ui::SettingsGlobal;
 use crate::ui::repo_view::{RepoView, Resizing};
 use crate::ui::theme::{Palette, hex, hexa};
 
@@ -77,12 +79,37 @@ impl Render for RepoView {
                         this.diff_height = (start_h - (f(ev.position.y) - start_y))
                             .clamp(120.0, f(size.height) * 0.8);
                     }
+                    Resizing::Column {
+                        col,
+                        start_x,
+                        start_w,
+                    } => {
+                        // ブランチ・タグの列は右の境目、作者より右の列は左の境目をつかむ
+                        let dx = f(ev.position.x) - start_x;
+                        let w = if col == Column::Labels {
+                            start_w + dx
+                        } else {
+                            start_w - dx
+                        };
+                        cx.global_mut::<SettingsGlobal>()
+                            .0
+                            .commit_list
+                            .columns
+                            .set(col, w);
+                    }
                 }
                 cx.notify();
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.resizing = None),
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    if matches!(this.resizing, Some(Resizing::Column { .. })) {
+                        // 列の幅は全部のタブで共通の設定なので、離したときに保存する
+                        let _ = cx.global::<SettingsGlobal>().0.save();
+                        cx.refresh_windows();
+                    }
+                    this.resizing = None;
+                }),
             );
 
         if !self.sidebar_hidden {

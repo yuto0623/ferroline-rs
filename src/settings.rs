@@ -90,6 +90,8 @@ pub struct CommitListSettings {
     pub date_format: DateFormat,
     /// 一度に読み込むコミット数
     pub page_size: usize,
+    /// 列の幅（px）。見出しの境目をドラッグして変える
+    pub columns: ColumnWidths,
 }
 
 impl Default for CommitListSettings {
@@ -97,6 +99,78 @@ impl Default for CommitListSettings {
         CommitListSettings {
             date_format: DateFormat::Absolute,
             page_size: 1000,
+            columns: ColumnWidths::default(),
+        }
+    }
+}
+
+/// コミット一覧の列。幅を変えられるもの（メッセージの列は残りの幅を使う）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    Labels,
+    Author,
+    Date,
+    Hash,
+}
+
+impl Column {
+    /// 変えられる幅の範囲（px）
+    pub fn range(self) -> (f32, f32) {
+        match self {
+            Column::Labels => (80.0, 520.0),
+            Column::Author => (50.0, 320.0),
+            Column::Date => (60.0, 240.0),
+            Column::Hash => (50.0, 200.0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ColumnWidths {
+    /// ブランチ・タグ
+    pub labels: f32,
+    pub author: f32,
+    pub date: f32,
+    pub hash: f32,
+}
+
+impl Default for ColumnWidths {
+    fn default() -> Self {
+        ColumnWidths {
+            labels: 180.0,
+            author: 120.0,
+            date: 118.0,
+            hash: 76.0,
+        }
+    }
+}
+
+impl ColumnWidths {
+    /// 列の幅（設定ファイルを手で書き換えても、範囲の外にはしない）。
+    pub fn get(&self, col: Column) -> f32 {
+        let w = match col {
+            Column::Labels => self.labels,
+            Column::Author => self.author,
+            Column::Date => self.date,
+            Column::Hash => self.hash,
+        };
+        let (min, max) = col.range();
+        if w.is_finite() {
+            w.clamp(min, max)
+        } else {
+            Self::default().get(col)
+        }
+    }
+
+    pub fn set(&mut self, col: Column, w: f32) {
+        let (min, max) = col.range();
+        let w = w.clamp(min, max).round();
+        match col {
+            Column::Labels => self.labels = w,
+            Column::Author => self.author = w,
+            Column::Date => self.date = w,
+            Column::Hash => self.hash = w,
         }
     }
 }
@@ -213,6 +287,21 @@ mod tests {
         assert_eq!(s.commit_list.page_size, 1000);
         assert!(!s.avatars.enabled, "アイコンの取得は初期値でオフ");
         assert!(s.appearance.translucent);
+    }
+
+    #[test]
+    fn column_widths_are_kept_in_range() {
+        let s: Settings =
+            serde_json::from_str(r#"{"commitList":{"columns":{"labels":9999,"author":10}}}"#)
+                .unwrap();
+        let c = s.commit_list.columns;
+        assert_eq!(c.get(Column::Labels), 520.0);
+        assert_eq!(c.get(Column::Author), 50.0);
+        // 書いていない列は初期値
+        assert_eq!(c.get(Column::Hash), 76.0);
+        let mut c = ColumnWidths::default();
+        c.set(Column::Date, 150.4);
+        assert_eq!(c.get(Column::Date), 150.0);
     }
 
     #[test]

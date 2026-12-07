@@ -32,6 +32,7 @@ cargo run --release
 
 - 複数のリポジトリをタブで開く（閉じたものは「最近のリポジトリ」に残る。次の起動で前回のタブを開き直す）
 - すべてのブランチのコミットをグラフ付きで表示。ラベル列・作者の頭文字の丸・レーン色の帯つき
+- コミット一覧の列の幅を、見出しの境目をドラッグして変える（ダブルクリックで初期の幅に戻す）。ラベルにマウスを乗せると全部の名前を出す
 - 先頭に「未コミットの変更」の行。ファイル単位・変更箇所（hunk）単位のステージと取り消し、コミット、amend、変更の破棄
 - コミットの詳細と変更ファイル（ツリー表示・リスト表示）、差分（左右に並べる・1 列にまとめる）
 - 2 つのコミットの比較、ファイルの履歴、変更ファイルをフォルダ構成のまま書き出す
@@ -68,7 +69,11 @@ cargo run --release
 ```json
 {
   "graph": { "rowHeight": 30, "order": "topo", "showRemoteBranches": true },
-  "commitList": { "dateFormat": "absolute", "pageSize": 1000 },
+  "commitList": {
+    "dateFormat": "absolute",
+    "pageSize": 1000,
+    "columns": { "labels": 180, "author": 120, "date": 118, "hash": 76 }
+  },
   "diff": { "layout": "sideBySide" },
   "files": { "view": "tree" },
   "avatars": { "enabled": false },

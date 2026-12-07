@@ -69,9 +69,24 @@ impl ConflictState {
 /// 縦横の分割線のドラッグ中。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Resizing {
-    Sidebar { start_x: f32, start_w: f32 },
-    Detail { start_x: f32, start_w: f32 },
-    Diff { start_y: f32, start_h: f32 },
+    Sidebar {
+        start_x: f32,
+        start_w: f32,
+    },
+    Detail {
+        start_x: f32,
+        start_w: f32,
+    },
+    Diff {
+        start_y: f32,
+        start_h: f32,
+    },
+    /// コミット一覧の列の幅
+    Column {
+        col: crate::settings::Column,
+        start_x: f32,
+        start_w: f32,
+    },
 }
 
 /// サイドバーで畳んでいる区分。

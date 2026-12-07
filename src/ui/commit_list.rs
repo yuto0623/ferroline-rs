@@ -10,19 +10,16 @@ use gpui_kit::*;
 
 use crate::git::{RefKind, RefLabel};
 use crate::graph::Row as GraphRow;
-use crate::settings::DateFormat;
+use crate::settings::{Column, ColumnWidths, DateFormat};
 use crate::text;
+use crate::ui::SettingsGlobal;
 use crate::ui::menus;
-use crate::ui::repo_view::{DisplayRow, RepoView, Selection};
+use crate::ui::repo_view::{DisplayRow, RepoView, Resizing, Selection};
 use crate::ui::theme::{Palette, bg, hex, hexa, lane_color, lane_color_alpha, panel};
 
-pub const LABEL_W: f32 = 180.0;
 pub const LANE_W: f32 = 24.0;
 pub const GRAPH_PAD: f32 = 8.0;
 pub const MAX_LANES_SHOWN: usize = 14;
-const AUTHOR_W: f32 = 120.0;
-const DATE_W: f32 = 118.0;
-const HASH_W: f32 = 76.0;
 
 /// ドラッグ中のブランチ（ラベルのドラッグ＆ドロップでマージ／リベース）。
 #[derive(Clone)]
@@ -91,6 +88,7 @@ impl RepoView {
         let row_h = self.settings(cx).graph.row_height.clamp(20.0, 60.0);
         let count = self.rows.len();
         let graph_w = self.graph_width();
+        let cols = self.settings(cx).commit_list.columns;
 
         let header = div()
             .flex()
@@ -103,12 +101,12 @@ impl RepoView {
             .bg(panel())
             .text_xs()
             .text_color(hex(Palette::TEXT_DIM))
-            .child(div().w(px(LABEL_W)).px_2().child(text::COL_LABELS))
+            .child(self.header_cell(Column::Labels, text::COL_LABELS, cols, cx))
             .child(div().w(px(graph_w)).px_2().child(text::COL_GRAPH))
-            .child(div().flex_1().px_2().child(text::COL_MESSAGE))
-            .child(div().w(px(AUTHOR_W)).px_2().child(text::COL_AUTHOR))
-            .child(div().w(px(DATE_W)).px_2().child(text::COL_DATE))
-            .child(div().w(px(HASH_W)).px_2().child(text::COL_HASH));
+            .child(div().flex_1().min_w_0().px_2().child(text::COL_MESSAGE))
+            .child(self.header_cell(Column::Author, text::COL_AUTHOR, cols, cx))
+            .child(self.header_cell(Column::Date, text::COL_DATE, cols, cx))
+            .child(self.header_cell(Column::Hash, text::COL_HASH, cols, cx));
 
         let body = if count == 0 {
             let msg = if self.loaded_once {
@@ -187,6 +185,7 @@ impl RepoView {
             0.035
         };
         let view = cx.entity().downgrade();
+        let cols = self.settings(cx).commit_list.columns;
 
         // ---- ラベル列 ----
         let labels: Vec<RefLabel> = match kind {
@@ -290,9 +289,9 @@ impl RepoView {
                     .when(uncommitted, |d| d.italic())
                     .child(message),
             )
-            .child(cell(AUTHOR_W, author))
-            .child(cell(DATE_W, date))
-            .child(cell(HASH_W, hash).font_family(crate::ui::dialogs::MONO));
+            .child(cell(cols.get(Column::Author), author))
+            .child(cell(cols.get(Column::Date), date))
+            .child(cell(cols.get(Column::Hash), hash).font_family(crate::ui::dialogs::MONO));
 
         // ---- 行 ----
         let row = div()
@@ -350,7 +349,11 @@ impl RepoView {
             .flex_row()
             .items_center()
             .justify_end()
-            .w(px(LABEL_W))
+            .w(px(self
+                .settings(cx)
+                .commit_list
+                .columns
+                .get(Column::Labels)))
             .h_full()
             .flex_shrink_0()
             .pl_1()
@@ -400,6 +403,59 @@ impl RepoView {
         )
     }
 
+    /// 列の見出し。境目をドラッグすると幅を変え、ダブルクリックで初期の幅に戻す。
+    /// ブランチ・タグの列は右の境目、作者より右の列は左の境目（メッセージ列との間）をつかむ。
+    fn header_cell(
+        &self,
+        col: Column,
+        label: &'static str,
+        cols: ColumnWidths,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let w = cols.get(col);
+        let handle = div()
+            .id(SharedString::from(format!("col-handle-{col:?}")))
+            .absolute()
+            .top_0()
+            .h_full()
+            .w(px(7.))
+            .when(col == Column::Labels, |d| d.right(px(-4.)))
+            .when(col != Column::Labels, |d| d.left(px(-4.)))
+            .cursor_col_resize()
+            .hover(|s| s.bg(hexa(Palette::ACCENT, 0.5)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    if ev.click_count >= 2 {
+                        let g = cx.global_mut::<SettingsGlobal>();
+                        g.0.commit_list
+                            .columns
+                            .set(col, ColumnWidths::default().get(col));
+                        let _ = g.0.save();
+                        cx.refresh_windows();
+                        this.resizing = None;
+                        return;
+                    }
+                    this.resizing = Some(Resizing::Column {
+                        col,
+                        start_x: ev.position.x / px(1.0),
+                        start_w: w,
+                    });
+                }),
+            );
+        div()
+            .relative()
+            .w(px(w))
+            .flex_shrink_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .px_2()
+            .whitespace_nowrap()
+            .child(label)
+            .child(handle)
+    }
+
     fn render_pill(
         &self,
         l: &RefLabel,
@@ -422,7 +478,12 @@ impl RepoView {
         };
         let name: SharedString = l.name.clone().into();
         let pill = pill_base(color, is_current)
-            .max_w(px(LABEL_W - 30.))
+            .max_w(px(self
+                .settings(cx)
+                .commit_list
+                .columns
+                .get(Column::Labels)
+                - 30.))
             .when(is_current, |d| d.font_weight(FontWeight::BOLD))
             .child(div().flex_shrink_0().child(icon))
             .child(div().overflow_hidden().text_ellipsis().child(name.clone()));
