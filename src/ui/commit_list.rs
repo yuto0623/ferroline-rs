@@ -10,7 +10,7 @@ use gpui_kit::*;
 
 use crate::git::{RefKind, RefLabel};
 use crate::graph::Row as GraphRow;
-use crate::settings::{Boundary, Column, ColumnWidths, DateFormat};
+use crate::settings::{Boundary, Column, ColumnWidths, DateFormat, ShownColumns};
 use crate::text;
 use crate::ui::SettingsGlobal;
 use crate::ui::menus;
@@ -89,8 +89,11 @@ impl RepoView {
         let count = self.rows.len();
         let graph_w = self.graph_width();
         let cols = self.settings(cx).commit_list.columns;
+        let shown = self.settings(cx).commit_list.shown;
+        let view = cx.entity().downgrade();
 
         let header = div()
+            .id("commit-list-header")
             .flex()
             .flex_row()
             .items_center()
@@ -101,12 +104,24 @@ impl RepoView {
             .bg(panel())
             .text_xs()
             .text_color(hex(Palette::TEXT_DIM))
-            .child(self.header_cell(Column::Labels, text::COL_LABELS, cols, cx))
-            .child(div().w(px(graph_w)).px_2().child(text::COL_GRAPH))
+            .when(shown.labels, |d| {
+                d.child(self.header_cell(Column::Labels, text::COL_LABELS, cols, shown, cx))
+            })
+            .when(shown.graph, |d| {
+                d.child(div().w(px(graph_w)).px_2().child(text::COL_GRAPH))
+            })
             .child(div().flex_1().min_w_0().px_2().child(text::COL_MESSAGE))
-            .child(self.header_cell(Column::Author, text::COL_AUTHOR, cols, cx))
-            .child(self.header_cell(Column::Date, text::COL_DATE, cols, cx))
-            .child(self.header_cell(Column::Hash, text::COL_HASH, cols, cx));
+            .when(shown.author, |d| {
+                d.child(self.header_cell(Column::Author, text::COL_AUTHOR, cols, shown, cx))
+            })
+            .when(shown.date, |d| {
+                d.child(self.header_cell(Column::Date, text::COL_DATE, cols, shown, cx))
+            })
+            .when(shown.hash, |d| {
+                d.child(self.header_cell(Column::Hash, text::COL_HASH, cols, shown, cx))
+            })
+            // 見出しを右クリックすると、出す列を切り替えるメニューを出す
+            .context_menu(move |menu, _w, _cx| menus::column_menu(menu, &view, shown));
 
         let body = if count == 0 {
             let msg = if self.loaded_once {
@@ -186,6 +201,7 @@ impl RepoView {
         };
         let view = cx.entity().downgrade();
         let cols = self.settings(cx).commit_list.columns;
+        let shown = self.settings(cx).commit_list.shown;
 
         // ---- ラベル列 ----
         let labels: Vec<RefLabel> = match kind {
@@ -209,7 +225,8 @@ impl RepoView {
             }
             _ => None,
         };
-        let has_labels = !labels.is_empty();
+        // ラベルの列を隠したときは、グラフ側にもラベルへの線を描かない
+        let has_labels = shown.labels && !labels.is_empty();
         let graph_cell = render_graph_cell(
             grow,
             row_h,
@@ -289,9 +306,13 @@ impl RepoView {
                     .when(uncommitted, |d| d.italic())
                     .child(message),
             )
-            .child(cell(cols.get(Column::Author), author))
-            .child(cell(cols.get(Column::Date), date))
-            .child(cell(cols.get(Column::Hash), hash).font_family(crate::ui::dialogs::MONO));
+            .when(shown.author, |d| {
+                d.child(cell(cols.get(Column::Author), author))
+            })
+            .when(shown.date, |d| d.child(cell(cols.get(Column::Date), date)))
+            .when(shown.hash, |d| {
+                d.child(cell(cols.get(Column::Hash), hash).font_family(crate::ui::dialogs::MONO))
+            });
 
         // ---- 行 ----
         let row = div()
@@ -307,8 +328,8 @@ impl RepoView {
                 this.select_row(ix, cx);
                 window.focus(&this.focus, cx);
             }))
-            .child(label_cell)
-            .child(graph_cell)
+            .when(shown.labels, |d| d.child(label_cell))
+            .when(shown.graph, |d| d.child(graph_cell))
             .child(rest);
 
         match kind {
@@ -411,14 +432,13 @@ impl RepoView {
         col: Column,
         label: &'static str,
         cols: ColumnWidths,
+        shown: ShownColumns,
         cx: &mut Context<Self>,
     ) -> Div {
         let w = cols.get(col);
         let boundary = match col {
-            Column::Labels => Boundary::LabelsGraph,
-            Column::Author => Boundary::MessageAuthor,
-            Column::Date => Boundary::AuthorDate,
-            Column::Hash => Boundary::DateHash,
+            Column::Labels => Boundary::Grow(Column::Labels),
+            _ => shown.left_boundary(col),
         };
         let handle = div()
             .id(SharedString::from(format!("col-handle-{col:?}")))

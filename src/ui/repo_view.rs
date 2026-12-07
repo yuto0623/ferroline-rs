@@ -909,6 +909,23 @@ impl RepoView {
         cx.notify();
     }
 
+    /// コミット一覧の列を出す・隠す（全部のタブで共通の設定）。
+    pub fn toggle_column(&mut self, col: crate::settings::ListColumn, cx: &mut Context<Self>) {
+        let g = cx.global_mut::<SettingsGlobal>();
+        g.0.commit_list.shown.toggle(col);
+        let _ = g.0.save();
+        cx.refresh_windows();
+    }
+
+    /// コミット一覧の列の表示と幅を、初期の状態に戻す。
+    pub fn reset_columns(&mut self, cx: &mut Context<Self>) {
+        let g = cx.global_mut::<SettingsGlobal>();
+        g.0.commit_list.shown = Default::default();
+        g.0.commit_list.columns = Default::default();
+        let _ = g.0.save();
+        cx.refresh_windows();
+    }
+
     /// 一覧の行に付くラベルの、その行での色（グラフのレーン色）。
     pub fn row_color(&self, row: usize) -> usize {
         self.graph.rows.get(row).map(|r| r.color).unwrap_or(0)

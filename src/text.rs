@@ -170,6 +170,9 @@ pub fn fold_lines(n: usize) -> String {
     format!("… {n} 行 …")
 }
 
+// ---- コミット一覧の見出しのメニュー ----
+pub const RESET_COLUMNS: &str = "列を初期の状態に戻す";
+
 // ---- ラベル列（省いたラベルの一覧） ----
 pub const LABEL_BRANCH: &str = "ブランチ";
 pub const LABEL_REMOTE: &str = "リモート";

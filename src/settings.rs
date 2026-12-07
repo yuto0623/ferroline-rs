@@ -92,6 +92,8 @@ pub struct CommitListSettings {
     pub page_size: usize,
     /// 列の幅（px）。見出しの境目をドラッグして変える
     pub columns: ColumnWidths,
+    /// 出す列。見出しの右クリックで切り替える
+    pub shown: ShownColumns,
 }
 
 impl Default for CommitListSettings {
@@ -100,6 +102,96 @@ impl Default for CommitListSettings {
             date_format: DateFormat::Absolute,
             page_size: 1000,
             columns: ColumnWidths::default(),
+            shown: ShownColumns::default(),
+        }
+    }
+}
+
+/// コミット一覧の、出すかどうかを切り替えられる列（メッセージの列はいつも出す）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListColumn {
+    Labels,
+    Graph,
+    Author,
+    Date,
+    Hash,
+}
+
+impl ListColumn {
+    /// 左から並ぶ順。
+    pub const ALL: [ListColumn; 5] = [
+        ListColumn::Labels,
+        ListColumn::Graph,
+        ListColumn::Author,
+        ListColumn::Date,
+        ListColumn::Hash,
+    ];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ShownColumns {
+    /// ブランチ・タグ
+    pub labels: bool,
+    pub graph: bool,
+    pub author: bool,
+    pub date: bool,
+    pub hash: bool,
+}
+
+impl Default for ShownColumns {
+    fn default() -> Self {
+        ShownColumns {
+            labels: true,
+            graph: true,
+            author: true,
+            date: true,
+            hash: true,
+        }
+    }
+}
+
+impl ShownColumns {
+    pub fn is_shown(&self, col: ListColumn) -> bool {
+        match col {
+            ListColumn::Labels => self.labels,
+            ListColumn::Graph => self.graph,
+            ListColumn::Author => self.author,
+            ListColumn::Date => self.date,
+            ListColumn::Hash => self.hash,
+        }
+    }
+
+    pub fn toggle(&mut self, col: ListColumn) {
+        let v = match col {
+            ListColumn::Labels => &mut self.labels,
+            ListColumn::Graph => &mut self.graph,
+            ListColumn::Author => &mut self.author,
+            ListColumn::Date => &mut self.date,
+            ListColumn::Hash => &mut self.hash,
+        };
+        *v = !*v;
+    }
+
+    /// 出している右側の列（作者・日時・ハッシュ）を左から順に。
+    pub fn right_columns(&self) -> Vec<Column> {
+        [
+            (Column::Author, self.author),
+            (Column::Date, self.date),
+            (Column::Hash, self.hash),
+        ]
+        .into_iter()
+        .filter_map(|(c, on)| on.then_some(c))
+        .collect()
+    }
+
+    /// 右側の列 `col` の左の境目。左隣がメッセージの列ならその列だけを変え、
+    /// そうでなければ左隣の列と幅をやりとりする。
+    pub fn left_boundary(&self, col: Column) -> Boundary {
+        let cols = self.right_columns();
+        match cols.iter().position(|c| *c == col) {
+            Some(i) if i > 0 => Boundary::Trade(cols[i - 1], col),
+            _ => Boundary::Shrink(col),
         }
     }
 }
@@ -182,10 +274,9 @@ impl ColumnWidths {
     pub fn dragged(start: ColumnWidths, boundary: Boundary, dx: f32) -> ColumnWidths {
         let mut w = start;
         match boundary {
-            Boundary::LabelsGraph => w.set(Column::Labels, start.get(Column::Labels) + dx),
-            Boundary::MessageAuthor => w.set(Column::Author, start.get(Column::Author) - dx),
-            Boundary::AuthorDate => w.trade(start, Column::Author, Column::Date, dx),
-            Boundary::DateHash => w.trade(start, Column::Date, Column::Hash, dx),
+            Boundary::Grow(c) => w.set(c, start.get(c) + dx),
+            Boundary::Shrink(c) => w.set(c, start.get(c) - dx),
+            Boundary::Trade(l, r) => w.trade(start, l, r, dx),
         }
         w
     }
@@ -206,32 +297,28 @@ impl ColumnWidths {
     pub fn reset(&mut self, boundary: Boundary) {
         let d = ColumnWidths::default();
         for col in boundary.columns() {
-            self.set(*col, d.get(*col));
+            self.set(col, d.get(col));
         }
     }
 }
 
-/// コミット一覧の、幅を変えられる境目。
+/// コミット一覧の、幅を変えられる境目。隠した列があると、どの列の間かが変わる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Boundary {
-    /// ブランチ・タグ ｜ グラフ
-    LabelsGraph,
-    /// メッセージ ｜ 作者
-    MessageAuthor,
-    /// 作者 ｜ 日時
-    AuthorDate,
-    /// 日時 ｜ ハッシュ
-    DateHash,
+    /// 列の右の境目（ブランチ・タグ ｜ グラフなど）。右へ動かすと広がる
+    Grow(Column),
+    /// メッセージの列と接する、列の左の境目。右へ動かすと狭まる
+    Shrink(Column),
+    /// 2 つの列の間。両隣で幅をやりとりする
+    Trade(Column, Column),
 }
 
 impl Boundary {
     /// この境目を動かすと幅の変わる列。
-    pub fn columns(self) -> &'static [Column] {
+    pub fn columns(self) -> Vec<Column> {
         match self {
-            Boundary::LabelsGraph => &[Column::Labels],
-            Boundary::MessageAuthor => &[Column::Author],
-            Boundary::AuthorDate => &[Column::Author, Column::Date],
-            Boundary::DateHash => &[Column::Date, Column::Hash],
+            Boundary::Grow(c) | Boundary::Shrink(c) => vec![c],
+            Boundary::Trade(l, r) => vec![l, r],
         }
     }
 }
@@ -369,22 +456,52 @@ mod tests {
     fn dragging_a_boundary_trades_width_between_neighbors() {
         let d = ColumnWidths::default();
         // 作者｜日時 を右へ 30: 作者が広がり、日時が同じだけ狭くなる（合計は変わらない）
-        let w = ColumnWidths::dragged(d, Boundary::AuthorDate, 30.0);
+        let w = ColumnWidths::dragged(d, Boundary::Trade(Column::Author, Column::Date), 30.0);
         assert_eq!((w.author, w.date, w.hash), (150.0, 88.0, 76.0));
         assert_eq!(w.author + w.date, d.author + d.date);
         // 日時の下限（60）を超えては動かない。作者も日時を食った分しか広がらない
-        let w = ColumnWidths::dragged(d, Boundary::AuthorDate, 500.0);
+        let w = ColumnWidths::dragged(d, Boundary::Trade(Column::Author, Column::Date), 500.0);
         assert_eq!((w.author, w.date), (178.0, 60.0));
         // メッセージ｜作者 を左へ 40: 作者だけが広がる（メッセージの列が狭くなる）
-        let w = ColumnWidths::dragged(d, Boundary::MessageAuthor, -40.0);
+        let w = ColumnWidths::dragged(d, Boundary::Shrink(Column::Author), -40.0);
         assert_eq!((w.author, w.date), (160.0, 118.0));
         // ブランチ・タグ｜グラフ を右へ 100
-        let w = ColumnWidths::dragged(d, Boundary::LabelsGraph, 100.0);
+        let w = ColumnWidths::dragged(d, Boundary::Grow(Column::Labels), 100.0);
         assert_eq!(w.labels, 280.0);
         // ダブルクリックで両隣を戻す
-        let mut w = ColumnWidths::dragged(d, Boundary::DateHash, 20.0);
-        w.reset(Boundary::DateHash);
+        let b = Boundary::Trade(Column::Date, Column::Hash);
+        let mut w = ColumnWidths::dragged(d, b, 20.0);
+        w.reset(b);
         assert_eq!(w, d);
+    }
+
+    #[test]
+    fn boundaries_follow_hidden_columns() {
+        let mut s = ShownColumns::default();
+        assert_eq!(
+            s.left_boundary(Column::Author),
+            Boundary::Shrink(Column::Author)
+        );
+        assert_eq!(
+            s.left_boundary(Column::Date),
+            Boundary::Trade(Column::Author, Column::Date)
+        );
+        // 作者を隠すと、日時の左はメッセージの列になる
+        s.toggle(ListColumn::Author);
+        assert!(!s.is_shown(ListColumn::Author));
+        assert_eq!(
+            s.left_boundary(Column::Date),
+            Boundary::Shrink(Column::Date)
+        );
+        assert_eq!(
+            s.left_boundary(Column::Hash),
+            Boundary::Trade(Column::Date, Column::Hash)
+        );
+        // 書いていないキーは「出す」
+        let s: Settings =
+            serde_json::from_str(r#"{"commitList":{"shown":{"hash":false}}}"#).unwrap();
+        let shown = s.commit_list.shown;
+        assert!(shown.labels && shown.graph && !shown.hash);
     }
 
     #[test]

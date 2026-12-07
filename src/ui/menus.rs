@@ -4,6 +4,7 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
 use crate::git::{RefKind, RefLabel, Side, StashEntry};
+use crate::settings::{ListColumn, ShownColumns};
 use crate::text;
 use crate::ui::repo_view::RepoView;
 
@@ -219,6 +220,31 @@ pub fn stash_menu(menu: PopupMenu, view: &WeakEntity<RepoView>, stash: &StashEnt
 }
 
 /// 変更ファイルのメニュー。
+/// コミット一覧の見出しのメニュー: 出す列を切り替える。
+pub fn column_menu(
+    mut menu: PopupMenu,
+    view: &WeakEntity<RepoView>,
+    shown: ShownColumns,
+) -> PopupMenu {
+    for col in ListColumn::ALL {
+        let label = match col {
+            ListColumn::Labels => text::COL_LABELS,
+            ListColumn::Graph => text::COL_GRAPH,
+            ListColumn::Author => text::COL_AUTHOR,
+            ListColumn::Date => text::COL_DATE,
+            ListColumn::Hash => text::COL_HASH,
+        };
+        menu = menu.item(
+            item(view, label, move |this, _, cx| this.toggle_column(col, cx))
+                .checked(shown.is_shown(col)),
+        );
+    }
+    menu.separator()
+        .item(item(view, text::RESET_COLUMNS, |this, _, cx| {
+            this.reset_columns(cx)
+        }))
+}
+
 /// コンフリクトしているファイルの行のメニュー。
 pub fn conflict_menu(menu: PopupMenu, view: &WeakEntity<RepoView>, path: &str) -> PopupMenu {
     let (p1, p2, p3, p4, p5) = (
