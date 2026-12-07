@@ -12,124 +12,185 @@ use crate::ui::menus;
 use crate::ui::repo_view::{RepoView, Section};
 use crate::ui::theme::{Palette, hex, hexa, panel};
 
+/// サイドバーの 1 行。描画のたびに作るので、ラベル本体ではなく添字だけを持つ。
+#[derive(Clone, Copy)]
+enum Item {
+    Header {
+        section: Section,
+        count: usize,
+    },
+    /// リモート名の見出し（`refs.remotes` の添字）
+    Remote(usize),
+    /// `refs.labels` の添字
+    Ref {
+        label: usize,
+        depth: usize,
+    },
+    /// `refs.stashes` の添字
+    Stash(usize),
+}
+
+/// すべての行を同じ高さにする（uniform_list の条件）
+const ROW_H: f32 = 24.0;
+
 impl RepoView {
     pub fn render_sidebar(
         &mut self,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let view = cx.entity().downgrade();
-        let current = self.current_branch().map(str::to_string);
-        let mut col = div()
-            .id("sidebar")
+        let items = self.sidebar_items();
+        div()
             .flex()
             .flex_col()
             .size_full()
-            .overflow_y_scroll()
-            .py_1()
             .bg(panel())
-            .text_sm();
+            .text_sm()
+            .child(
+                uniform_list(
+                    "sidebar",
+                    items.len(),
+                    cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                        let view = cx.entity().downgrade();
+                        let current = this.current_branch().map(str::to_string);
+                        range
+                            .map(|ix| this.sidebar_item(items[ix], current.as_deref(), &view, cx))
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .flex_1(),
+            )
+    }
+
+    /// 畳んだ節の中身を除いた、サイドバーの行の並び。
+    fn sidebar_items(&self) -> Vec<Item> {
+        let refs = &self.refs;
+        let mut items = Vec::new();
+        let open = |s: Section| !self.collapsed_sections.contains(&s);
+        let of_kind = |f: fn(&RefKind) -> bool| -> Vec<usize> {
+            (0..refs.labels.len())
+                .filter(|&i| f(&refs.labels[i].kind))
+                .collect()
+        };
 
         // ローカル
-        let locals: Vec<RefLabel> = self.refs.branches().cloned().collect();
-        col = col.child(self.section_header(
-            Section::Local,
-            text::LOCAL,
-            IconName::Monitor,
-            locals.len(),
-            cx,
-        ));
-        if !self.collapsed_sections.contains(&Section::Local) {
-            for (i, l) in locals.iter().enumerate() {
-                col = col.child(self.ref_row(("local", i), l, current.as_deref(), 1, &view, cx));
-            }
+        let locals = of_kind(|k| *k == RefKind::Branch);
+        items.push(Item::Header {
+            section: Section::Local,
+            count: locals.len(),
+        });
+        if open(Section::Local) {
+            items.extend(
+                locals
+                    .into_iter()
+                    .map(|label| Item::Ref { label, depth: 1 }),
+            );
         }
 
         // リモート（リモートごとにまとめる）
-        let remotes: Vec<RefLabel> = self.refs.remote_branches().cloned().collect();
-        col = col.child(self.section_header(
-            Section::Remote,
-            text::REMOTE,
-            IconName::Globe,
-            remotes.len(),
-            cx,
-        ));
-        if !self.collapsed_sections.contains(&Section::Remote) {
-            let mut k = 0;
-            for remote in self.refs.remotes.clone() {
-                col = col.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .pl(px(20.))
-                        .py(px(2.))
-                        .text_xs()
-                        .text_color(hex(Palette::TEXT_DIM))
-                        .child(IconName::Cloud)
-                        .child(remote.clone()),
+        let remotes = of_kind(|k| matches!(k, RefKind::Remote { .. }));
+        items.push(Item::Header {
+            section: Section::Remote,
+            count: remotes.len(),
+        });
+        if open(Section::Remote) {
+            for (r, name) in refs.remotes.iter().enumerate() {
+                items.push(Item::Remote(r));
+                items.extend(
+                    remotes
+                        .iter()
+                        .filter(|&&i| {
+                            matches!(&refs.labels[i].kind, RefKind::Remote { remote } if remote == name)
+                        })
+                        .map(|&label| Item::Ref { label, depth: 2 }),
                 );
-                for l in remotes
-                    .iter()
-                    .filter(|l| matches!(&l.kind, RefKind::Remote { remote: r } if *r == remote))
-                {
-                    col =
-                        col.child(self.ref_row(("remote", k), l, current.as_deref(), 2, &view, cx));
-                    k += 1;
-                }
             }
         }
 
         // タグ
-        let tags: Vec<RefLabel> = self.refs.tags().cloned().collect();
-        col = col.child(self.section_header(
-            Section::Tags,
-            text::TAGS,
-            IconName::Tag,
-            tags.len(),
-            cx,
-        ));
-        if !self.collapsed_sections.contains(&Section::Tags) {
-            for (i, l) in tags.iter().enumerate() {
-                col = col.child(self.ref_row(("tag", i), l, current.as_deref(), 1, &view, cx));
-            }
+        let tags = of_kind(|k| matches!(k, RefKind::Tag { .. }));
+        items.push(Item::Header {
+            section: Section::Tags,
+            count: tags.len(),
+        });
+        if open(Section::Tags) {
+            items.extend(tags.into_iter().map(|label| Item::Ref { label, depth: 1 }));
         }
 
         // スタッシュ
-        let stashes = self.refs.stashes.clone();
-        col = col.child(self.section_header(
-            Section::Stashes,
-            text::STASHES,
-            IconName::Archive,
-            stashes.len(),
-            cx,
-        ));
-        if !self.collapsed_sections.contains(&Section::Stashes) {
-            for (i, s) in stashes.into_iter().enumerate() {
+        items.push(Item::Header {
+            section: Section::Stashes,
+            count: refs.stashes.len(),
+        });
+        if open(Section::Stashes) {
+            items.extend((0..refs.stashes.len()).map(Item::Stash));
+        }
+        items
+    }
+
+    fn sidebar_item(
+        &self,
+        item: Item,
+        current: Option<&str>,
+        view: &WeakEntity<RepoView>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match item {
+            Item::Header { section, count } => {
+                let (title, icon) = match section {
+                    Section::Local => (text::LOCAL, IconName::Monitor),
+                    Section::Remote => (text::REMOTE, IconName::Globe),
+                    Section::Tags => (text::TAGS, IconName::Tag),
+                    Section::Stashes => (text::STASHES, IconName::Archive),
+                };
+                self.section_header(section, title, icon, count, cx)
+                    .into_any_element()
+            }
+            Item::Remote(r) => div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .h(px(ROW_H))
+                .pl(px(20.))
+                .text_xs()
+                .text_color(hex(Palette::TEXT_DIM))
+                .child(IconName::Cloud)
+                .child(self.refs.remotes[r].clone())
+                .into_any_element(),
+            Item::Ref { label, depth } => self
+                .ref_row(
+                    ("ref", label),
+                    &self.refs.labels[label],
+                    current,
+                    depth,
+                    view,
+                    cx,
+                )
+                .into_any_element(),
+            Item::Stash(i) => {
+                let s = self.refs.stashes[i].clone();
                 let v = view.clone();
-                let s2 = s.clone();
-                col = col.child(
-                    sidebar_row(("stash", i), 1)
-                        .child(
-                            div()
-                                .text_color(hex(Palette::TEXT_DIM))
-                                .child(IconName::Archive),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(format!("{}  {}", s.selector, s.message)),
-                        )
-                        .context_menu(move |m, _w, _cx| menus::stash_menu(m, &v, &s2)),
-                );
+                let text = format!("{}  {}", s.selector, s.message);
+                sidebar_row(("stash", i), 1)
+                    .child(
+                        div()
+                            .text_color(hex(Palette::TEXT_DIM))
+                            .child(IconName::Archive),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(text),
+                    )
+                    .context_menu(move |m, _w, _cx| menus::stash_menu(m, &v, &s))
+                    .into_any_element()
             }
         }
-        col
     }
 
     fn section_header(
@@ -147,9 +208,8 @@ impl RepoView {
             .flex_row()
             .items_center()
             .gap_1()
+            .h(px(ROW_H))
             .px_2()
-            .pt_2()
-            .pb_1()
             .text_xs()
             .font_weight(FontWeight::BOLD)
             .text_color(hex(Palette::TEXT_DIM))
@@ -272,7 +332,7 @@ fn sidebar_row(id: (&'static str, usize), depth: usize) -> Stateful<Div> {
         .flex_row()
         .items_center()
         .gap(px(6.))
-        .h(px(24.))
+        .h(px(ROW_H))
         .pl(px(8.0 + depth as f32 * 12.0))
         .pr_2()
         .text_color(hex(Palette::TEXT))
