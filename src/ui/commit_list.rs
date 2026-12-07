@@ -424,7 +424,7 @@ impl RepoView {
         )
     }
 
-    /// 列の見出し。境目をドラッグすると幅を変え、ダブルクリックで初期の幅に戻す。
+    /// 列の見出し。境目には線を引き、ドラッグすると幅を変え、ダブルクリックで初期の幅に戻す。
     /// ブランチ・タグの列は右の境目、作者より右の列は左の境目を持つ。
     /// 2 つの列の間の境目は、両隣の列の間で幅をやりとりする（`ColumnWidths::dragged`）。
     fn header_cell(
@@ -473,6 +473,10 @@ impl RepoView {
             .w(px(w))
             .flex_shrink_0()
             .h_full()
+            // 動かせる境目には線を引いて、幅を変えられることが見て分かるようにする
+            .border_color(hex(Palette::BORDER))
+            .when(col == Column::Labels, |d| d.border_r_1())
+            .when(col != Column::Labels, |d| d.border_l_1())
             .flex()
             .items_center()
             .px_2()
