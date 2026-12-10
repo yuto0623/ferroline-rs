@@ -246,20 +246,35 @@ impl Repo {
         // 詳細と変更ファイルを同時に読む。変更ファイルは第 1 親（`hash^`）と比べ、
         // 親のない最初のコミットだけ、詳細を読んでから読み直す
         let first_parent = format!("{hash}^");
-        let (out, files) = std::thread::scope(|s| {
+        let (detail, files) = std::thread::scope(|s| {
             let files = s.spawn(|| self.changed_files(Some(&first_parent), hash));
-            let out = self.run(["show", "-s", parse::DETAIL_FORMAT, hash, "--"]);
-            (out, join(files))
+            (self.commit_metadata(hash), join(files))
         });
-        let mut detail = parse::parse_detail(&out?).ok_or_else(|| GitError {
-            command: format!("git show {hash}"),
-            message: "unexpected output".into(),
-        })?;
+        let mut detail = detail?;
         detail.files = match detail.parents.first() {
             Some(_) => files?,
             None => self.changed_files(None, hash)?,
         };
         Ok(detail)
+    }
+
+    /// 終点のコミット情報に、始点と終点のツリーの差を載せる。
+    pub fn comparison_detail(&self, from: &str, to: &str) -> GitResult<CommitDetail> {
+        let (detail, files) = std::thread::scope(|s| {
+            let files = s.spawn(|| self.changed_files(Some(from), to));
+            (self.commit_metadata(to), join(files))
+        });
+        let mut detail = detail?;
+        detail.files = files?;
+        Ok(detail)
+    }
+
+    fn commit_metadata(&self, hash: &str) -> GitResult<CommitDetail> {
+        let out = self.run(["show", "-s", parse::DETAIL_FORMAT, hash, "--"])?;
+        parse::parse_detail(&out).ok_or_else(|| GitError {
+            command: format!("git show {hash}"),
+            message: "unexpected output".into(),
+        })
     }
 
     /// `from` から `to` までに変わったファイル。`from` が None なら最初のコミットとして扱う。

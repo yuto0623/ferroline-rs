@@ -21,6 +21,11 @@ pub const LANE_W: f32 = 24.0;
 pub const GRAPH_PAD: f32 = 8.0;
 pub const MAX_LANES_SHOWN: usize = 14;
 
+const LABEL_FONT_SIZE: f32 = 0.75;
+const LABEL_GAP: f32 = 0.25;
+const LABEL_PADDING: f32 = 6.0;
+const LABEL_CONNECTOR: f32 = 6.0;
+
 /// ドラッグ中のブランチ（ラベルのドラッグ＆ドロップでマージ／リベース）。
 #[derive(Clone)]
 pub struct DraggedBranch {
@@ -55,15 +60,15 @@ fn pill_base(color: usize, strong: bool) -> Div {
         .flex()
         .flex_row()
         .items_center()
-        .gap_1()
+        .gap(rems(LABEL_GAP))
         .flex_shrink_0()
         .h(px(19.))
-        .px(px(6.))
+        .px(px(LABEL_PADDING))
         .rounded(px(5.))
         .bg(lane_color_alpha(color, if strong { 0.45 } else { 0.22 }))
         .border_1()
         .border_color(lane_color(color))
-        .text_xs()
+        .text_size(rems(LABEL_FONT_SIZE))
         .text_color(hex(Palette::TEXT))
         .whitespace_nowrap()
         .overflow_hidden()
@@ -173,7 +178,7 @@ impl RepoView {
         ix: usize,
         row_h: f32,
         graph_w: f32,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(kind) = self.rows.get(ix).copied() else {
@@ -184,6 +189,9 @@ impl RepoView {
         let selected = match (&self.selection, kind) {
             (Some(Selection::Uncommitted), DisplayRow::Uncommitted) => true,
             (Some(Selection::Commit(h)), DisplayRow::Commit(i)) => self.commits[i].hash == *h,
+            (Some(Selection::Commits { hashes, .. }), DisplayRow::Commit(i)) => {
+                hashes.contains(&self.commits[i].hash)
+            }
             _ => false,
         };
         let compared = match (&self.compare_with, kind) {
@@ -209,7 +217,6 @@ impl RepoView {
             DisplayRow::Uncommitted => Vec::new(),
         };
         let current = self.current_branch().map(str::to_string);
-        let label_cell = self.render_label_cell(&labels, current.as_deref(), color, cx);
 
         // ---- グラフ ----
         let is_merge = matches!(kind, DisplayRow::Commit(i) if self.commits[i].parents.len() > 1);
@@ -324,11 +331,13 @@ impl RepoView {
             .h(px(row_h))
             .cursor_default()
             .hover(|s| s.bg(hexa(0xffffff, 0.03)))
-            .on_click(cx.listener(move |this, _ev: &ClickEvent, window, cx| {
-                this.select_row(ix, cx);
+            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                this.click_commit_row(ix, ev.modifiers(), cx);
                 window.focus(&this.focus, cx);
             }))
-            .when(shown.labels, |d| d.child(label_cell))
+            .when(shown.labels, |d| {
+                d.child(self.render_label_cell(&labels, current.as_deref(), color, window, cx))
+            })
             .when(shown.graph, |d| d.child(graph_cell))
             .child(rest);
 
@@ -363,65 +372,151 @@ impl RepoView {
         labels: &[RefLabel],
         current: Option<&str>,
         color: usize,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut cellv = div()
+        let column_width = px(self.settings(cx).commit_list.columns.get(Column::Labels));
+        let gap = window.rem_size() * LABEL_GAP;
+        let cellv = div()
             .flex()
             .flex_row()
             .items_center()
             .justify_end()
-            .w(px(self
-                .settings(cx)
-                .commit_list
-                .columns
-                .get(Column::Labels)))
+            .w(column_width)
             .h_full()
             .flex_shrink_0()
-            .pl_1()
-            .gap_1()
+            .pl(gap)
+            .gap(gap)
             .overflow_hidden();
         if labels.is_empty() {
             return cellv;
         }
-        const SHOWN: usize = 2;
-        for (k, l) in labels.iter().take(SHOWN).enumerate() {
-            cellv = cellv.child(self.render_pill(l, current, color, k, cx));
+        let font_size = window.rem_size() * LABEL_FONT_SIZE;
+        let normal_style = window.text_style();
+        let bold_style = TextStyle {
+            font_weight: FontWeight::BOLD,
+            ..normal_style.clone()
+        };
+        let pill_width = |name: SharedString, style: &TextStyle| {
+            let run = style.to_run(name.len());
+            let line = window
+                .text_system()
+                .shape_line(name, font_size, &[run], None);
+            // 左右のパディングと 1px ずつの枠線。
+            line.width.ceil() + px(2. * (LABEL_PADDING + 1.))
+        };
+        let badge_width = |hidden| pill_width(format!("+{hidden}").into(), &normal_style);
+        let available = column_width - px(LABEL_CONNECTOR) - gap * 2.;
+        let icon_width = font_size + gap;
+        let mut used = px(0.);
+        let mut shown = 0;
+        let mut group_width = px(0.);
+        for (i, label) in labels.iter().enumerate() {
+            let style = if label_is_current(label, current) {
+                &bold_style
+            } else {
+                &normal_style
+            };
+            used += pill_width(label.name.clone().into(), style) + icon_width;
+            if used > available {
+                break;
+            }
+            let hidden = labels.len() - i - 1;
+            let width = if hidden == 0 {
+                used
+            } else {
+                used + gap + badge_width(hidden)
+            };
+            if width <= available {
+                shown = i + 1;
+                group_width = width;
+            }
+            used += gap;
         }
-        if labels.len() > SHOWN {
+        // 先頭の名前が長い場合も、+N の幅を残して先頭を表示する。
+        let mut max_width = available;
+        if shown == 0 {
+            if labels.len() > 1 {
+                max_width -= gap + badge_width(labels.len() - 1);
+            }
+            if max_width > icon_width + px(2. * (LABEL_PADDING + 1.)) {
+                shown = 1;
+                group_width = available;
+            } else {
+                group_width = badge_width(labels.len());
+            }
+        }
+        let mut pills = div()
+            .relative()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .gap(gap);
+        for (k, label) in labels.iter().take(shown).enumerate() {
+            pills = pills.child(self.render_pill(label, current, color, k, max_width, cx));
+        }
+        if labels.len() > shown {
             // 省いたラベルは、マウスを乗せると名前を出す
-            let tip: SharedString = labels[SHOWN..]
+            let tip: SharedString = labels[shown..]
                 .iter()
                 .map(label_line)
                 .collect::<Vec<_>>()
                 .join("\n")
                 .into();
-            cellv = cellv.child(
+            pills = pills.child(
                 div()
                     .id(SharedString::from(format!("more-{}", labels[0].target)))
                     .flex_shrink_0()
                     .child(
                         pill_base(color, false)
                             .text_color(hex(Palette::TEXT_DIM))
-                            .child(format!("+{}", labels.len() - SHOWN)),
+                            .child(format!("+{}", labels.len() - shown)),
                     )
                     .tooltip(move |window, cx| {
                         gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                     }),
             );
         }
-        // ラベルからコミットの丸までをつなぐ線
-        // （グラフ側と同じ計算で描き、拡大率によって段がつかないようにする）
-        cellv.child(
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _| {
-                    paint_connector(window, bounds, bounds.origin.x + bounds.size.width, color)
-                },
+        // 列幅はドラッグに追従させ、ラベルの組み合わせが変わったときの横位置を補間する。
+        let spring = SpringAnimation::new(SpringConfig::new(1600., 80., 1.))
+            .to(group_width)
+            .with_epsilon(0.5);
+        let travel = px(18.);
+        let left_space = (available - group_width).clamp(px(0.), travel);
+        cellv
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .justify_end()
+                    .overflow_hidden()
+                    .child(pills.with_spring(
+                        SharedString::from(format!("label-motion-{}", labels[0].target)),
+                        spring,
+                        move |pills, width| {
+                            let offset = group_width - width;
+                            let displacement = offset / (offset.abs() + travel);
+                            let distance = if offset < px(0.) { left_space } else { travel };
+                            pills
+                                .left(distance * displacement)
+                                .opacity(1. - 0.22 * displacement.abs())
+                        },
+                    )),
             )
-            .w(px(6.))
-            .h_full()
-            .flex_shrink_0(),
-        )
+            // グラフ側と同じ高さに、ラベルとコミットをつなぐ線を描く。
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        paint_connector(window, bounds, bounds.origin.x + bounds.size.width, color)
+                    },
+                )
+                .w(px(LABEL_CONNECTOR))
+                .h_full()
+                .flex_shrink_0(),
+            )
     }
 
     /// 列の見出し。境目には線を引き、ドラッグすると幅を変え、ダブルクリックで初期の幅に戻す。
@@ -491,9 +586,10 @@ impl RepoView {
         current: Option<&str>,
         color: usize,
         k: usize,
+        max_width: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let is_current = l.kind == RefKind::Branch && current == Some(l.name.as_str());
+        let is_current = label_is_current(l, current);
         let icon = match &l.kind {
             RefKind::Branch => {
                 if is_current {
@@ -507,27 +603,25 @@ impl RepoView {
         };
         let name: SharedString = l.name.clone().into();
         let pill = pill_base(color, is_current)
-            .max_w(px(self
-                .settings(cx)
-                .commit_list
-                .columns
-                .get(Column::Labels)
-                - 30.))
+            .max_w(max_width)
             .when(is_current, |d| d.font_weight(FontWeight::BOLD))
             .child(div().flex_shrink_0().child(icon))
-            .child(div().overflow_hidden().text_ellipsis().child(name.clone()));
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(name),
+            );
         let id = SharedString::from(format!("pill-{}-{k}", l.full_name));
         // 長い名前は途中で切れるので、マウスを乗せると全部の名前を出す
         let tip: SharedString = label_line(l).into();
-        // 先頭（チェックアウト中のブランチなど）は縮めず、2 つめ以降を縮める
         let mut el = div()
             .id(id)
             .tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
             })
-            .min_w_0()
-            .when(k == 0, |d| d.flex_shrink_0())
-            .when(k > 0, |d| d.flex_shrink_1())
+            .flex_shrink_0()
             .child(pill);
         // ローカルブランチはドラッグでき、ドロップ先にもなる
         if matches!(l.kind, RefKind::Branch | RefKind::Remote { .. }) {
@@ -555,13 +649,17 @@ impl RepoView {
         if l.kind == RefKind::Branch && !is_current {
             let label = l.clone();
             el = el.on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
-                if ev.click_count() >= 2 {
+                if ev.click_count() >= 2 && ev.modifiers() == Modifiers::default() {
                     this.ask_checkout(&label, window, cx);
                 }
             }));
         }
         el.into_any_element()
     }
+}
+
+fn label_is_current(label: &RefLabel, current: Option<&str>) -> bool {
+    label.kind == RefKind::Branch && current == Some(label.name.as_str())
 }
 
 fn is_merge_row(c: &crate::git::Commit) -> bool {

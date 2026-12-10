@@ -33,6 +33,10 @@ pub enum DisplayRow {
 pub enum Selection {
     Uncommitted,
     Commit(String),
+    Commits {
+        hashes: HashSet<String>,
+        anchor: String,
+    },
 }
 
 /// 差分を表示しているファイル。
@@ -129,6 +133,7 @@ pub struct RepoView {
     /// 解決画面（`open_file` の対象が `DiffTarget::Conflict` のとき）
     pub conflict: Option<ConflictState>,
     pub compare_with: Option<String>,
+    pub comparison_base: Option<String>,
 
     // 検索
     pub search: String,
@@ -207,6 +212,7 @@ impl RepoView {
             diff_gen: 0,
             conflict: None,
             compare_with: None,
+            comparison_base: None,
             search: String::new(),
             search_regex: false,
             matches: Vec::new(),
@@ -350,12 +356,31 @@ impl RepoView {
         self.update_matches();
 
         // 選んでいたコミットが消えたら選択を外す
-        match &self.selection {
+        match &mut self.selection {
             Some(Selection::Commit(h)) if !self.index_of.contains_key(h) => {
                 self.selection = None;
+                self.detail_gen += 1;
                 self.detail = None;
+                self.compare_with = None;
+                self.comparison_base = None;
                 self.open_file = None;
                 self.diff = None;
+            }
+            Some(Selection::Commits { hashes, anchor }) => {
+                hashes.retain(|hash| self.index_of.contains_key(hash));
+                if !self.index_of.contains_key(anchor)
+                    && let Some(commit) = self.commits.iter().find(|c| hashes.contains(&c.hash))
+                {
+                    anchor.clone_from(&commit.hash);
+                }
+                match hashes.len() {
+                    0 => self.clear_commit_selection(cx),
+                    1 => {
+                        let hash = hashes.iter().next().unwrap().clone();
+                        self.select_commit_hash(&hash, cx);
+                    }
+                    _ => self.load_selection_comparison(cx),
+                }
             }
             Some(Selection::Uncommitted) if self.status.is_clean() => {
                 self.selection = None;
@@ -414,11 +439,70 @@ impl RepoView {
     pub fn row_index_of_selection(&self) -> Option<usize> {
         match self.selection.as_ref()? {
             Selection::Uncommitted => self.rows.iter().position(|r| *r == DisplayRow::Uncommitted),
-            Selection::Commit(h) => {
+            Selection::Commit(h) | Selection::Commits { anchor: h, .. } => {
                 let ci = *self.index_of.get(h)?;
                 self.rows.iter().position(|r| *r == DisplayRow::Commit(ci))
             }
         }
+    }
+
+    pub fn click_commit_row(&mut self, row: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
+        let Some(DisplayRow::Commit(i)) = self.rows.get(row).copied() else {
+            self.select_row(row, cx);
+            return;
+        };
+        let toggle = modifiers.control || modifiers.platform;
+        if !toggle && !modifiers.shift {
+            self.select_row(row, cx);
+            return;
+        }
+
+        let hash = &self.commits[i].hash;
+        let (mut hashes, anchor) = match &self.selection {
+            Some(Selection::Commit(base)) => (HashSet::from([base.clone()]), base.clone()),
+            Some(Selection::Commits { hashes, anchor }) => (hashes.clone(), anchor.clone()),
+            _ => (HashSet::new(), hash.clone()),
+        };
+        let anchor = if modifiers.shift {
+            let first = self.index_of.get(&anchor).copied().unwrap_or(i);
+            if !toggle {
+                hashes.clear();
+            }
+            hashes.extend(
+                self.commits[first.min(i)..=first.max(i)]
+                    .iter()
+                    .map(|c| c.hash.clone()),
+            );
+            anchor
+        } else {
+            if !hashes.remove(hash) {
+                hashes.insert(hash.clone());
+            }
+            hash.clone()
+        };
+
+        if hashes.len() == 1 {
+            let hash = hashes.into_iter().next().unwrap();
+            self.select_commit_hash(&hash, cx);
+            return;
+        }
+        if hashes.is_empty() {
+            self.clear_commit_selection(cx);
+            return;
+        }
+        self.selection = Some(Selection::Commits { hashes, anchor });
+        self.compare_with = None;
+        self.load_selection_comparison(cx);
+        cx.notify();
+    }
+
+    fn clear_commit_selection(&mut self, cx: &mut Context<Self>) {
+        self.selection = None;
+        self.detail_gen += 1;
+        self.detail = None;
+        self.compare_with = None;
+        self.comparison_base = None;
+        self.close_diff(cx);
     }
 
     pub fn select_row(&mut self, row: usize, cx: &mut Context<Self>) {
@@ -426,8 +510,10 @@ impl RepoView {
             Some(DisplayRow::Uncommitted) => {
                 if self.selection != Some(Selection::Uncommitted) {
                     self.selection = Some(Selection::Uncommitted);
+                    self.detail_gen += 1;
                     self.detail = None;
                     self.compare_with = None;
+                    self.comparison_base = None;
                     self.open_file = None;
                     self.diff = None;
                 }
@@ -449,24 +535,32 @@ impl RepoView {
             return;
         }
         self.selection = Some(Selection::Commit(hash.to_string()));
+        self.detail = None;
         self.compare_with = None;
+        self.comparison_base = None;
         self.open_file = None;
         self.diff = None;
-        self.load_detail(hash.to_string(), cx);
+        self.load_detail(hash.to_string(), None, cx);
         if let Some(row) = self.row_index_of_selection() {
             self.list_scroll.scroll_to_item(row, ScrollStrategy::Center);
         }
         cx.notify();
     }
 
-    fn load_detail(&mut self, hash: String, cx: &mut Context<Self>) {
+    fn load_detail(&mut self, hash: String, from: Option<String>, cx: &mut Context<Self>) {
         let repo = self.repo.clone();
         self.detail_gen += 1;
         let generation = self.detail_gen;
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { repo.commit_detail(&hash) })
+                .spawn(async move {
+                    if let Some(from) = from {
+                        repo.comparison_detail(&from, &hash)
+                    } else {
+                        repo.commit_detail(&hash)
+                    }
+                })
                 .await;
             this.update(cx, |this, cx| {
                 if this.detail_gen != generation {
@@ -481,6 +575,28 @@ impl RepoView {
             .ok();
         })
         .detach();
+    }
+
+    /// 選択の両端を比較する。間に未選択の行があっても、差分の始点と終点は同じ。
+    fn load_selection_comparison(&mut self, cx: &mut Context<Self>) {
+        let Some(Selection::Commits { hashes, .. }) = &self.selection else {
+            return;
+        };
+        let mut indices = hashes
+            .iter()
+            .filter_map(|hash| self.index_of.get(hash).copied());
+        let Some(first) = indices.next() else { return };
+        let (top, bottom) = indices.fold((first, first), |(top, bottom), i| {
+            (top.min(i), bottom.max(i))
+        });
+        let from = self.commits[bottom].hash.clone();
+        let to = self.commits[top].hash.clone();
+        if self.comparison_base.as_ref() == Some(&from)
+            && self.detail.as_ref().is_some_and(|detail| detail.hash == to)
+        {
+            return;
+        }
+        self.load_comparison(from, to, cx);
     }
 
     /// 2 つのコミットを比べる（選択中のコミットと `other`）。
@@ -497,35 +613,14 @@ impl RepoView {
             _ => (base.clone(), other.clone()),
         };
         self.compare_with = Some(other);
-        self.open_file = None;
-        self.diff = None;
-        let repo = self.repo.clone();
-        self.detail_gen += 1;
-        let generation = self.detail_gen;
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut d = repo.commit_detail(&to)?;
-                    d.files = repo.changed_files(Some(&from), &to)?;
-                    d.parents = vec![from];
-                    Ok::<_, GitError>(d)
-                })
-                .await;
-            this.update(cx, |this, cx| {
-                if this.detail_gen != generation {
-                    return;
-                }
-                match result {
-                    Ok(d) => this.detail = Some(d),
-                    Err(e) => this.load_error = Some(e.to_string()),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-        cx.notify();
+        self.load_comparison(from, to, cx);
+    }
+
+    fn load_comparison(&mut self, from: String, to: String, cx: &mut Context<Self>) {
+        self.comparison_base = Some(from.clone());
+        self.detail = None;
+        self.close_diff(cx);
+        self.load_detail(to, Some(from), cx);
     }
 
     pub fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -547,9 +642,9 @@ impl RepoView {
     /// コミット（または比較）の変更ファイルを開く。
     pub fn open_commit_file(&mut self, file: &FileChange, cx: &mut Context<Self>) {
         let Some(detail) = &self.detail else { return };
-        let target = if self.compare_with.is_some() {
+        let target = if let Some(from) = &self.comparison_base {
             DiffTarget::Range {
-                from: detail.parents.first().cloned().unwrap_or_default(),
+                from: from.clone(),
                 to: detail.hash.clone(),
             }
         } else {
@@ -577,6 +672,7 @@ impl RepoView {
     }
 
     pub fn close_diff(&mut self, cx: &mut Context<Self>) {
+        self.diff_gen += 1;
         self.open_file = None;
         self.diff = None;
         self.conflict = None;
@@ -849,6 +945,7 @@ impl RepoView {
                         this.selection = Some(Selection::Uncommitted);
                         this.detail = None;
                         this.compare_with = None;
+                        this.comparison_base = None;
                         this.open_file = None;
                         this.diff = None;
                         this.conflict = None;

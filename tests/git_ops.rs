@@ -324,6 +324,72 @@ fn export_changed_files() {
 }
 
 #[test]
+fn compare_and_export_between_selected_endpoints() {
+    let (d, repo) = new_repo();
+    let p = d.path();
+    fs::create_dir(p.join("dir")).unwrap();
+    fs::write(p.join("dir/first.txt"), "first").unwrap();
+    fs::write(p.join("shared.txt"), "old").unwrap();
+    fs::write(p.join("deleted.txt"), "old").unwrap();
+    fs::write(p.join("original.txt"), "renamed").unwrap();
+    repo.stage_all().unwrap();
+    repo.commit("first", false).unwrap();
+    commit_file(p, "dir/middle.txt", "middle", "middle commit");
+    git(p, &["mv", "original.txt", "renamed.txt"]);
+    git(p, &["rm", "deleted.txt"]);
+    fs::write(p.join("shared.txt"), "new").unwrap();
+    repo.stage_all().unwrap();
+    repo.commit("last", false).unwrap();
+    // 作業ツリーにだけある変更は、書き出したファイルに混ぜない。
+    fs::write(p.join("shared.txt"), "uncommitted").unwrap();
+
+    let log = repo.log(3, Order::Topo).unwrap();
+    let detail = repo.comparison_detail(&log[2].hash, &log[0].hash).unwrap();
+    assert_eq!(detail.hash, log[0].hash);
+    assert_eq!(detail.parents, log[0].parents);
+    assert!(
+        detail
+            .files
+            .iter()
+            .any(|file| file.path == "deleted.txt" && file.kind == ChangeKind::Deleted)
+    );
+    let diff = repo
+        .diff_file(
+            &DiffTarget::Range {
+                from: log[2].hash.clone(),
+                to: detail.hash.clone(),
+            },
+            "dir/middle.txt",
+            None,
+        )
+        .unwrap();
+    assert_eq!(diff.hunks[0].lines[0].kind, DiffLineKind::Added);
+
+    let out = tempfile::tempdir().unwrap();
+    let output = out.path();
+    assert_eq!(
+        repo.export_files(&detail.hash, &detail.files, output)
+            .unwrap(),
+        3
+    );
+    assert_eq!(
+        fs::read_to_string(output.join("dir/middle.txt")).unwrap(),
+        "middle"
+    );
+    assert_eq!(
+        fs::read_to_string(output.join("shared.txt")).unwrap(),
+        "new"
+    );
+    assert_eq!(
+        fs::read_to_string(output.join("renamed.txt")).unwrap(),
+        "renamed"
+    );
+    for path in ["dir/first.txt", "deleted.txt", "original.txt"] {
+        assert!(!output.join(path).exists(), "{path}");
+    }
+}
+
+#[test]
 fn git_error_message_is_kept() {
     let (_d, repo) = new_repo();
     let err = repo.checkout_branch("no-such-branch").unwrap_err();

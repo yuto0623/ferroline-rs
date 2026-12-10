@@ -113,7 +113,7 @@ impl RepoView {
             .size_full()
             .bg(panel())
             .overflow_y_scroll();
-        match self.selection.clone() {
+        match self.selection.as_ref() {
             None => panel
                 .items_center()
                 .justify_center()
@@ -123,7 +123,7 @@ impl RepoView {
             Some(Selection::Uncommitted) => panel
                 .child(self.render_staging(window, cx))
                 .into_any_element(),
-            Some(Selection::Commit(_)) => panel
+            Some(Selection::Commit(_) | Selection::Commits { .. }) => panel
                 .child(self.render_commit_detail(cx))
                 .into_any_element(),
         }
@@ -143,12 +143,7 @@ impl RepoView {
         };
         let mut col = div().flex().flex_col().gap_2().p_3();
 
-        if let Some(other) = &self.compare_with {
-            let from = d
-                .parents
-                .first()
-                .map(|p| short(p).to_string())
-                .unwrap_or_default();
+        if let Some(from) = &self.comparison_base {
             col = col.child(
                 div()
                     .px_2()
@@ -157,17 +152,11 @@ impl RepoView {
                     .bg(hexa(Palette::ACCENT, 0.15))
                     .text_sm()
                     .child(format!(
-                        "{}: {} … {}",
+                        "{}  {} → {}",
                         text::COMPARING,
-                        from,
+                        short(from),
                         short(&d.hash)
-                    ))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(hex(Palette::TEXT_DIM))
-                            .child(short(other).to_string()),
-                    ),
+                    )),
             );
         }
 
@@ -245,22 +234,18 @@ impl RepoView {
                 .text_color(hex(Palette::TEXT_DIM))
                 .child(text::PARENTS),
         );
-        if self.compare_with.is_none() {
-            for (i, p) in d.parents.iter().enumerate() {
-                let p2 = p.clone();
-                parents = parents.child(
-                    div()
-                        .id(("parent", i))
-                        .font_family(MONO)
-                        .text_color(hex(Palette::ACCENT))
-                        .cursor_pointer()
-                        .hover(|s| s.underline())
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.select_commit_hash(&p2, cx)),
-                        )
-                        .child(short(p).to_string()),
-                );
-            }
+        for (i, p) in d.parents.iter().enumerate() {
+            let p2 = p.clone();
+            parents = parents.child(
+                div()
+                    .id(("parent", i))
+                    .font_family(MONO)
+                    .text_color(hex(Palette::ACCENT))
+                    .cursor_pointer()
+                    .hover(|s| s.underline())
+                    .on_click(cx.listener(move |this, _, _, cx| this.select_commit_hash(&p2, cx)))
+                    .child(short(p).to_string()),
+            );
         }
         col = col.child(meta.child(parents));
 

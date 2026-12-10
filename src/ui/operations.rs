@@ -340,12 +340,16 @@ impl RepoView {
         .open(window, cx, move |window, cx| {
             let (dragged, target) = (dragged.clone(), target.clone());
             let pick = c.get();
-            run(window, cx, &|this, window, cx| {
-                if pick == 0 {
-                    this.ask_merge(dragged.clone(), target.clone(), window, cx);
-                } else {
-                    this.ask_rebase(dragged.clone(), target.clone(), window, cx);
-                }
+            let run = run.clone();
+            // 選択画面を閉じてから開かないと、直後に閉じられるのは次の確認画面になる。
+            window.defer(cx, move |window, cx| {
+                run(window, cx, &|this, window, cx| {
+                    if pick == 0 {
+                        this.ask_merge(dragged.clone(), target.clone(), window, cx);
+                    } else {
+                        this.ask_rebase(dragged.clone(), target.clone(), window, cx);
+                    }
+                });
             });
             true
         });
