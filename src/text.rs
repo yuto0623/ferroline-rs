@@ -276,7 +276,7 @@ pub fn confirm_pull(branch: &str) -> String {
     format!("「{branch}」に upstream の変更を取り込みます。")
 }
 pub fn confirm_export(n: usize) -> String {
-    format!("{n} 個のファイルを、フォルダ構成を保ったまま書き出します。")
+    format!("新しいフォルダを作り、{n} 個のファイルをフォルダ構成を保ったまま書き出します。")
 }
 pub const TITLE_CREATE_BRANCH: &str = "ブランチを作成";
 pub const TITLE_RENAME_BRANCH: &str = "ブランチの名前を変更";

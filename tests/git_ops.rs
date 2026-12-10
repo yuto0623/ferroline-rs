@@ -390,6 +390,30 @@ fn compare_and_export_between_selected_endpoints() {
 }
 
 #[test]
+fn export_into_new_folder_without_overwriting() {
+    let (d, repo) = new_repo();
+    fs::create_dir(d.path().join("dir")).unwrap();
+    commit_file(d.path(), "dir/a.txt", "a", "first");
+    let log = repo.log(1, Order::Topo).unwrap();
+    let detail = repo.commit_detail(&log[0].hash).unwrap();
+    let out = tempfile::tempdir().unwrap();
+
+    let (first, n) = repo
+        .export_files_to_new_dir(&detail.hash, &detail.files, out.path(), "proj_abc")
+        .unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(first, out.path().join("proj_abc"));
+    assert_eq!(fs::read_to_string(first.join("dir/a.txt")).unwrap(), "a");
+
+    // 同じ名前のフォルダがあれば、別の名前で新しく作る。
+    let (second, _) = repo
+        .export_files_to_new_dir(&detail.hash, &detail.files, out.path(), "proj_abc")
+        .unwrap();
+    assert_eq!(second, out.path().join("proj_abc (2)"));
+    assert!(second.join("dir/a.txt").exists());
+}
+
+#[test]
 fn git_error_message_is_kept() {
     let (_d, repo) = new_repo();
     let err = repo.checkout_branch("no-such-branch").unwrap_err();

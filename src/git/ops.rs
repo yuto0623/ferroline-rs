@@ -1,6 +1,6 @@
 //! リポジトリに対する読み取り・書き込みの操作。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::conflict::{Side, has_markers};
 use super::diff::{FileDiff, parse_diff};
@@ -383,6 +383,23 @@ impl Repo {
             n += 1;
         }
         Ok(n)
+    }
+
+    /// `parent` の下に `name` のフォルダを新しく作り、その中に変更ファイルを書き出す。
+    /// 同じ名前のフォルダがあれば ` (2)`、` (3)` … を付けて、既存のフォルダには書き込まない。
+    pub fn export_files_to_new_dir(
+        &self,
+        rev: &str,
+        files: &[FileChange],
+        parent: &Path,
+        name: &str,
+    ) -> GitResult<(PathBuf, usize)> {
+        let dir = create_new_dir(parent, name).map_err(|e| GitError {
+            command: format!("create {}", parent.join(name).display()),
+            message: e.to_string(),
+        })?;
+        let n = self.export_files(rev, files, &dir)?;
+        Ok((dir, n))
     }
 
     pub fn config_get(&self, key: &str) -> GitResult<Option<String>> {
@@ -811,6 +828,31 @@ pub fn github_repo_url(remote_url: &str) -> Option<String> {
     Some(format!("https://github.com/{owner}/{repo}"))
 }
 
+/// 書き出し先のフォルダ名。リポジトリ名と、コミット（比較なら始点-終点）の短いハッシュ。
+pub fn export_dir_name(repo: &str, from: Option<&str>, to: &str) -> String {
+    match from {
+        Some(from) => format!("{repo}_{}-{}", parse::short(from), parse::short(to)),
+        None => format!("{repo}_{}", parse::short(to)),
+    }
+}
+
+/// `parent` の下に `name` のフォルダを作る。すでにあれば ` (2)` などを付けた名前で作る。
+fn create_new_dir(parent: &Path, name: &str) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(parent)?;
+    for i in 1.. {
+        let dir = match i {
+            1 => parent.join(name),
+            _ => parent.join(format!("{name} ({i})")),
+        };
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!()
+}
+
 /// ブランチの PR 作成ページの URL。
 pub fn github_compare_url(remote_url: &str, branch: &str) -> Option<String> {
     Some(format!(
@@ -839,5 +881,15 @@ mod tests {
             Some("https://github.com/me/proj/compare/feat/x?expand=1")
         );
         assert_eq!(github_repo_url("https://gitlab.com/me/proj.git"), None);
+    }
+
+    #[test]
+    fn export_dir_names() {
+        let (a, b) = ("0123456789abcdef", "fedcba9876543210");
+        assert_eq!(export_dir_name("proj", None, b), "proj_fedcba98");
+        assert_eq!(
+            export_dir_name("proj", Some(a), b),
+            "proj_01234567-fedcba98"
+        );
     }
 }

@@ -983,6 +983,14 @@ impl RepoView {
         };
         let files = detail.files.clone();
         let rev = detail.hash.clone();
+        let repo_name = self
+            .repo
+            .root()
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "export".into());
+        let name =
+            crate::git::ops::export_dir_name(&repo_name, self.comparison_base.as_deref(), &rev);
         let n = files
             .iter()
             .filter(|f| f.kind != crate::git::ChangeKind::Deleted)
@@ -997,31 +1005,31 @@ impl RepoView {
             let Ok(Ok(Some(paths))) = picker.await else {
                 return;
             };
-            let Some(dest) = paths.into_iter().next() else {
+            let Some(parent) = paths.into_iter().next() else {
                 return;
             };
             this.update_in(cx, |_this, window, cx| {
                 let run = Self::with_self(cx);
-                let dest_s = dest.display().to_string();
+                let dest_s = parent.join(&name).display().to_string();
                 Confirm::new(text::TITLE_EXPORT, text::confirm_export(n))
-                    .target(dest_s.clone())
+                    .target(dest_s)
                     .ok(text::EXPORT_FILES)
                     .open(window, cx, move |window, cx| {
-                        let (files, rev, dest, dest_s) =
-                            (files.clone(), rev.clone(), dest.clone(), dest_s.clone());
+                        let (files, rev, parent, name) =
+                            (files.clone(), rev.clone(), parent.clone(), name.clone());
                         run(window, cx, &|this, window, cx| {
-                            let (files, rev, dest) = (files.clone(), rev.clone(), dest.clone());
-                            let dest_s = dest_s.clone();
+                            let (files, rev, parent, name) =
+                                (files.clone(), rev.clone(), parent.clone(), name.clone());
                             this.run_op(
                                 text::TITLE_EXPORT,
                                 window,
                                 cx,
-                                move |r| r.export_files(&rev, &files, &dest),
-                                move |_, n, window, cx| {
+                                move |r| r.export_files_to_new_dir(&rev, &files, &parent, &name),
+                                move |_, (dir, n), window, cx| {
                                     dialogs::notify_success(
                                         window,
                                         cx,
-                                        &text::exported(n, &dest_s),
+                                        &text::exported(n, &dir.display().to_string()),
                                     );
                                 },
                             );
