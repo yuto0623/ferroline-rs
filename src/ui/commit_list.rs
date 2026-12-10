@@ -453,29 +453,10 @@ impl RepoView {
             .flex_shrink_0()
             .gap(gap);
         for (k, label) in labels.iter().take(shown).enumerate() {
-            pills = pills.child(self.render_pill(label, current, color, k, max_width, cx));
+            pills = pills.child(self.render_pill(label, current, color, k, Some(max_width), cx));
         }
         if labels.len() > shown {
-            // 省いたラベルは、マウスを乗せると名前を出す
-            let tip: SharedString = labels[shown..]
-                .iter()
-                .map(label_line)
-                .collect::<Vec<_>>()
-                .join("\n")
-                .into();
-            pills = pills.child(
-                div()
-                    .id(SharedString::from(format!("more-{}", labels[0].target)))
-                    .flex_shrink_0()
-                    .child(
-                        pill_base(color, false)
-                            .text_color(hex(Palette::TEXT_DIM))
-                            .child(format!("+{}", labels.len() - shown)),
-                    )
-                    .tooltip(move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                    }),
-            );
+            pills = pills.child(self.render_more_badge(labels, shown, current, color, cx));
         }
         // 列幅はドラッグに追従させ、ラベルの組み合わせが変わったときの横位置を補間する。
         let spring = SpringAnimation::new(SpringConfig::new(1600., 80., 1.))
@@ -580,13 +561,137 @@ impl RepoView {
             .child(handle)
     }
 
+    /// 省いたラベルの「+N」。マウスを乗せると名前を出し、クリックで全部のラベルを縦に並べたポップアップを開く。
+    fn render_more_badge(
+        &self,
+        labels: &[RefLabel],
+        shown: usize,
+        current: Option<&str>,
+        color: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = labels[0].target.clone();
+        let open = self.label_popup.as_deref() == Some(key.as_str());
+        let mut badge = div()
+            .id(SharedString::from(format!("more-{key}")))
+            .relative()
+            .flex_shrink_0()
+            .cursor_pointer()
+            .child(
+                pill_base(color, open)
+                    .text_color(hex(if open {
+                        Palette::TEXT
+                    } else {
+                        Palette::TEXT_DIM
+                    }))
+                    .hover(|s| s.text_color(hex(Palette::TEXT)))
+                    .child(format!("+{}", labels.len() - shown)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener({
+                    let key = key.clone();
+                    move |this, ev: &MouseDownEvent, _, cx| {
+                        // 行のクリック（コミットの選択）には渡さない
+                        cx.stop_propagation();
+                        // 開いているときに押すと、先に外側のクリックとして閉じている。開き直さない
+                        if this.label_popup_closed_at.take() == Some(ev.position) {
+                            cx.notify();
+                            return;
+                        }
+                        this.label_popup = match this.label_popup.as_deref() {
+                            Some(k) if k == key => None,
+                            _ => Some(key.clone()),
+                        };
+                        cx.notify();
+                    }
+                }),
+            );
+        if open {
+            badge = badge.child(
+                div().absolute().right_0().top(relative(1.)).child(
+                    deferred(
+                        anchored()
+                            .anchor(Anchor::TopRight)
+                            .snap_to_window_with_margin(px(8.))
+                            .child(self.render_label_popup(labels, current, color, cx)),
+                    )
+                    .with_priority(1),
+                ),
+            );
+        } else {
+            // 開いている間は、ポップアップと同じ内容のツールチップを出さない
+            let tip: SharedString = labels[shown..]
+                .iter()
+                .map(label_line)
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into();
+            badge = badge.tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+            });
+        }
+        badge.into_any_element()
+    }
+
+    /// コミットの全ラベルを縦に並べる。一覧のラベルと同じく、ドラッグ・ダブルクリック・右クリックが使える。
+    fn render_label_popup(
+        &self,
+        labels: &[RefLabel],
+        current: Option<&str>,
+        color: usize,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let view = cx.entity().downgrade();
+        let mut list = div()
+            .id(SharedString::from(format!(
+                "label-popup-{}",
+                labels[0].target
+            )))
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(4.))
+            .max_h(px(360.))
+            .overflow_y_scroll();
+        for (k, label) in labels.iter().enumerate() {
+            let pill = self.render_pill(label, current, color, 1000 + k, None, cx);
+            let (view, label) = (view.clone(), label.clone());
+            let current = current.map(str::to_string);
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("label-popup-item-{k}")))
+                    .child(pill)
+                    .context_menu(move |menu, _window, _cx| {
+                        menus::ref_menu_items(menu, &view, &label, current.as_deref())
+                    }),
+            );
+        }
+        div()
+            .occlude()
+            .mt(px(4.))
+            .p(px(6.))
+            .rounded(px(6.))
+            .bg(hex(Palette::PANEL))
+            .border_1()
+            .border_color(hex(Palette::BORDER))
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                if this.label_popup.take().is_some() {
+                    this.label_popup_closed_at = Some(ev.position);
+                    cx.notify();
+                }
+            }))
+            .child(list)
+    }
+
     fn render_pill(
         &self,
         l: &RefLabel,
         current: Option<&str>,
         color: usize,
         k: usize,
-        max_width: Pixels,
+        max_width: Option<Pixels>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_current = label_is_current(l, current);
@@ -603,7 +708,7 @@ impl RepoView {
         };
         let name: SharedString = l.name.clone().into();
         let pill = pill_base(color, is_current)
-            .max_w(max_width)
+            .when_some(max_width, |d, w| d.max_w(w))
             .when(is_current, |d| d.font_weight(FontWeight::BOLD))
             .child(div().flex_shrink_0().child(icon))
             .child(
@@ -616,10 +721,13 @@ impl RepoView {
         let id = SharedString::from(format!("pill-{}-{k}", l.full_name));
         // 長い名前は途中で切れるので、マウスを乗せると全部の名前を出す
         let tip: SharedString = label_line(l).into();
+        // 幅の上限がない（ポップアップの中）なら名前は切れないので、ツールチップは出さない
         let mut el = div()
             .id(id)
-            .tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+            .when(max_width.is_some(), |d| {
+                d.tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                })
             })
             .flex_shrink_0()
             .child(pill);

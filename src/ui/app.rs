@@ -565,7 +565,7 @@ impl Render for FerrolineApp {
                     this.with_active(cx, |t, cx| t.set_search(String::new(), regex, cx));
                     this.focus.focus(window, cx);
                 } else {
-                    this.with_active(cx, |t, cx| t.close_diff(cx));
+                    this.with_active(cx, |t, cx| t.dismiss(cx));
                 }
             }))
             .on_action(

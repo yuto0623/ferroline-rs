@@ -151,6 +151,10 @@ pub struct RepoView {
     pub sidebar_hidden: bool,
     pub detail_hidden: bool,
     pub resizing: Option<Resizing>,
+    /// 「+N」から開いた、ラベルを縦に並べたポップアップのコミット
+    pub label_popup: Option<String>,
+    /// 外側のクリックでポップアップを閉じた位置。同じクリックが「+N」なら開き直さない
+    pub label_popup_closed_at: Option<Point<Pixels>>,
 
     // ステージング
     pub commit_message: Entity<TextareaState>,
@@ -226,6 +230,8 @@ impl RepoView {
             sidebar_hidden: false,
             detail_hidden: false,
             resizing: None,
+            label_popup: None,
+            label_popup_closed_at: None,
             commit_message,
             amend: false,
             busy: None,
@@ -669,6 +675,15 @@ impl RepoView {
         self.diff_scroll = UniformListScrollHandle::new();
         self.reload_open_diff(cx);
         cx.notify();
+    }
+
+    /// Esc。ラベルのポップアップが開いていればそれだけを閉じ、なければ差分を閉じる。
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        if self.label_popup.take().is_some() {
+            cx.notify();
+        } else {
+            self.close_diff(cx);
+        }
     }
 
     pub fn close_diff(&mut self, cx: &mut Context<Self>) {
