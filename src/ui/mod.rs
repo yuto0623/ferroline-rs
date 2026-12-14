@@ -110,6 +110,8 @@ pub fn run() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
                 title: Some(text::APP_TITLE.into()),
+                // macOS の信号機ボタンをツールバーの高さにあわせる（ほかの OS では使われない）
+                traffic_light_position: Some(app::traffic_light_position()),
                 ..gpui_kit::component::TitleBar::title_bar_options()
             }),
             window_min_size: Some(size(px(900.), px(560.))),

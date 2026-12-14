@@ -593,7 +593,36 @@ impl FerrolineApp {
     }
 }
 
-/// 最小化・最大化（元に戻す）・閉じるのボタン。
+/// macOS の信号機ボタン（閉じる・しまう・拡大）を置く位置（ウィンドウの左上から）。
+/// 高さ 44px のツールバーの縦の真ん中に来るようにする。
+pub(super) fn traffic_light_position() -> Point<Pixels> {
+    point(px(14.), px(14.))
+}
+
+/// macOS で信号機ボタンのために、ツールバーの左に空けておく幅。
+const TRAFFIC_LIGHT_INSET: Pixels = px(84.);
+
+/// つかむとウィンドウを動かせる所。
+///
+/// Windows では `window_control_area` を見て OS が動かす。macOS ではアプリが自分で動かす
+/// 決まり（`TitleBar::window_options` の `app_owns_titlebar_drag`）なので、押したときに
+/// `start_window_move` を呼び、ダブルクリックはシステムの設定どおり（拡大など）にする。
+fn drag_area(id: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .window_control_area(WindowControlArea::Drag)
+        .when(cfg!(target_os = "macos"), |d| {
+            d.on_mouse_down(MouseButton::Left, |ev, window, _| {
+                if ev.click_count >= 2 {
+                    window.titlebar_double_click();
+                } else {
+                    window.start_window_move();
+                }
+            })
+        })
+}
+
+/// 最小化・最大化（元に戻す）・閉じるのボタン。macOS では信号機ボタンがあるので出さない。
 ///
 /// Windows では押したときの処理を OS に任せる（`window_control_area` の範囲を押すと、
 /// OS が最小化などを行う）。幅は Windows の標準に近い 46px にする。
@@ -741,6 +770,7 @@ impl FerrolineApp {
             None => (String::new(), String::new(), false),
         };
         let has_repo = self.active_tab().is_some();
+        let traffic_lights = cfg!(target_os = "macos") && !window.is_fullscreen();
         let matches = self
             .active_tab()
             .map(|t| {
@@ -783,14 +813,15 @@ impl FerrolineApp {
                     .pr_2()
                     .child(
                         // リポジトリ名のあたりもつかんで動かせる
-                        div()
-                            .id("drag-left")
-                            .window_control_area(WindowControlArea::Drag)
+                        drag_area("drag-left")
                             .flex()
                             .flex_row()
                             .items_center()
                             .gap_2()
                             .px_2()
+                            // macOS では左上に信号機ボタンが乗るので、その分を空ける
+                            // （全画面のときはボタンが隠れるので空けない）
+                            .when(traffic_lights, |d| d.pl(TRAFFIC_LIGHT_INSET))
                             .h_full()
                             .min_w(px(160.))
                             .child(
@@ -867,13 +898,7 @@ impl FerrolineApp {
                     .child(self.render_busy(cx))
                     // ボタンの間の空きをつかんでウィンドウを動かす。
                     // （ボタンの上まで掴む範囲にすると、Windows がクリックを奪ってボタンが押せなくなる）
-                    .child(
-                        div()
-                            .id("drag-middle")
-                            .window_control_area(WindowControlArea::Drag)
-                            .flex_1()
-                            .h_full(),
-                    )
+                    .child(drag_area("drag-middle").flex_1().h_full())
                     .child(
                         div().w(px(340.)).child(
                             Input::new(&self.search)
@@ -913,7 +938,9 @@ impl FerrolineApp {
                         ),
                     ),
             )
-            .child(window_controls(window))
+            .when(!cfg!(target_os = "macos"), |d| {
+                d.child(window_controls(window))
+            })
     }
 
     /// git の処理中は、ツールバーのボタンの右に進行状況を出す（仕様書 6 章）。
