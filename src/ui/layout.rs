@@ -21,6 +21,16 @@ fn f(p: Pixels) -> f32 {
     p / px(1.0)
 }
 
+const HANDLE_W: f32 = 3.0;
+
+/// パネルの開き具合（0 = 閉じている、1 = 開いている）を動かすばね。
+/// 減衰比 1（行き過ぎない）で、0.2 秒ほどで止まる。
+fn panel_spring(open: bool) -> SpringAnimation<f32> {
+    SpringAnimation::new(SpringConfig::new(700., 53., 1.))
+        .to(if open { 1. } else { 0. })
+        .with_epsilon(0.001)
+}
+
 fn handle(id: &'static str, vertical: bool) -> Stateful<Div> {
     let d = div()
         .id(id)
@@ -28,7 +38,7 @@ fn handle(id: &'static str, vertical: bool) -> Stateful<Div> {
         .bg(hex(Palette::BORDER))
         .hover(|s| s.bg(hexa(Palette::ACCENT, 0.8)));
     if vertical {
-        d.w(px(3.)).h_full().cursor_col_resize()
+        d.w(px(HANDLE_W)).h_full().cursor_col_resize()
     } else {
         d.h(px(3.)).w_full().cursor_row_resize()
     }
@@ -106,8 +116,16 @@ impl Render for RepoView {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| finish_resizing(this, cx)),
             );
 
-        if !self.sidebar_hidden {
-            root = root
+        // サイドバーと右パネルは、開閉で幅を 0 まで縮める（中身は幅を保ったまま端へ隠れる）。
+        // ばねで動かすのは開き具合（0〜1）だけにして、境目のドラッグにはそのまま追従させる
+        let sidebar_w = self.sidebar_width + HANDLE_W;
+        root = root.child(
+            div()
+                .h_full()
+                .flex_shrink_0()
+                .overflow_hidden()
+                .flex()
+                .flex_row()
                 .child(
                     div()
                         .w(px(self.sidebar_width))
@@ -123,11 +141,24 @@ impl Render for RepoView {
                             start_w: this.sidebar_width,
                         });
                     }),
-                ));
-        }
+                ))
+                .with_spring(
+                    "sidebar-open",
+                    panel_spring(!self.sidebar_hidden),
+                    move |d, open| d.w(px(sidebar_w * open)),
+                ),
+        );
         root = root.child(center);
-        if !self.detail_hidden {
-            root = root
+        let detail_w = self.detail_width + HANDLE_W;
+        root = root.child(
+            div()
+                .h_full()
+                .flex_shrink_0()
+                .overflow_hidden()
+                .flex()
+                .flex_row()
+                // 右端に寄せて、閉じるときは右へ隠れる
+                .justify_end()
                 .child(handle("detail-handle", true).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, ev: &MouseDownEvent, _, _| {
@@ -143,8 +174,13 @@ impl Render for RepoView {
                         .h_full()
                         .flex_shrink_0()
                         .child(self.render_details(window, cx)),
-                );
-        }
+                )
+                .with_spring(
+                    "detail-open",
+                    panel_spring(!self.detail_hidden),
+                    move |d, open| d.w(px(detail_w * open)),
+                ),
+        );
         root
     }
 }
