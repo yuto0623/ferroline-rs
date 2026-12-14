@@ -25,6 +25,8 @@ pub const TOGGLE_DETAIL: &str = "右パネルを表示/非表示";
 // ---- タブ ----
 pub const CLOSE_TAB: &str = "タブを閉じる";
 pub const CLOSE_OTHER_TABS: &str = "ほかのタブを閉じる";
+pub const MOVE_TAB_LEFT: &str = "左へ移動";
+pub const MOVE_TAB_RIGHT: &str = "右へ移動";
 pub const SHOW_IN_EXPLORER: &str = "エクスプローラーで開く";
 pub const RECENT_REPOS: &str = "最近のリポジトリ";
 pub const NO_REPO_TITLE: &str = "リポジトリが開かれていません";

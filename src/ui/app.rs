@@ -31,6 +31,8 @@ gpui_kit::actions!(
         CloseTab,
         NextTab,
         PrevTab,
+        MoveTabLeft,
+        MoveTabRight,
     ]
 );
 
@@ -49,12 +51,59 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-w", CloseTab, Some(CONTEXT)),
         KeyBinding::new("ctrl-tab", NextTab, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-tab", PrevTab, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-pageup", MoveTabLeft, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-pagedown", MoveTabRight, Some(CONTEXT)),
     ]);
+}
+
+/// ドラッグ中のタブ（並べ替え）。
+#[derive(Clone)]
+struct DraggedTab {
+    index: usize,
+    name: SharedString,
+}
+
+struct TabDragPreview {
+    name: SharedString,
+}
+
+impl Render for TabDragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // タブの上に重ねると入る位置の縦線が隠れるので、少し下にずらして出す
+        div()
+            .mt(px(28.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(px(26.))
+            .opacity(0.9)
+            .px_3()
+            .rounded_md()
+            .bg(hex(Palette::PANEL))
+            .border_1()
+            .border_color(hex(Palette::ACCENT))
+            .text_sm()
+            .text_color(hex(Palette::TEXT))
+            .font_family("Yu Gothic UI")
+            .child(IconName::FolderGit2)
+            .child(self.name.clone())
+    }
+}
+
+/// `from` の要素を、並べ替え前の位置で数えた `slot`（その要素の前、`len` なら末尾）へ動かす。
+/// 動かしたあとの位置を返す。
+fn move_item<T>(items: &mut Vec<T>, from: usize, slot: usize) -> usize {
+    let to = if slot > from { slot - 1 } else { slot }.min(items.len() - 1);
+    let item = items.remove(from);
+    items.insert(to, item);
+    to
 }
 
 pub struct FerrolineApp {
     tabs: Vec<Entity<RepoView>>,
     active: usize,
+    /// タブのドラッグ中に、落とすと入る位置（そのタブの前。末尾ならタブの数）
+    tab_drop_slot: Option<usize>,
     state: AppState,
     search: Entity<InputState>,
     search_regex: bool,
@@ -89,6 +138,7 @@ impl FerrolineApp {
         let state = AppState::load();
         let mut app = FerrolineApp {
             tabs: Vec::new(),
+            tab_drop_slot: None,
             active: 0,
             state,
             search,
@@ -196,6 +246,33 @@ impl FerrolineApp {
         }
         self.save_state(cx);
         cx.notify();
+    }
+
+    /// タブを `slot`（並べ替え前の位置で数えた、そのタブの前。末尾ならタブの数）へ動かす。
+    /// 選択中のタブは、動いても選択したまま。
+    fn move_tab(&mut self, from: usize, slot: usize, cx: &mut Context<Self>) {
+        self.tab_drop_slot = None;
+        if from >= self.tabs.len() || slot > self.tabs.len() {
+            cx.notify();
+            return;
+        }
+        let active = self.tabs.get(self.active).cloned();
+        move_item(&mut self.tabs, from, slot);
+        if let Some(active) = active {
+            self.active = self.tabs.iter().position(|t| *t == active).unwrap_or(0);
+        }
+        self.save_state(cx);
+        cx.notify();
+    }
+
+    /// 選択中のタブを左右に 1 つ動かす（端では動かさない）。
+    fn move_active_tab(&mut self, right: bool, cx: &mut Context<Self>) {
+        let i = self.active;
+        if right && i + 1 < self.tabs.len() {
+            self.move_tab(i, i + 2, cx);
+        } else if !right && i > 0 && i < self.tabs.len() {
+            self.move_tab(i, i - 1, cx);
+        }
     }
 
     fn close_other_tabs(&mut self, keep: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -581,6 +658,8 @@ impl Render for FerrolineApp {
                     this.activate(i, window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| this.move_active_tab(false, cx)))
+            .on_action(cx.listener(|this, _: &MoveTabRight, _, cx| this.move_active_tab(true, cx)))
             .on_action(cx.listener(|this, _: &PrevTab, window, cx| {
                 if !this.tabs.is_empty() {
                     let i = (this.active + this.tabs.len() - 1) % this.tabs.len();
@@ -856,6 +935,9 @@ impl FerrolineApp {
             .border_color(hex(Palette::BORDER))
             .overflow_x_scroll();
         let me = cx.entity().downgrade();
+        let count = self.tabs.len();
+        let dragging = cx.has_active_drag();
+        let drop_slot = self.tab_drop_slot.filter(|_| dragging);
         for (i, t) in self.tabs.iter().enumerate() {
             let tr = t.read(cx);
             let active = i == self.active;
@@ -863,9 +945,14 @@ impl FerrolineApp {
             let path = tr.repo.root().to_path_buf();
             let dirty = !tr.status.is_clean();
             let me2 = me.clone();
+            let dragged = DraggedTab {
+                index: i,
+                name: name.clone().into(),
+            };
             row = row.child(
                 div()
                     .id(("tab", i))
+                    .relative()
                     .flex()
                     .flex_row()
                     .items_center()
@@ -884,6 +971,40 @@ impl FerrolineApp {
                             .hover(|s| s.bg(hexa(0xffffff, 0.04)))
                     })
                     .on_click(cx.listener(move |this, _, window, cx| this.activate(i, window, cx)))
+                    // ドラッグで並べ替える。タブの左半分なら前、右半分なら後ろに入れる
+                    .on_drag(dragged, |d: &DraggedTab, _, _, cx| {
+                        cx.new(|_| TabDragPreview {
+                            name: d.name.clone(),
+                        })
+                    })
+                    .on_drag_move(cx.listener(
+                        move |this, ev: &DragMoveEvent<DraggedTab>, _, cx| {
+                            let b = ev.bounds;
+                            if !b.contains(&ev.event.position) {
+                                return;
+                            }
+                            let slot = if ev.event.position.x < b.center().x {
+                                i
+                            } else {
+                                i + 1
+                            };
+                            if this.tab_drop_slot != Some(slot) {
+                                this.tab_drop_slot = Some(slot);
+                                cx.notify();
+                            }
+                        },
+                    ))
+                    .on_drop(cx.listener(move |this, d: &DraggedTab, _, cx| {
+                        let slot = this.tab_drop_slot.unwrap_or(i);
+                        this.move_tab(d.index, slot, cx);
+                    }))
+                    // 入る位置に縦線を出す
+                    .when(drop_slot == Some(i), |d| {
+                        d.child(drop_marker().left(px(-2.)))
+                    })
+                    .when(drop_slot == Some(i + 1) && i + 1 == count, |d| {
+                        d.child(drop_marker().right(px(-2.)))
+                    })
                     .child(IconName::FolderGit2)
                     .child(name)
                     .when(dirty, |d| {
@@ -899,12 +1020,28 @@ impl FerrolineApp {
                     )
                     .context_menu(move |menu, _w, _cx| {
                         let (m1, m2, m3) = (me2.clone(), me2.clone(), me2.clone());
+                        let (m4, m5) = (me2.clone(), me2.clone());
                         let p = path.clone();
-                        menu.item(PopupMenuItem::new(text::CLOSE_TAB).on_click(
-                            move |_, window, cx| {
+                        menu.item(
+                            PopupMenuItem::new(text::MOVE_TAB_LEFT)
+                                .disabled(i == 0)
+                                .on_click(move |_, _, cx| {
+                                    m4.update(cx, |this, cx| this.move_tab(i, i - 1, cx)).ok();
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(text::MOVE_TAB_RIGHT)
+                                .disabled(i + 1 >= count)
+                                .on_click(move |_, _, cx| {
+                                    m5.update(cx, |this, cx| this.move_tab(i, i + 2, cx)).ok();
+                                }),
+                        )
+                        .separator()
+                        .item(
+                            PopupMenuItem::new(text::CLOSE_TAB).on_click(move |_, window, cx| {
                                 m1.update(cx, |this, cx| this.close_tab(i, window, cx)).ok();
-                            },
-                        ))
+                            }),
+                        )
                         .item(PopupMenuItem::new(text::CLOSE_OTHER_TABS).on_click(
                             move |_, window, cx| {
                                 m2.update(cx, |this, cx| this.close_other_tabs(i, window, cx))
@@ -1111,5 +1248,38 @@ impl RepoView {
                 }
             }
         }
+    }
+}
+
+/// タブを落とすと入る位置の縦線。
+fn drop_marker() -> Div {
+    div()
+        .absolute()
+        .top(px(4.))
+        .bottom(px(4.))
+        .w(px(3.))
+        .rounded_full()
+        .bg(hex(Palette::ACCENT))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::move_item;
+
+    fn moved(from: usize, slot: usize) -> (Vec<char>, usize) {
+        let mut v = vec!['a', 'b', 'c', 'd'];
+        let at = move_item(&mut v, from, slot);
+        (v, at)
+    }
+
+    #[test]
+    fn move_item_to_slot() {
+        assert_eq!(moved(0, 2), (vec!['b', 'a', 'c', 'd'], 1));
+        assert_eq!(moved(0, 4), (vec!['b', 'c', 'd', 'a'], 3));
+        assert_eq!(moved(3, 0), (vec!['d', 'a', 'b', 'c'], 0));
+        assert_eq!(moved(2, 1), (vec!['a', 'c', 'b', 'd'], 1));
+        // 自分の前後に落としても動かない
+        assert_eq!(moved(1, 1), (vec!['a', 'b', 'c', 'd'], 1));
+        assert_eq!(moved(1, 2), (vec!['a', 'b', 'c', 'd'], 1));
     }
 }
