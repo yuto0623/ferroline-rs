@@ -1,7 +1,7 @@
 //! 一時フォルダに実際のリポジトリを作り、git 操作の層とグラフの計算を確かめる。
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ferroline::git::ops::{DiffTarget, MergeOptions, Order};
 use ferroline::git::{ChangeKind, DiffLineKind, RefKind, Repo};
@@ -411,6 +411,39 @@ fn export_into_new_folder_without_overwriting() {
         .unwrap();
     assert_eq!(second, out.path().join("proj_abc (2)"));
     assert!(second.join("dir/a.txt").exists());
+}
+
+#[test]
+fn find_plain_matches_rev_parse() {
+    let (d, repo) = new_repo();
+    let p = d.path();
+    commit_file(p, "a.txt", "a", "first");
+    fs::create_dir_all(p.join("sub/deeper")).unwrap();
+    let lower = PathBuf::from(p.to_string_lossy().to_lowercase());
+    // 最上位・下のフォルダ・大文字小文字の違う指定のどれでも、git と同じ場所になる
+    for start in [p.to_path_buf(), p.join("sub/deeper"), lower] {
+        let fast = Repo::find_plain(&start).expect("plain repo");
+        let slow = Repo::open_with_git(&start).unwrap();
+        assert_eq!(fast.root(), slow.root(), "{}", start.display());
+        assert_eq!(fast.git_dir(), slow.git_dir(), "{}", start.display());
+        assert_eq!(
+            fs::canonicalize(fast.common_dir()).unwrap(),
+            fs::canonicalize(slow.common_dir()).unwrap()
+        );
+    }
+    assert_eq!(Repo::open(p).unwrap().root(), repo.root());
+
+    // ワークツリー（`.git` がファイル）は git に任せる
+    let wt = tempfile::tempdir().unwrap();
+    let wt_path = wt.path().join("wt");
+    git(p, &["worktree", "add", "-q", wt_path.to_str().unwrap()]);
+    assert!(Repo::find_plain(&wt_path).is_none());
+    let opened = Repo::open(&wt_path).unwrap();
+    assert_ne!(opened.git_dir(), repo.git_dir());
+    assert_eq!(
+        fs::canonicalize(opened.common_dir()).unwrap(),
+        fs::canonicalize(repo.common_dir()).unwrap()
+    );
 }
 
 #[test]

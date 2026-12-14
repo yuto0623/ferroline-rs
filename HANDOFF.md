@@ -68,6 +68,7 @@ scripts/          Windows インストーラー（Inno Setup）
 - **操作が新しくコンフリクトして止まったら**、エラーではなく案内を出して「未コミットの変更」の行を選ぶ（`run_op` 内。操作の前の状態は画面が持っている `self.status` を使い、失敗したときだけ git status を読む）
 - **読み込みは並行**: `load_all` で refs / log / status を `std::thread::scope` で同時に読む。`Repo::refs` の中もさらに並行
 - **git の起動は `DETACHED_PROCESS`**（[src/git/mod.rs](src/git/mod.rs) `hide_console`）。`CREATE_NO_WINDOW` だと 1 回 25 ms ほど余計にかかった。git がさらに起動する ssh・フックにも窓が出ないことは確認済み
+- **起動時は git をなるべく呼ばない**。この PC では git 1 回が約 0.1 秒かかる。`Repo::open` はふつうのリポジトリなら `.git` フォルダを探して場所を決め（`Repo::find_plain`、`rev-parse` と同じ形にそろえる）、ワークツリーなどだけ git に聞く。起動時は表示中のタブだけ先に読み込み、読み終えてから残りのタブを読む（`load_others_if_ready`）。git の版の確認は画面を出したあと裏で行う
 - **設定は `SettingsGlobal`（gpui の Global）**。変えたら `save()` して `cx.refresh_windows()`
 - 取り返しのつかない操作（削除・hard reset・破棄・force push・版を選んでの解決）は確認ダイアログで対象名を見せる（仕様書 6 章）
 

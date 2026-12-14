@@ -119,9 +119,11 @@ pub struct RepoView {
     pub limit: usize,
     pub has_more: bool,
     pub loaded_once: bool,
+    /// 読み込みを始めたか。起動時、表示していないタブは表示中のタブを読み終えるまで読まない
+    pub load_started: bool,
     pub load_error: Option<String>,
     load_gen: u64,
-    loading: bool,
+    pub loading: bool,
 
     // 選択
     pub selection: Option<Selection>,
@@ -205,6 +207,7 @@ impl RepoView {
             limit: settings.commit_list.page_size.max(100),
             has_more: false,
             loaded_once: false,
+            load_started: false,
             load_error: None,
             load_gen: 0,
             loading: false,
@@ -239,8 +242,8 @@ impl RepoView {
             _poll: None,
             _subscriptions: vec![sub],
         };
+        // 読み込みは開いた側が始める（`ensure_loaded`）
         view.start_polling(cx);
-        view.reload(cx);
         view
     }
 
@@ -264,7 +267,7 @@ impl RepoView {
                     .timer(Duration::from_millis(500))
                     .await;
                 let Ok(()) = this.update(cx, |this, cx| {
-                    if this.busy.is_some() || this.loading {
+                    if this.busy.is_some() || this.loading || !this.load_started {
                         return;
                     }
                     let Some(w) = &this.watcher else { return };
@@ -282,8 +285,16 @@ impl RepoView {
         self._poll = Some(task);
     }
 
+    /// まだ読み込んでいなければ読み込む。
+    pub fn ensure_loaded(&mut self, cx: &mut Context<Self>) {
+        if !self.load_started {
+            self.reload(cx);
+        }
+    }
+
     /// コミット・参照・状態をすべて読み直す。
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.load_started = true;
         let repo = self.repo.clone();
         let limit = self.limit;
         let s = self.settings(cx);

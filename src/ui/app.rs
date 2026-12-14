@@ -104,6 +104,10 @@ pub struct FerrolineApp {
     active: usize,
     /// タブのドラッグ中に、落とすと入る位置（そのタブの前。末尾ならタブの数）
     tab_drop_slot: Option<usize>,
+    /// 起動して前回のタブを開いている途中。タブを開いても読み込みと保存はしない
+    starting: bool,
+    /// 表示中のタブを読み終えたら、ほかのタブを読み込む
+    load_others_pending: bool,
     state: AppState,
     search: Entity<InputState>,
     search_regex: bool,
@@ -139,6 +143,8 @@ impl FerrolineApp {
         let mut app = FerrolineApp {
             tabs: Vec::new(),
             tab_drop_slot: None,
+            starting: true,
+            load_others_pending: false,
             active: 0,
             state,
             search,
@@ -164,6 +170,12 @@ impl FerrolineApp {
         if debug_open.is_none() && active < app.tabs.len() {
             app.active = active;
         }
+        app.starting = false;
+        // 表示中のタブを先に読み、ほかのタブはそれを読み終えてから読む（git の取り合いを避ける）
+        if let Some(t) = app.active_tab().cloned() {
+            t.update(cx, |t, cx| t.ensure_loaded(cx));
+            app.load_others_pending = app.tabs.len() > 1;
+        }
         app.apply_panel_state(cx);
         app.check_git_version(window, cx);
         app.focus.focus(window, cx);
@@ -175,11 +187,41 @@ impl FerrolineApp {
         self.tabs.get(self.active)
     }
 
+    /// git の有無と版を確かめる。git の起動を待つと画面が出るのが遅れるので、裏で調べる。
     fn check_git_version(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match crate::git::version() {
-            None => dialogs::notify_error(window, cx, text::GIT_NOT_FOUND),
-            Some(v) if v < (2, 30, 0) => dialogs::notify_error(window, cx, &text::git_too_old(v)),
-            _ => {}
+        cx.spawn_in(window, async move |_this, cx| {
+            let version = cx
+                .background_executor()
+                .spawn(async { crate::git::version() })
+                .await;
+            cx.update(|window, cx| match version {
+                None => dialogs::notify_error(window, cx, text::GIT_NOT_FOUND),
+                Some(v) if v < (2, 30, 0) => {
+                    dialogs::notify_error(window, cx, &text::git_too_old(v))
+                }
+                _ => {}
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 起動時、表示中のタブを読み終えたら、残りのタブを読み込む。
+    fn load_others_if_ready(&mut self, cx: &mut Context<Self>) {
+        if !self.load_others_pending {
+            return;
+        }
+        let Some(active) = self.active_tab() else {
+            self.load_others_pending = false;
+            return;
+        };
+        let a = active.read(cx);
+        if !a.load_started || a.loading {
+            return;
+        }
+        self.load_others_pending = false;
+        for t in self.tabs.clone() {
+            t.update(cx, |t, cx| t.ensure_loaded(cx));
         }
     }
 
@@ -207,7 +249,10 @@ impl FerrolineApp {
         let root = repo.root().to_path_buf();
         let view = cx.new(|cx| RepoView::new(repo, window, cx));
         self._subscriptions
-            .push(cx.subscribe(&view, |_this, _, _e: &RepoViewEvent, cx| cx.notify()));
+            .push(cx.subscribe(&view, |this, _, _e: &RepoViewEvent, cx| {
+                this.load_others_if_ready(cx);
+                cx.notify()
+            }));
         self.tabs.push(view);
         self.state.touch_recent(&root);
         let last = self.tabs.len() - 1;
@@ -226,7 +271,10 @@ impl FerrolineApp {
         let q = self.tabs[i].read(cx).search.clone();
         self.search.update(cx, |s, cx| s.set_value(q, window, cx));
         self.apply_panel_state(cx);
-        self.save_state(cx);
+        if !self.starting {
+            self.tabs[i].update(cx, |t, cx| t.ensure_loaded(cx));
+            self.save_state(cx);
+        }
         cx.notify();
     }
 
@@ -452,7 +500,11 @@ impl FerrolineApp {
                 window.set_background_appearance(crate::ui::background_appearance(tr.get()));
                 window.refresh();
                 for t in &tabs {
-                    t.update(cx, |t, cx| t.reload(cx));
+                    t.update(cx, |t, cx| {
+                        if t.load_started {
+                            t.reload(cx);
+                        }
+                    });
                 }
                 true
             });

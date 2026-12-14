@@ -59,6 +59,67 @@ impl Repo {
     /// フォルダからリポジトリを開く。フォルダがリポジトリの中なら最上位を探す。
     pub fn open(path: impl AsRef<Path>) -> GitResult<Repo> {
         let path = path.as_ref();
+        // git の起動は 1 回 0.1 秒ほどかかり、起動時にタブの数だけ待つことになる。
+        // ふつうのリポジトリは `.git` フォルダを探せば場所が分かるので、git に聞かない
+        if let Some(repo) = Self::find_plain(path) {
+            return Ok(repo);
+        }
+        Self::open_with_git(path)
+    }
+
+    /// `path` かその上に `.git` フォルダがある、ふつうのリポジトリを git を使わずに見つける。
+    /// 場所は `git rev-parse` と同じ形（実際の名前・`/` 区切り）にそろえる。
+    /// ワークツリー・サブモジュール（`.git` がファイル）、裸のリポジトリ、ネットワーク上の
+    /// フォルダ、git の環境変数で場所を変えている場合は None を返し、git に任せる。
+    pub fn find_plain(path: &Path) -> Option<Repo> {
+        if [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_COMMON_DIR",
+            "GIT_CEILING_DIRECTORIES",
+        ]
+        .iter()
+        .any(|v| std::env::var_os(v).is_some())
+        {
+            return None;
+        }
+        let real = std::fs::canonicalize(path).ok()?;
+        let real = real.to_str()?;
+        // `\\?\C:\...` だけを扱う（`\\?\UNC\...` などは git に任せる）
+        let local = real.strip_prefix(r"\\?\")?;
+        let bytes = local.as_bytes();
+        if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+            return None;
+        }
+        let mut dir = PathBuf::from(local);
+        loop {
+            let dot_git = dir.join(".git");
+            match std::fs::symlink_metadata(&dot_git) {
+                Ok(m) if m.is_dir() => {
+                    // ドライブ直下（`C:/`）は形がほかと違うので git に任せる
+                    if dir.parent().is_none() || dot_git.join("commondir").exists() {
+                        return None;
+                    }
+                    let root = dir.to_str()?.trim_end_matches('\\').replace('\\', "/");
+                    let git_dir = PathBuf::from(format!("{root}/.git"));
+                    return Some(Repo {
+                        root: PathBuf::from(root),
+                        common_dir: git_dir.clone(),
+                        git_dir,
+                    });
+                }
+                Ok(_) => return None,
+                Err(_) => {}
+            }
+            if !dir.pop() {
+                return None;
+            }
+        }
+    }
+
+    /// `git rev-parse` で場所を聞いて開く。
+    pub fn open_with_git(path: impl AsRef<Path>) -> GitResult<Repo> {
+        let path = path.as_ref();
         // 場所はここで 1 度だけ聞いて覚えておく（git の起動は 1 回ごとに時間がかかる）
         let args = [
             "rev-parse",
