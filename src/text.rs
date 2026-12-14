@@ -15,7 +15,6 @@ pub const PUSH: &str = "プッシュ";
 pub const NEW_BRANCH: &str = "新規ブランチ";
 pub const STASH: &str = "スタッシュ";
 pub const SEARCH_PLACEHOLDER: &str = "検索（メッセージ・作者・ハッシュ・ブランチ名）";
-pub const SEARCH_REGEX: &str = "正規表現";
 pub const SETTINGS: &str = "設定";
 pub const RELOAD: &str = "再読み込み";
 pub const OPEN_REPO: &str = "リポジトリを開く";

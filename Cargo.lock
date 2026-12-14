@@ -1661,7 +1661,6 @@ dependencies = [
  "embed-resource",
  "gpui-kit",
  "notify 8.2.2",
- "regex",
  "serde",
  "serde_json",
  "tempfile",

@@ -110,7 +110,6 @@ pub struct FerrolineApp {
     load_others_pending: bool,
     state: AppState,
     search: Entity<InputState>,
-    search_regex: bool,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -124,9 +123,8 @@ impl FerrolineApp {
             |this, state, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => {
                     let q = state.read(cx).value().to_string();
-                    let regex = this.search_regex;
                     if let Some(t) = this.active_tab() {
-                        t.update(cx, |t, cx| t.set_search(q, regex, cx));
+                        t.update(cx, |t, cx| t.set_search(q, cx));
                     }
                 }
                 InputEvent::PressEnter { shift, .. } => {
@@ -148,7 +146,6 @@ impl FerrolineApp {
             active: 0,
             state,
             search,
-            search_regex: false,
             focus: cx.focus_handle(),
             _subscriptions: vec![sub],
         };
@@ -531,8 +528,7 @@ impl FerrolineApp {
                 if let Some(q) = debug_env("FERROLINE_DEBUG_SEARCH") {
                     this.search
                         .update(cx, |s, cx| s.set_value(q.clone(), window, cx));
-                    let regex = this.search_regex;
-                    this.with_active(cx, |t, cx| t.set_search(q, regex, cx));
+                    this.with_active(cx, |t, cx| t.set_search(q, cx));
                 }
                 if let Some(row) =
                     debug_env("FERROLINE_DEBUG_SELECT").and_then(|s| s.parse::<usize>().ok())
@@ -690,8 +686,7 @@ impl Render for FerrolineApp {
                 let searching = this.search.read(cx).focus_handle(cx).is_focused(window);
                 if searching {
                     this.search.update(cx, |s, cx| s.set_value("", window, cx));
-                    let regex = this.search_regex;
-                    this.with_active(cx, |t, cx| t.set_search(String::new(), regex, cx));
+                    this.with_active(cx, |t, cx| t.set_search(String::new(), cx));
                     this.focus.focus(window, cx);
                 } else {
                     this.with_active(cx, |t, cx| t.dismiss(cx));
@@ -886,21 +881,6 @@ impl FerrolineApp {
                                 .prefix(IconName::Search)
                                 .cleanable(true),
                         ),
-                    )
-                    .child(
-                        Button::new("regex")
-                            .label(".*")
-                            .ghost()
-                            .small()
-                            .toggled(self.search_regex)
-                            .tooltip(text::SEARCH_REGEX)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.search_regex = !this.search_regex;
-                                let q = this.search.read(cx).value().to_string();
-                                let regex = this.search_regex;
-                                this.with_active(cx, |t, cx| t.set_search(q, regex, cx));
-                                cx.notify();
-                            })),
                     )
                     .when_some(matches, |d, n| {
                         d.child(

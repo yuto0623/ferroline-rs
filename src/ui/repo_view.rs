@@ -139,7 +139,6 @@ pub struct RepoView {
 
     // 検索
     pub search: String,
-    pub search_regex: bool,
     pub matches: Vec<usize>,
 
     // 表示
@@ -221,7 +220,6 @@ impl RepoView {
             compare_with: None,
             comparison_base: None,
             search: String::new(),
-            search_regex: false,
             matches: Vec::new(),
             list_scroll: UniformListScrollHandle::new(),
             diff_scroll: UniformListScrollHandle::new(),
@@ -852,9 +850,8 @@ impl RepoView {
     // 検索
     // ---------------------------------------------------------------
 
-    pub fn set_search(&mut self, query: String, regex: bool, cx: &mut Context<Self>) {
+    pub fn set_search(&mut self, query: String, cx: &mut Context<Self>) {
         self.search = query;
-        self.search_regex = regex;
         self.update_matches();
         cx.notify();
     }
@@ -865,24 +862,13 @@ impl RepoView {
         if q.is_empty() {
             return;
         }
-        let re = if self.search_regex {
-            match regex::RegexBuilder::new(q).case_insensitive(true).build() {
-                Ok(r) => Some(r),
-                Err(_) => return,
-            }
-        } else {
-            None
-        };
         let lower = q.to_lowercase();
-        let hit = |s: &str| match &re {
-            Some(r) => r.is_match(s),
-            None => s.to_lowercase().contains(&lower),
-        };
+        let hit = |s: &str| s.to_lowercase().contains(&lower);
         for (row, r) in self.rows.iter().enumerate() {
             let DisplayRow::Commit(i) = r else { continue };
             let c = &self.commits[*i];
             let mut found = hit(&c.subject) || hit(&c.author_name) || hit(&c.author_email);
-            if !found && re.is_none() {
+            if !found {
                 found = c.hash.starts_with(&lower);
             }
             if !found {
