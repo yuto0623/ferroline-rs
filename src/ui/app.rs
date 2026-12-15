@@ -6,7 +6,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -104,6 +104,10 @@ pub struct FerrolineApp {
     active: usize,
     /// タブのドラッグ中に、落とすと入る位置（そのタブの前。末尾ならタブの数）
     tab_drop_slot: Option<usize>,
+    /// タブ列の横スクロール
+    tabs_scroll: ScrollHandle,
+    /// タブ列のスクロールバーのつまみをドラッグ中（押した位置の x と、そのときのずらし量）
+    tabs_scrollbar_drag: Option<(Pixels, Pixels)>,
     /// 起動して前回のタブを開いている途中。タブを開いても読み込みと保存はしない
     starting: bool,
     /// 表示中のタブを読み終えたら、ほかのタブを読み込む
@@ -141,6 +145,8 @@ impl FerrolineApp {
         let mut app = FerrolineApp {
             tabs: Vec::new(),
             tab_drop_slot: None,
+            tabs_scroll: ScrollHandle::new(),
+            tabs_scrollbar_drag: None,
             starting: true,
             load_others_pending: false,
             active: 0,
@@ -264,6 +270,8 @@ impl FerrolineApp {
             return;
         }
         self.active = i;
+        // 選んだタブがタブ列からはみ出していたら、見える位置までずらす
+        self.tabs_scroll.scroll_to_item(i);
         // 検索欄はタブごとの検索語に合わせる
         let q = self.tabs[i].read(cx).search.clone();
         self.search.update(cx, |s, cx| s.set_value(q, window, cx));
@@ -306,6 +314,7 @@ impl FerrolineApp {
         if let Some(active) = active {
             self.active = self.tabs.iter().position(|t| *t == active).unwrap_or(0);
         }
+        self.tabs_scroll.scroll_to_item(self.active);
         self.save_state(cx);
         cx.notify();
     }
@@ -742,6 +751,26 @@ impl Render for FerrolineApp {
                     this.activate(i, window, cx);
                 }
             }))
+            // タブ列のスクロールバーのつまみは、窓のどこまで動かしても追従させる
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                let Some((start_x, start_offset)) = this.tabs_scrollbar_drag else {
+                    return;
+                };
+                if ev.pressed_button != Some(MouseButton::Left) {
+                    this.tabs_scrollbar_drag = None;
+                    return;
+                }
+                if let Some(bar) = tab_scrollbar(&this.tabs_scroll) {
+                    let x = start_offset - (ev.position.x - start_x) * bar.ratio;
+                    this.tabs_scroll
+                        .set_offset(point(x.clamp(-bar.max, px(0.)), px(0.)));
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, _| this.tabs_scrollbar_drag = None),
+            )
             .flex()
             .flex_col()
             .size_full()
@@ -980,19 +1009,19 @@ impl FerrolineApp {
     }
 
     fn render_tabs(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        // スクロールする列にはタブだけを入れる（`scroll_to_item` の番号をタブの番号とそろえる）
         let mut row = div()
             .id("tabs")
             .flex()
             .flex_row()
             .items_end()
-            .h(px(34.))
+            .size_full()
             .px_1()
             .gap(px(2.))
-            .flex_shrink_0()
-            .bg(chrome())
-            .border_b_1()
-            .border_color(hex(Palette::BORDER))
-            .overflow_x_scroll();
+            .track_scroll(&self.tabs_scroll)
+            .overflow_x_scroll()
+            // ずらし量が変わったら、はみ出しの影とスクロールバーを描き直す
+            .on_scroll(cx.listener(|_, _: &ScrollEvent, _, cx| cx.notify()));
         let me = cx.entity().downgrade();
         let count = self.tabs.len();
         let dragging = cx.has_active_drag();
@@ -1126,12 +1155,132 @@ impl FerrolineApp {
                     }),
             );
         }
-        row.child(
-            div().flex().items_center().h(px(30.)).child(
-                icon_button("add-tab", IconName::Plus, text::OPEN_REPO)
-                    .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
-            ),
-        )
+        // はみ出しの影とスクロールバーは、スクロールする列の上に重ねる
+        let mut area = div().relative().flex_1().min_w_0().h_full().child(row);
+        if let Some(bar) = tab_scrollbar(&self.tabs_scroll) {
+            let fade = |left: bool| {
+                let (from, to) = (chrome(), chrome().opacity(0.));
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(28.))
+                    .when(left, |d| {
+                        d.left_0().bg(linear_gradient(
+                            90.,
+                            linear_color_stop(from, 0.),
+                            linear_color_stop(to, 1.),
+                        ))
+                    })
+                    .when(!left, |d| {
+                        d.right_0().bg(linear_gradient(
+                            270.,
+                            linear_color_stop(from, 0.),
+                            linear_color_stop(to, 1.),
+                        ))
+                    })
+            };
+            let dragging = self.tabs_scrollbar_drag.is_some();
+            area = area
+                .when(bar.offset < px(-0.5), |d| d.child(fade(true)))
+                .when(bar.offset > -bar.max + px(0.5), |d| d.child(fade(false)))
+                .child(
+                    // 下端の細い帯。つまみはドラッグ、帯の空いたところを押すとそこへ移る
+                    div()
+                        .id("tabs-scrollbar")
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(6.))
+                        .group("tabs-scrollbar")
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                let Some(bar) = tab_scrollbar(&this.tabs_scroll) else {
+                                    return;
+                                };
+                                let x = ev.position.x - bar.left;
+                                if x < bar.thumb_x || x > bar.thumb_x + bar.thumb_w {
+                                    // つまみの中心が押した位置に来るようにずらす
+                                    let offset = -(x - bar.thumb_w / 2.) * bar.ratio;
+                                    this.tabs_scroll
+                                        .set_offset(point(offset.clamp(-bar.max, px(0.)), px(0.)));
+                                }
+                                let offset = this.tabs_scroll.offset().x;
+                                this.tabs_scrollbar_drag = Some((ev.position.x, offset));
+                                cx.notify();
+                            }),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .bottom(px(1.))
+                                .left(bar.thumb_x)
+                                .w(bar.thumb_w)
+                                .h(px(3.))
+                                .rounded_full()
+                                .bg(hexa(0xffffff, if dragging { 0.45 } else { 0.26 }))
+                                .group_hover("tabs-scrollbar", |s| {
+                                    s.h(px(5.)).bg(hexa(0xffffff, 0.4))
+                                }),
+                        ),
+                );
+        }
+        let me = cx.entity().downgrade();
+        div()
+            .flex()
+            .flex_row()
+            .items_end()
+            .h(px(34.))
+            .flex_shrink_0()
+            .bg(chrome())
+            .border_b_1()
+            .border_color(hex(Palette::BORDER))
+            .child(area)
+            // 一覧と「＋」は、タブがいくつあっても右端に出す
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(30.))
+                    .pl_1()
+                    .pr_1()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .child(
+                        icon_button("tab-list", IconName::ChevronDown, text::ALL_TABS)
+                            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, cx| {
+                                let Some(app) = me.upgrade() else { return menu };
+                                let (names, active) = {
+                                    let a = app.read(cx);
+                                    let names: Vec<String> =
+                                        a.tabs.iter().map(|t| t.read(cx).repo.name()).collect();
+                                    (names, a.active)
+                                };
+                                for (i, name) in names.into_iter().enumerate() {
+                                    let app = app.downgrade();
+                                    menu = menu.item(
+                                        PopupMenuItem::new(name).checked(i == active).on_click(
+                                            move |_, window, cx| {
+                                                app.update(cx, |this, cx| {
+                                                    this.activate(i, window, cx)
+                                                })
+                                                .ok();
+                                            },
+                                        ),
+                                    );
+                                }
+                                menu
+                            }),
+                    )
+                    .child(
+                        icon_button("add-tab", IconName::Plus, text::OPEN_REPO).on_click(
+                            cx.listener(|this, _, window, cx| this.prompt_open(window, cx)),
+                        ),
+                    ),
+            )
     }
 
     fn render_welcome(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1319,6 +1468,44 @@ fn drop_marker() -> Div {
         .w(px(3.))
         .rounded_full()
         .bg(hex(Palette::ACCENT))
+}
+
+/// タブ列のスクロールバーの寸法。はみ出していなければ None。
+struct TabScrollbar {
+    /// 列の左端（窓の座標）
+    left: Pixels,
+    /// 今のずらし量（0 から -max）
+    offset: Pixels,
+    max: Pixels,
+    thumb_x: Pixels,
+    thumb_w: Pixels,
+    /// つまみを 1 px 動かしたときの、列のずらし量
+    ratio: f32,
+}
+
+fn tab_scrollbar(scroll: &ScrollHandle) -> Option<TabScrollbar> {
+    let max = scroll.max_offset().x;
+    let bounds = scroll.bounds();
+    let view = bounds.size.width;
+    if max <= px(0.5) || view <= px(0.) {
+        return None;
+    }
+    let offset = scroll.offset().x.clamp(-max, px(0.));
+    let thumb_w = (view * (view / (view + max))).max(px(32.)).min(view);
+    let track = view - thumb_w;
+    let thumb_x = if track > px(0.) {
+        track * (-offset / max)
+    } else {
+        px(0.)
+    };
+    Some(TabScrollbar {
+        left: bounds.origin.x,
+        offset,
+        max,
+        thumb_x,
+        thumb_w,
+        ratio: if track > px(0.) { max / track } else { 0. },
+    })
 }
 
 #[cfg(test)]
