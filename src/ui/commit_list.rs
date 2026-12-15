@@ -941,7 +941,7 @@ fn paint_connector(window: &mut Window, bounds: Bounds<Pixels>, right: Pixels, c
     ));
 }
 
-/// 1 本の線を描く。縦の線はまっすぐ、レーンをまたぐ線は角を丸めた曲線にする。
+/// 1 本の線を描く。縦の線はまっすぐ、レーンをまたぐ線は角を 1/4 円で丸めた線にする。
 #[allow(clippy::too_many_arguments)]
 fn paint_segment(
     window: &mut Window,
@@ -966,16 +966,38 @@ fn paint_segment(
         }
         return;
     }
-    let mut b = PathBuilder::stroke(px(2.5));
+    // 線幅はラベルからの横線（paint_connector）とそろえる
+    let mut b = PathBuilder::stroke(px(2.));
     b.move_to(point(x1, y1));
     if x1 == x2 {
         b.line_to(point(x2, y2));
-    } else if upper {
-        // 上から来て丸へ: 縦に下りてから横に曲がる
-        b.cubic_bezier_to(point(x2, y2), point(x1, y2), point(x1, y2));
     } else {
-        // 丸から出て下へ: 横に出てから縦に曲がる
-        b.cubic_bezier_to(point(x2, y2), point(x2, y1), point(x2, y1));
+        // 角は 1/4 円で丸める。半径は横と縦の短いほう（半行に収まる大きさ）にし、
+        // 残りはまっすぐな線でつなぐ。制御点を角に重ねると曲がりが急に見えるため、
+        // 円弧に近づける定数 K で角から離して置く。
+        const K: f32 = 0.552_284_8;
+        let dx = x2 - x1;
+        let dir = if dx > px(0.) { 1.0 } else { -1.0 };
+        let r = dx.abs().min(y2 - y1);
+        let k = r * K;
+        if upper {
+            // 上から来て丸へ: 縦に下りてから横に曲がる
+            b.line_to(point(x1, y2 - r));
+            b.cubic_bezier_to(
+                point(x1 + r * dir, y2),
+                point(x1, y2 - r + k),
+                point(x1 + (r - k) * dir, y2),
+            );
+        } else {
+            // 丸から出て下へ: 横に出てから縦に曲がる
+            b.line_to(point(x2 - r * dir, y1));
+            b.cubic_bezier_to(
+                point(x2, y1 + r),
+                point(x2 - (r - k) * dir, y1),
+                point(x2, y1 + k),
+            );
+        }
+        b.line_to(point(x2, y2));
     }
     if let Ok(p) = b.build() {
         window.paint_path(p, lane_color(color));
