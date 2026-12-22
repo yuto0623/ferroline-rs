@@ -1,25 +1,48 @@
-//! Ferroline の配色（仕様書 4.1）。Windows 11 の標準アプリになじむ明るい配色。
+//! Ferroline の配色（仕様書 4.1）。明るい画面と暗い画面の 2 組を持つ。
 //!
-//! うすい灰色の地に白い面（カード）を置き、差し色は Windows の青にする。
+//! 灰色の地に、それより明るい面（カード）を置き、差し色は青にする。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::*;
 
-/// 16 進の色を Hsla にする。
-pub fn hex(c: u32) -> Hsla {
-    rgb(c).into()
+/// 明るい画面と暗い画面の色の組。どちらを使うかは、描くときに [`is_dark`] で決まる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tone {
+    pub light: u32,
+    pub dark: u32,
 }
 
-pub fn hexa(c: u32, alpha: f32) -> Hsla {
-    let mut h: Hsla = rgb(c).into();
+const fn tone(light: u32, dark: u32) -> Tone {
+    Tone { light, dark }
+}
+
+impl Tone {
+    fn now(self) -> u32 {
+        if is_dark() { self.dark } else { self.light }
+    }
+}
+
+/// いまの明るさに合う色を Hsla にする。
+pub fn hex(c: Tone) -> Hsla {
+    rgb(c.now()).into()
+}
+
+pub fn hexa(c: Tone, alpha: f32) -> Hsla {
+    let mut h = hex(c);
     h.a = alpha;
     h
 }
 
-#[allow(dead_code)]
-pub fn rgba_hex(c: u32) -> Rgba {
-    rgba(c)
+static DARK: AtomicBool = AtomicBool::new(false);
+
+/// 暗い画面にするかどうかを切り替える（`apply_theme` から呼ぶ）。
+pub fn set_dark(on: bool) {
+    DARK.store(on, Ordering::Relaxed);
+}
+
+pub fn is_dark() -> bool {
+    DARK.load(Ordering::Relaxed)
 }
 
 /// 画面全体の色。
@@ -27,61 +50,74 @@ pub struct Palette;
 
 impl Palette {
     /// 中心の面（一覧・詳細・差分のカード）
-    pub const BG: u32 = 0xffffff;
+    pub const BG: Tone = tone(0xffffff, 0x25272b);
     /// 浮かぶ面（ダイアログ・ポップアップ）
-    pub const PANEL: u32 = 0xffffff;
+    pub const PANEL: Tone = tone(0xffffff, 0x33363c);
     /// カードの後ろの地。タブ列とサイドバーもこの上に置く
-    pub const BASE: u32 = 0xeef1f5;
+    pub const BASE: Tone = tone(0xeef1f5, 0x191b1e);
     /// ツールバーと、選んでいるタブ
-    pub const CHROME: u32 = 0xf9fafb;
+    pub const CHROME: Tone = tone(0xf9fafb, 0x212327);
     /// 白い面の中で一段沈ませる所（差分の区切り・ダイアログの中の枠）
-    pub const SUBTLE: u32 = 0xf3f5f8;
+    pub const SUBTLE: Tone = tone(0xf3f5f8, 0x2e3136);
     /// 浮き上がった部品・選んだ行
-    pub const RAISED: u32 = 0xe9edf2;
-    pub const BORDER: u32 = 0xdfe3e8;
+    pub const RAISED: Tone = tone(0xe9edf2, 0x363a40);
+    pub const BORDER: Tone = tone(0xdfe3e8, 0x3b3f45);
+    /// メニューなど浮かぶ面の枠（暗い画面で使う）
+    pub const FLOAT_BORDER: Tone = tone(0xdfe3e8, 0x565c66);
     /// 入力欄とチェックボックスの枠。押せる所だと分かるように BORDER より濃くする。
-    pub const INPUT_BORDER: u32 = 0x868d96;
+    pub const INPUT_BORDER: Tone = tone(0x868d96, 0x878d96);
     /// コミットの丸の内側
-    pub const NODE: u32 = 0xffffff;
-    pub const TEXT: u32 = 0x1b1b1b;
-    pub const TEXT_DIM: u32 = 0x555555;
-    pub const TEXT_FAINT: u32 = 0x636363;
+    pub const NODE: Tone = tone(0xffffff, 0x25272b);
+    pub const TEXT: Tone = tone(0x1b1b1b, 0xe8e8ea);
+    pub const TEXT_DIM: Tone = tone(0x555555, 0xc3c6cc);
+    pub const TEXT_FAINT: Tone = tone(0x636363, 0xa1a5ac);
     /// 差し色（Windows の青）。選択・チェックアウト中・主なボタンに使う
-    pub const ACCENT: u32 = 0x005fb8;
-    pub const ACCENT_HOVER: u32 = 0x1a6fc0;
-    pub const ACCENT_ACTIVE: u32 = 0x0a5299;
-    pub const DANGER: u32 = 0xb3261e;
-    pub const WARNING: u32 = 0x8a5300;
-    pub const ADDED: u32 = 0x0f6b2f;
-    pub const REMOVED: u32 = 0xb3261e;
-    pub const ADDED_BG: u32 = 0xe4f4e8;
-    pub const REMOVED_BG: u32 = 0xfde9e7;
-    pub const ADDED_WORD: u32 = 0xb4e0c0;
-    pub const REMOVED_WORD: u32 = 0xf6c4bf;
+    pub const ACCENT: Tone = tone(0x005fb8, 0x6cb4f2);
+    pub const ACCENT_HOVER: Tone = tone(0x1a6fc0, 0x85c2f6);
+    pub const ACCENT_ACTIVE: Tone = tone(0x0a5299, 0x58a2e2);
+    pub const DANGER: Tone = tone(0xb3261e, 0xf5968c);
+    pub const WARNING: Tone = tone(0x8a5300, 0xdfae66);
+    pub const ADDED: Tone = tone(0x0f6b2f, 0x86d49d);
+    pub const REMOVED: Tone = tone(0xb3261e, 0xf5968c);
+    pub const ADDED_BG: Tone = tone(0xe4f4e8, 0x20392a);
+    pub const REMOVED_BG: Tone = tone(0xfde9e7, 0x472a2c);
+    pub const ADDED_WORD: Tone = tone(0xb4e0c0, 0x2f6142);
+    pub const REMOVED_WORD: Tone = tone(0xf6c4bf, 0x7a3d3d);
+    /// 差し色・危険色で塗ったボタンの上の文字
+    pub const ON_ACCENT: Tone = tone(0xffffff, 0x10202e);
+    pub const ON_DANGER: Tone = tone(0xffffff, 0x2b1110);
+    /// 並べ方の切り替えで、選んでいる側の面
+    pub const TOGGLE_ON: Tone = tone(0xffffff, 0x454a52);
+    /// ウィンドウの閉じるボタンに乗せたときの赤と、その上の印（明暗で同じ）
+    pub const CLOSE: Tone = tone(0xc42b1c, 0xc42b1c);
+    pub const ON_CLOSE: Tone = tone(0xffffff, 0xffffff);
     /// 名前変更・コピーの印
-    pub const RENAMED: u32 = 0x005fb8;
+    pub const RENAMED: Tone = tone(0x005fb8, 0x7db6e8);
 }
 
-/// マウスを乗せたときなど、下の色を少しだけ暗くする重ね色。
+/// マウスを乗せたときなど、下の色を少しだけ変える重ね色。
+/// 明るい画面では黒、暗い画面では白を重ねる（暗い面では差が見えにくいので濃くする）。
 pub fn shade(alpha: f32) -> Hsla {
-    hexa(0x000000, alpha)
+    let mut h = if is_dark() { white() } else { black() };
+    h.a = if is_dark() { alpha * 1.5 } else { alpha };
+    h
 }
 
 /// レーンの色（Ferroline 独自）。順に使い、足りなければ繰り返す。
 ///
-/// 白い面の上で丸の中の頭文字まで読めるよう、色味はそのままで、白との
-/// コントラストが 4.5:1 を超える濃さにしている。
-pub const LANE_COLORS: [u32; 10] = [
-    0x3c8078, // 青緑
-    0xaa6230, // 橙
-    0x7267ca, // 菫
-    0x85742c, // 黄土
-    0xc34a71, // 薔薇
-    0x3479b6, // 空
-    0x57803f, // 若草
-    0x9f5aae, // 藤
-    0xa0692c, // 杏
-    0x3a7e7e, // 水
+/// どちらの面の上でも丸の中の頭文字まで読めるよう、面とのコントラストを 4.5:1 以上にする。
+/// 暗い画面の色がもとの色で、明るい画面では色味を保って濃くしている。
+pub const LANE_COLORS: [Tone; 10] = [
+    tone(0x3c8078, 0x4fa89e), // 青緑
+    tone(0xaa6230, 0xd08a5a), // 橙
+    tone(0x7267ca, 0x9188d6), // 菫
+    tone(0x85742c, 0xc9b45a), // 黄土
+    tone(0xc34a71, 0xcf6f8e), // 薔薇
+    tone(0x3479b6, 0x6aa2d4), // 空
+    tone(0x57803f, 0x86b56a), // 若草
+    tone(0x9f5aae, 0xb987c4), // 藤
+    tone(0xa0692c, 0xd6a36a), // 杏
+    tone(0x3a7e7e, 0x6cbcbc), // 水
 ];
 
 pub fn lane_color(index: usize) -> Hsla {
@@ -163,7 +199,7 @@ pub fn card() -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{LANE_COLORS, Palette};
+    use super::{LANE_COLORS, Palette, Tone};
 
     fn luminance(c: u32) -> f32 {
         let f = |shift: u32| {
@@ -184,22 +220,55 @@ mod tests {
 
     #[test]
     fn text_is_readable_on_every_surface() {
-        let surfaces = [
-            Palette::BG,
-            Palette::BASE,
-            Palette::CHROME,
-            Palette::SUBTLE,
-            Palette::RAISED,
-            Palette::ADDED_BG,
-            Palette::REMOVED_BG,
-        ];
-        for text in [Palette::TEXT, Palette::TEXT_DIM, Palette::TEXT_FAINT] {
-            for s in surfaces {
-                assert!(contrast(text, s) >= 4.5, "{text:06x} on {s:06x}");
+        fn check(pick: fn(Tone) -> u32) {
+            let ok = |text: Tone, on: Tone| {
+                let (t, s) = (pick(text), pick(on));
+                assert!(contrast(t, s) >= 4.5, "{t:06x} on {s:06x}");
+            };
+            let surfaces = [
+                Palette::BG,
+                Palette::PANEL,
+                Palette::BASE,
+                Palette::CHROME,
+                Palette::SUBTLE,
+                Palette::RAISED,
+                Palette::ADDED_BG,
+                Palette::REMOVED_BG,
+            ];
+            for text in [Palette::TEXT, Palette::TEXT_DIM, Palette::TEXT_FAINT] {
+                for s in surfaces {
+                    ok(text, s);
+                }
+            }
+            for text in [
+                Palette::ACCENT,
+                Palette::DANGER,
+                Palette::WARNING,
+                Palette::ADDED,
+                Palette::REMOVED,
+                Palette::RENAMED,
+            ] {
+                ok(text, Palette::BG);
+                ok(text, Palette::PANEL);
+            }
+            ok(Palette::ADDED, Palette::ADDED_BG);
+            ok(Palette::REMOVED, Palette::REMOVED_BG);
+            ok(Palette::TEXT, Palette::ADDED_WORD);
+            ok(Palette::TEXT, Palette::REMOVED_WORD);
+            ok(Palette::TEXT, Palette::TOGGLE_ON);
+            for fill in [
+                Palette::ACCENT,
+                Palette::ACCENT_HOVER,
+                Palette::ACCENT_ACTIVE,
+            ] {
+                ok(Palette::ON_ACCENT, fill);
+            }
+            ok(Palette::ON_DANGER, Palette::DANGER);
+            for c in LANE_COLORS {
+                ok(c, Palette::NODE);
             }
         }
-        for c in LANE_COLORS {
-            assert!(contrast(c, Palette::NODE) >= 4.5, "{c:06x}");
-        }
+        check(|t| t.light);
+        check(|t| t.dark);
     }
 }

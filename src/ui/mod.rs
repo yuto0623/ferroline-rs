@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use gpui_kit::assets::{Assets, icon_assets};
 use gpui_kit::*;
 
-use crate::settings::Settings;
+use crate::settings::{AppearanceSettings, Settings, ThemeSetting};
 use crate::text;
 
 /// アプリ全体で共有する設定。
@@ -72,12 +72,20 @@ impl AssetSource for AppAssets {
     }
 }
 
-/// 明るいテーマを当てる。すりガラスのときは、ウィンドウ全体の土台を透明にする
+/// 設定に合う明るさのテーマを当てる。すりガラスのときは、ウィンドウ全体の土台を透明にする
 /// （gpui-component は土台をテーマの背景色で不透明に塗るため）。
-pub fn apply_theme(translucent: bool, cx: &mut App) {
+pub fn apply_theme(appearance: &AppearanceSettings, cx: &mut App) {
+    let translucent = appearance.translucent;
+    let dark = wants_dark(appearance.theme, os_appearance(cx));
+    theme::set_dark(dark);
     use gpui_kit::component::{Theme, ThemeMode};
-    use theme::{Palette, hex};
-    Theme::change(ThemeMode::Light, None, cx);
+    use theme::{Palette, hex, hexa};
+    let mode = if dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+    Theme::change(mode, None, cx);
     // 主なボタン・チェックボックス・入力欄の枠を、差し色にそろえる
     Theme::update(cx, |t| {
         let accent = hex(Palette::ACCENT);
@@ -88,27 +96,76 @@ pub fn apply_theme(translucent: bool, cx: &mut App) {
         t.button_primary = accent;
         t.button_primary_hover = hover;
         t.button_primary_active = active;
-        t.button_primary_foreground = hex(0xffffff);
-        t.primary_foreground = hex(0xffffff);
+        t.button_primary_foreground = hex(Palette::ON_ACCENT);
+        t.primary_foreground = hex(Palette::ON_ACCENT);
         let danger = hex(Palette::DANGER);
         t.danger = danger;
         t.danger_hover = danger.opacity(0.9);
         t.danger_active = danger;
-        t.danger_foreground = hex(0xffffff);
+        t.danger_foreground = hex(Palette::ON_DANGER);
         t.button_danger = danger;
         t.button_danger_hover = danger.opacity(0.9);
         t.button_danger_active = danger;
-        t.button_danger_foreground = hex(0xffffff);
+        t.button_danger_foreground = hex(Palette::ON_DANGER);
         t.ring = accent;
         t.input = hex(Palette::INPUT_BORDER);
         t.foreground = hex(Palette::TEXT);
         t.muted_foreground = hex(Palette::TEXT_DIM);
         t.radius = px(4.);
+        if dark {
+            // 部品の暗い配色はほぼ黒なので、メニュー・ツールチップ・ボタンなどを Ferroline の面の色にする
+            t.background = hex(Palette::BG);
+            // 浮かぶ面の枠。後ろのカードと見分けられるよう、カードの枠より明るくする
+            t.border = hex(Palette::FLOAT_BORDER);
+            t.popover = hex(Palette::PANEL);
+            t.popover_foreground = hex(Palette::TEXT);
+            t.accent = hex(Palette::TOGGLE_ON);
+            t.accent_foreground = hex(Palette::TEXT);
+            t.muted = hex(Palette::SUBTLE);
+            t.secondary = hex(Palette::SUBTLE);
+            t.secondary_hover = hex(Palette::TOGGLE_ON);
+            t.secondary_active = hex(Palette::TOGGLE_ON);
+            t.secondary_foreground = hex(Palette::TEXT);
+            t.caret = hex(Palette::TEXT);
+            t.selection = hexa(Palette::ACCENT, 0.35);
+        }
     });
     theme::set_translucent(translucent);
     if translucent {
         Theme::global_mut(cx).tokens.background = transparent_black().into();
     }
+}
+
+fn wants_dark(setting: ThemeSetting, os: WindowAppearance) -> bool {
+    match setting {
+        ThemeSetting::Light => false,
+        ThemeSetting::Dark => true,
+        ThemeSetting::System => {
+            matches!(os, WindowAppearance::Dark | WindowAppearance::VibrantDark)
+        }
+    }
+}
+
+/// OS の明るさ。デバッグビルドでは `FERROLINE_DEBUG_OS_THEME`（`light` / `dark`）で置き換えられる。
+fn os_appearance(cx: &App) -> WindowAppearance {
+    if cfg!(debug_assertions) {
+        match std::env::var("FERROLINE_DEBUG_OS_THEME").as_deref() {
+            Ok("light") => return WindowAppearance::Light,
+            Ok("dark") => return WindowAppearance::Dark,
+            _ => {}
+        }
+    }
+    cx.window_appearance()
+}
+
+/// macOS では、OS が描く窓の枠もアプリの明るさに合わせる（ほかの OS では何もしない）。
+/// 「OS に合わせる」では上書きを外し、OS の設定が変わったことを受け取れるようにする。
+pub fn follow_os_appearance(appearance: &AppearanceSettings, cx: &App) {
+    cx.set_window_appearance(match appearance.theme {
+        ThemeSetting::System => None,
+        ThemeSetting::Light => Some(WindowAppearance::Light),
+        ThemeSetting::Dark => Some(WindowAppearance::Dark),
+    });
 }
 
 /// すりガラスにするときは、後ろをぼかして透かす（Windows のアクリル）。
@@ -126,7 +183,8 @@ pub fn run() {
         gpui_kit::init(cx);
         let settings = Settings::load();
         let translucent = settings.appearance.translucent;
-        apply_theme(translucent, cx);
+        follow_os_appearance(&settings.appearance, cx);
+        apply_theme(&settings.appearance, cx);
         cx.set_global(SettingsGlobal(settings));
         avatars::AvatarStore::init(cx);
         app::bind_keys(cx);
@@ -166,4 +224,19 @@ pub fn run() {
         .detach();
         cx.activate(true);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ThemeSetting, WindowAppearance, wants_dark};
+
+    #[test]
+    fn theme_setting_decides_brightness() {
+        use WindowAppearance::{Dark, Light, VibrantDark};
+        assert!(wants_dark(ThemeSetting::System, Dark));
+        assert!(wants_dark(ThemeSetting::System, VibrantDark));
+        assert!(!wants_dark(ThemeSetting::System, Light));
+        assert!(wants_dark(ThemeSetting::Dark, Light));
+        assert!(!wants_dark(ThemeSetting::Light, Dark));
+    }
 }

@@ -46,6 +46,7 @@ cargo run --release
 - `.git` と作業ツリーの変更を監視して自動で読み直す
 - リポジトリごとのコミット作者の設定、GitHub のプルリクエスト作成ページを開く
 - 作者のアイコンを GitHub から取得（設定でオンにしたときだけ）
+- 明るい画面と暗い画面を切り替える（設定の「画面の明るさ」。初めは OS の設定に合わせ、起動中に OS の設定が変われば付いていく）
 - ウィンドウを半透明のすりガラスにする（設定で切り替え。透けるのはタブの列・サイドバーなどの下地だけで、一覧・詳細・差分・ダイアログは透かさない）
 
 すべての git 操作は実行前に確認ダイアログを出し、失敗したときは git のエラー文をそのまま表示します。
@@ -80,11 +81,11 @@ cargo run --release
   "diff": { "layout": "sideBySide", "panelLayout": "inline" },
   "files": { "view": "list" },
   "avatars": { "enabled": false },
-  "appearance": { "translucent": true }
+  "appearance": { "translucent": true, "theme": "system" }
 }
 ```
 
-`diff.layout` は差分を一覧の下に出すとき、`diff.panelLayout` は右パネルの下に出すときの並べ方です。書いていない項目は初期値になります。
+`diff.layout` は差分を一覧の下に出すとき、`diff.panelLayout` は右パネルの下に出すときの並べ方です。`appearance.theme` は `system`（OS に合わせる）/ `light` / `dark` です。書いていない項目は初期値になります。
 
 前回開いていたタブなどは `%APPDATA%\Ferroline\state.json` に保存されます。
 
@@ -114,6 +115,7 @@ cargo run --release --example bench -- <リポジトリ>  # 読み込みとグ�
 |---|---|
 | `FERROLINE_CONFIG_DIR` | 設定の保存先を変える |
 | `FERROLINE_DEBUG_OPEN` | 開くリポジトリ（`;` 区切り）。指定すると前回のタブは開かず、状態も保存しない |
+| `FERROLINE_DEBUG_OS_THEME` | OS の明るさの代わりに使う値（`light` / `dark`）。「OS に合わせる」の確認に使う |
 | `FERROLINE_DEBUG_SELECT` | 選ぶ行の番号 |
 | `FERROLINE_DEBUG_COMPARE` | `FERROLINE_DEBUG_SELECT` の行からこの番号の行までを選び、両端を比べる |
 | `FERROLINE_DEBUG_FILE` | 開く変更ファイルの番号（コンフリクト → 未ステージ → ステージ済みの順） |

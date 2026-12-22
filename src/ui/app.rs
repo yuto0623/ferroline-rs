@@ -12,10 +12,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::git::Repo;
-use crate::settings::{AppState, CommitOrder, DateFormat};
+use crate::settings::{AppState, CommitOrder, DateFormat, ThemeSetting};
 use crate::text;
 use crate::ui::SettingsGlobal;
-use crate::ui::dialogs::{self, Confirm, Field, Opt, icon_button};
+use crate::ui::dialogs::{self, Choice, Confirm, Field, Opt, icon_button};
 use crate::ui::repo_view::{RepoView, RepoViewEvent};
 use crate::ui::theme::{Palette, chrome, hex, hexa, root_bg, shade, ui_font};
 
@@ -121,6 +121,14 @@ pub struct FerrolineApp {
 impl FerrolineApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(text::SEARCH_PLACEHOLDER));
+        // 起動中に OS の明るさが変わったら、「OS に合わせる」のときだけ付いていく
+        let theme_sub = cx.observe_window_appearance(window, |_, _, cx| {
+            let appearance = cx.global::<SettingsGlobal>().0.appearance.clone();
+            if appearance.theme == ThemeSetting::System {
+                crate::ui::apply_theme(&appearance, cx);
+                cx.refresh_windows();
+            }
+        });
         let sub = cx.subscribe_in(
             &search,
             window,
@@ -153,7 +161,7 @@ impl FerrolineApp {
             state,
             search,
             focus: cx.focus_handle(),
-            _subscriptions: vec![sub],
+            _subscriptions: vec![sub, theme_sub],
         };
 
         // 起動時に開くもの: 確認用の環境変数 → 前回のタブ
@@ -457,6 +465,20 @@ impl FerrolineApp {
         let translucent = Opt::new(text::SETTING_TRANSLUCENT, s.appearance.translucent);
         let avatars = Opt::new(text::SETTING_AVATARS, s.avatars.enabled);
         let tr = translucent.clone();
+        const THEMES: [ThemeSetting; 3] = [
+            ThemeSetting::System,
+            ThemeSetting::Light,
+            ThemeSetting::Dark,
+        ];
+        let theme = Choice::row(
+            text::SETTING_THEME,
+            vec![text::THEME_SYSTEM, text::THEME_LIGHT, text::THEME_DARK],
+            THEMES
+                .iter()
+                .position(|t| *t == s.appearance.theme)
+                .unwrap_or(0),
+        );
+        let th = theme.clone();
         let (rh, pg, rel, dord, rem, av) = (
             row_h.clone(),
             page.clone(),
@@ -470,6 +492,7 @@ impl FerrolineApp {
             .target(crate::settings::Settings::path().display().to_string())
             .field(row_h)
             .field(page)
+            .choice(theme)
             .option(relative)
             .option(date_order)
             .option(remotes)
@@ -499,8 +522,11 @@ impl FerrolineApp {
                 g.0.graph.show_remote_branches = rem.get();
                 g.0.avatars.enabled = av.get();
                 g.0.appearance.translucent = tr.get();
+                g.0.appearance.theme = THEMES[th.get()];
+                let appearance = g.0.appearance.clone();
                 let _ = g.0.save();
-                crate::ui::apply_theme(tr.get(), cx);
+                crate::ui::follow_os_appearance(&appearance, cx);
+                crate::ui::apply_theme(&appearance, cx);
                 window.set_background_appearance(crate::ui::background_appearance(tr.get()));
                 window.refresh();
                 for t in &tabs {
@@ -652,7 +678,7 @@ fn window_controls(window: &Window) -> impl IntoElement {
             .h_full()
             .text_color(hex(Palette::TEXT_DIM))
             .when(close, |d| {
-                d.hover(|s| s.bg(hex(0xc42b1c)).text_color(hex(0xffffff)))
+                d.hover(|s| s.bg(hex(Palette::CLOSE)).text_color(hex(Palette::ON_CLOSE)))
             })
             .when(!close, |d| {
                 d.hover(|s| s.bg(shade(0.06)).text_color(hex(Palette::TEXT)))
@@ -1466,7 +1492,7 @@ fn count_badge(n: u32) -> Div {
         .px(px(6.))
         .rounded_full()
         .bg(hex(Palette::ACCENT))
-        .text_color(hex(0xffffff))
+        .text_color(hex(Palette::ON_ACCENT))
         .text_size(px(11.))
         .line_height(px(16.))
         .child(n.to_string())

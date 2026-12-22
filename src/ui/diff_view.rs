@@ -16,7 +16,7 @@ use crate::text;
 use crate::ui::SettingsGlobal;
 use crate::ui::dialogs::{MONO, icon_button};
 use crate::ui::repo_view::RepoView;
-use crate::ui::theme::{Palette, bg, hex, hexa, shade, ui_font};
+use crate::ui::theme::{Palette, hex, shade, ui_font};
 
 /// 表示する 1 行。
 #[derive(Clone)]
@@ -327,7 +327,10 @@ fn layout_button(
         .ghost()
         .selected(on)
         .toggled(on)
-        .when(on, |b| b.bg(bg()).font_weight(FontWeight::SEMIBOLD))
+        .when(on, |b| {
+            b.bg(hex(Palette::TOGGLE_ON))
+                .font_weight(FontWeight::SEMIBOLD)
+        })
         .on_click(move |_, _, cx| set_layout(this, on_right, cx))
 }
 
@@ -426,7 +429,7 @@ fn line_bg(kind: DiffLineKind) -> Hsla {
     match kind {
         DiffLineKind::Added => hex(Palette::ADDED_BG),
         DiffLineKind::Removed => hex(Palette::REMOVED_BG),
-        _ => hexa(0, 0.0),
+        _ => transparent_black(),
     }
 }
 

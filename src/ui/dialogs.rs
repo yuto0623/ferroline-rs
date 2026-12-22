@@ -119,6 +119,8 @@ impl Field {
 /// 選択肢から 1 つ選ぶ（ラジオボタン相当）。
 #[derive(Clone)]
 pub struct Choice {
+    /// 見出し。あるときは選択肢を横に並べる
+    pub title: Option<&'static str>,
     pub labels: Vec<&'static str>,
     pub selected: Rc<Cell<usize>>,
 }
@@ -126,8 +128,16 @@ pub struct Choice {
 impl Choice {
     pub fn new(labels: Vec<&'static str>, initial: usize) -> Choice {
         Choice {
+            title: None,
             labels,
             selected: Rc::new(Cell::new(initial)),
+        }
+    }
+    /// 見出しを付けて横に並べる。
+    pub fn row(title: &'static str, labels: Vec<&'static str>, initial: usize) -> Choice {
+        Choice {
+            title: Some(title),
+            ..Choice::new(labels, initial)
         }
     }
     pub fn get(&self) -> usize {
@@ -250,7 +260,9 @@ impl Confirm {
                 );
             }
             if let Some(c) = &this.choice {
-                let mut col = v_flex_gap().gap_1();
+                let mut col = v_flex_gap()
+                    .gap_1()
+                    .when(c.title.is_some(), |d| d.flex_row());
                 for (i, label) in c.labels.iter().enumerate() {
                     let sel = c.selected.clone();
                     let on = sel.get() == i;
@@ -286,7 +298,18 @@ impl Confirm {
                             .child(div().text_sm().child(*label)),
                     );
                 }
-                body = body.child(col);
+                body = body.child(match c.title {
+                    None => col,
+                    Some(title) => v_flex_gap()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(hex(Palette::TEXT_DIM))
+                                .child(title),
+                        )
+                        .child(col),
+                });
             }
             for (i, o) in this.options.iter().enumerate() {
                 let v = o.value.clone();

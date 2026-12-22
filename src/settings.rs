@@ -38,11 +38,26 @@ pub struct Settings {
 pub struct AppearanceSettings {
     /// ウィンドウを半透明のすりガラスにする
     pub translucent: bool,
+    /// 画面の明るさ
+    pub theme: ThemeSetting,
+}
+
+/// 画面の明るさ。初期値は OS の設定に合わせる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ThemeSetting {
+    #[default]
+    System,
+    Light,
+    Dark,
 }
 
 impl Default for AppearanceSettings {
     fn default() -> Self {
-        AppearanceSettings { translucent: true }
+        AppearanceSettings {
+            translucent: true,
+            theme: ThemeSetting::System,
+        }
     }
 }
 
@@ -620,6 +635,11 @@ mod tests {
         assert_eq!(s.diff.layout, DiffLayout::SideBySide);
         assert_eq!(s.diff.panel_layout.0, DiffLayout::Inline);
         assert!(s.avatars.enabled && s.appearance.translucent);
+        // 明るさの設定がない前の版のファイルは、OS に合わせる
+        assert_eq!(s.appearance.theme, ThemeSetting::System);
+        let s: Settings = serde_json::from_str(r#"{"appearance":{"theme":"dark"}}"#).unwrap();
+        assert_eq!(s.appearance.theme, ThemeSetting::Dark);
+        assert!(s.appearance.translucent);
 
         let read = |s: &str| serde_json::from_str::<AppState>(s).unwrap();
         // 差分が入らない狭い幅は引き継がず、広げてあった幅は引き継ぐ

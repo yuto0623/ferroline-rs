@@ -292,7 +292,7 @@ impl RepoView {
             .border_color(if selected {
                 lane_color(color)
             } else {
-                hexa(0, 0.0)
+                transparent_black()
             })
             .child(
                 div()

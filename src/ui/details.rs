@@ -19,7 +19,7 @@ use crate::ui::SettingsGlobal;
 use crate::ui::dialogs::{MONO, icon_button};
 use crate::ui::menus;
 use crate::ui::repo_view::{OpenFile, RepoView, Selection};
-use crate::ui::theme::{Palette, hex, hexa, shade};
+use crate::ui::theme::{Palette, Tone, hex, hexa, shade};
 
 /// ツリー表示の 1 行。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,7 +85,7 @@ pub fn build_tree(paths: &[&str], collapsed: &HashSet<String>) -> Vec<TreeRow> {
     out
 }
 
-fn kind_color(kind: ChangeKind) -> u32 {
+fn kind_color(kind: ChangeKind) -> Tone {
     match kind {
         ChangeKind::Added | ChangeKind::Untracked => Palette::ADDED,
         ChangeKind::Deleted => Palette::DANGER,

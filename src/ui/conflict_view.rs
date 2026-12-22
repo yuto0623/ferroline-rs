@@ -457,7 +457,7 @@ fn half(line: Option<&(usize, SharedString)>, used: Option<bool>) -> Div {
     let (background, color, strike) = match used {
         None => (hexa(Palette::WARNING, 0.06), hex(Palette::TEXT), false),
         Some(true) => (hex(Palette::ADDED_BG), hex(Palette::TEXT), false),
-        Some(false) => (hexa(0, 0.0), hex(Palette::TEXT_FAINT), true),
+        Some(false) => (transparent_black(), hex(Palette::TEXT_FAINT), true),
     };
     base.bg(background)
         .child(line_no(Some(*no)))
