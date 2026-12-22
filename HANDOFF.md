@@ -46,9 +46,9 @@ src/
   watch.rs        .git と作業ツリーの監視（notify）
   avatar.rs       GitHub からの作者アイコン取得（設定でオンのときだけ）
   ui/
-    app.rs        ウィンドウ全体: ツールバー（処理中の札もここ）、タブ、キー操作、確認用フック
+    app.rs        ウィンドウ全体: タブ（ウィンドウの最上段）、ツールバー（処理中の札もここ）、キー操作、確認用フック
     repo_view.rs  タブ 1 つ分の状態と読み込み・run_op（git 操作の実行）
-    layout.rs     サイドバー｜一覧＋差分｜右パネルの配置と、境目のドラッグ
+    layout.rs     サイドバー｜一覧｜右パネル（詳細＋差分）の配置と、境目のドラッグ。差分を右と一覧の下のどちらに出すかもここ（`Sizes`）
     commit_list.rs コミット一覧（見出し・列幅・列の表示・ラベル・グラフ）
     details.rs    右パネル（コミット詳細／ステージング／コンフリクトの区分）
     diff_view.rs  差分ビュー
@@ -106,7 +106,7 @@ Start-Process $dst -WorkingDirectory (Split-Path $dst)
 |---|---|
 | `FERROLINE_CONFIG_DIR` | 設定の保存先（**普段の設定を汚さないよう必ず一時フォルダにする**） |
 | `FERROLINE_DEBUG_OPEN` | 開くリポジトリ（`;` 区切り）。前回のタブは開かず、状態も保存しない |
-| `FERROLINE_DEBUG_SELECT` / `_FILE` / `_SEARCH` / `_DIALOG` | 行・ファイル・検索・ダイアログ |
+| `FERROLINE_DEBUG_SELECT` / `_COMPARE` / `_FILE` / `_SEARCH` / `_DIALOG` | 行・比較の相手の行・ファイル・検索・ダイアログ |
 | `FERROLINE_DEBUG_PICKS` | 解決画面の選び方（`o,t,ot,to,-`） |
 | `FERROLINE_DEBUG_BUSY` | 処理中の札だけ出す |
 
@@ -123,6 +123,7 @@ Start-Process $dst -WorkingDirectory (Split-Path $dst)
 
 | コミット | 内容 | 決めたこと・理由 |
 |---|---|---|
+| 2026-12-22 | 画面を Windows 11 になじむ明るい見た目に変えた | 6 案から F を利用者が選んだ（「グラフのデザインだけあまり変えないで」）。**グラフの描き方は変えない**。明るい配色だけで、暗い配色への切り替えはない。差分は右パネルの下（`diff.panelLayout`）、狭いときは一覧の下（`diff.layout`） |
 | `f8be795` | 見出しの右クリックで列を出す・隠す | 案 A〜D から A を利用者が選んだ。メッセージ列は常に出す。`commitList.shown` に保存 |
 | `421b872` | 列の境目のドラッグを直した | 2 列の間の境目は**両隣で幅をやりとり**する。メッセージ列と接する境目はその列だけ変える（`settings::Boundary`） |
 | `72564e7` | 列の幅をドラッグで変える | `commitList.columns` に保存。ダブルクリックで初期の幅 |
@@ -146,6 +147,9 @@ Start-Process $dst -WorkingDirectory (Split-Path $dst)
 
 ## 9. はまりどころ
 
+- `overflow_hidden` は四角くしか切り抜かない。角の丸いカード（`theme::card()`）は、中身が角にかからないよう下に余白を取っている
+- `Button::toggled` は読み上げ用で見た目が変わらない。選択中の見た目には `.selected()` も付ける
+- `use gpui_kit::*` は `test` マクロも持ち込む。テストのモジュールで `use super::*` とすると `#[test]` がコンパイルできなくなるので、使うものだけ読み込む
 - **gpui-component のダイアログ**は `tokens.background` で塗る → すりガラスで透ける（7 章）。`Dialog` は `.bg()` を後から上書きできる
 - `flex_shrink()` は引数を取る（`flex_shrink(1.)`）。ツールチップ・ドラッグには `.id(...)` が要る
 - Git Bash のヒアドキュメントで Python を流すと、`'\0'` `'\t'` が本物の NUL・タブになったり、`'''` で bash が止まったりした。**長い書き換えはスクリプトをファイルに書いてから実行**するか、Edit ツールを使う
