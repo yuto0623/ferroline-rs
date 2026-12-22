@@ -6,7 +6,7 @@ A Git client written in Rust.
 
 ## 必要なもの
 
-- Windows 10 / 11（Mac 向けのコードもありますが、実機ではまだ動作を確かめていません。[docs/MACOS.md](docs/MACOS.md)）
+- Windows 10 / 11（Mac でも動きますが、まだ確かめていない項目があります。[docs/MACOS.md](docs/MACOS.md)）
 - Git 2.30 以上（`git` に PATH が通っていること）
 - ビルドする場合: Rust（edition 2024 に対応したもの）
 
@@ -17,6 +17,16 @@ cargo run --release
 ```
 
 実行ファイルは `target/release/ferroline.exe` にできます。
+
+## Mac のアプリ（.app）
+
+リポジトリ直下で次を実行すると、`target/app/Ferroline.app` に生成されます。`/Applications` には入れません。
+
+```sh
+./scripts/build-app.sh
+```
+
+Mac ではこの `.app` から起動してください。実行ファイルを直接起動すると、OS が出すフォルダ選択のボタンが英語になります。作った Mac で使うための仮の署名だけなので、ほかの Mac に配るには Developer ID の署名と公証が別に必要です。
 
 ## Windows インストーラー
 

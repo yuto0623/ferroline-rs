@@ -1,6 +1,6 @@
 # Mac 向けの確認
 
-2026-12-22 に Mac（macOS 27.0.1、Apple シリコン）でビルド・テスト・起動と、主な操作を確かめた。3 章で印の付いていない項目は、まだ全部は確かめていない。署名・公証・配布の形（`.app` や `.dmg`）も作っていない。
+2026-12-22 に Mac（macOS 27.0.1、Apple シリコン）でビルド・テスト・起動と、主な操作を確かめた。3 章で印の付いていない項目は、まだ全部は確かめていない。`.app` は `scripts/build-app.sh` で作れる（仮の署名だけ）。Developer ID の署名・公証・`.dmg` はまだ無い。
 
 ## 1. Mac でだけ変えていること
 
@@ -12,6 +12,7 @@
 | ショートカット | ⌘F ⌘R ⌘O ⌘W ⌘, ⌘Q ⌘H ⌥⌘H ⌘M ⌃⌘F | Ctrl+F / R / O / W | `src/ui/app.rs`、`src/ui/menu_bar.rs` |
 | メニューバー | あり | なし | `src/ui/menu_bar.rs` |
 | 文言 | 「Finder で開く」、`~/.config/ferroline` | 「エクスプローラーで開く」、`%APPDATA%\Ferroline` | `src/text.rs` |
+| アプリの形 | `Ferroline.app`。日本語のアプリだと OS に伝え、フォルダ選択のボタンなどを日本語にする | exe とインストーラー | `assets/Info.plist`、`scripts/build-app.sh` |
 | git を探す場所 | PATH に無ければ `/opt/homebrew/bin`・`/usr/local/bin`・`/opt/local/bin` を先頭に足す | PATH のまま | `src/git/mod.rs` |
 
 ## 2. 実機が無いと決められないこと
@@ -28,7 +29,8 @@
 
 - [x] `cargo build --locked` と `cargo test --locked` が通る
 - [x] ターミナルから起動し、一覧・グラフ・詳細・差分が出る
-- [ ] Finder から実行ファイルを開いても git が見つかる（Homebrew の git だけがある場合と、Apple の開発ツールの git だけがある場合）
+- [x] `scripts/build-app.sh` で作った `.app` が起動し、フォルダを選ぶ画面のボタンが日本語になる（実行ファイルを直接起動したときは英語のまま）
+- [ ] Finder から `.app` を開いても git が見つかる（Homebrew の git だけがある場合と、Apple の開発ツールの git だけがある場合）
 - [ ] フック・git-lfs・認証の補助ツール・ssh の鍵を使うプッシュが、Finder から開いても動く
 
 見た目（明るい画面・暗い画面の両方）
