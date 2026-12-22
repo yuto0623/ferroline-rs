@@ -1171,13 +1171,26 @@ impl FerrolineApp {
             );
         }
         // はみ出しの影とスクロールバーは、スクロールする列の上に重ねる
+        let drawn = tab_scrollbar(&self.tabs_scroll);
+        let scroll = self.tabs_scroll.clone();
+        let me2 = me.clone();
         let mut area = div()
             .relative()
             .flex_shrink(1.)
             .min_w_0()
             .h_full()
+            // `scroll_to_item` や窓の幅の変更は、この列を並べるときに初めてずらし量に反映される。
+            // 影とスクロールバーを古い位置で描いていたら、次のフレームで描き直す
+            .on_children_prepainted(move |_, window, _| {
+                if TabScrollbar::moved(drawn.as_ref(), tab_scrollbar(&scroll).as_ref()) {
+                    let me = me2.clone();
+                    window.on_next_frame(move |_, cx| {
+                        me.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+            })
             .child(row);
-        if let Some(bar) = tab_scrollbar(&self.tabs_scroll) {
+        if let Some(bar) = drawn {
             let fade = |left: bool| {
                 let base = hex(Palette::BASE);
                 let (from, to) = (base, base.opacity(0.));
@@ -1534,7 +1547,8 @@ fn tab_is_visible(tab: Bounds<Pixels>, view: Bounds<Pixels>, offset: Pixels) -> 
     tab.left() + offset >= view.left() - slack && tab.right() + offset <= view.right() + slack
 }
 
-/// タブ列のスクロールバーの寸法。はみ出していなければ None。
+/// タブ列のスクロールバーの寸法。
+#[derive(Clone, Copy)]
 struct TabScrollbar {
     /// 列の左端（窓の座標）
     left: Pixels,
@@ -1547,14 +1561,34 @@ struct TabScrollbar {
     ratio: f32,
 }
 
+impl TabScrollbar {
+    /// 描いたときの寸法と今の寸法が、見て分かるほど違うか。
+    fn moved(drawn: Option<&Self>, now: Option<&Self>) -> bool {
+        let differs = |a: Pixels, b: Pixels| (a - b).abs() > px(0.5);
+        match (drawn, now) {
+            (None, None) => false,
+            (Some(a), Some(b)) => {
+                differs(a.offset, b.offset)
+                    || differs(a.max, b.max)
+                    || differs(a.thumb_x, b.thumb_x)
+                    || differs(a.thumb_w, b.thumb_w)
+            }
+            _ => true,
+        }
+    }
+}
+
+/// 今のタブ列のスクロールバー。はみ出していなければ None。
 fn tab_scrollbar(scroll: &ScrollHandle) -> Option<TabScrollbar> {
-    let max = scroll.max_offset().x;
-    let bounds = scroll.bounds();
+    tab_scrollbar_at(scroll.bounds(), scroll.max_offset().x, scroll.offset().x)
+}
+
+fn tab_scrollbar_at(bounds: Bounds<Pixels>, max: Pixels, offset: Pixels) -> Option<TabScrollbar> {
     let view = bounds.size.width;
     if max <= px(0.5) || view <= px(0.) {
         return None;
     }
-    let offset = scroll.offset().x.clamp(-max, px(0.));
+    let offset = offset.clamp(-max, px(0.));
     let thumb_w = (view * (view / (view + max))).max(px(32.)).min(view);
     let track = view - thumb_w;
     let thumb_x = if track > px(0.) {
@@ -1574,8 +1608,27 @@ fn tab_scrollbar(scroll: &ScrollHandle) -> Option<TabScrollbar> {
 
 #[cfg(test)]
 mod tests {
-    use super::{move_item, tab_is_visible};
+    use super::{TabScrollbar, move_item, tab_is_visible, tab_scrollbar_at};
     use gpui_kit::{Bounds, point, px, size};
+
+    /// 幅 100 の列から 100 はみ出しているときの、ずらし量ごとのスクロールバー。
+    fn bar(offset: f32) -> Option<TabScrollbar> {
+        let bounds = Bounds::new(point(px(84.), px(0.)), size(px(100.), px(42.)));
+        tab_scrollbar_at(bounds, px(100.), px(offset))
+    }
+
+    #[test]
+    fn tab_scrollbar_follows_the_offset() {
+        let at = |offset| bar(offset).unwrap();
+        assert_eq!((at(0.).thumb_x, at(0.).thumb_w), (px(0.), px(50.)));
+        assert_eq!(at(-50.).thumb_x, px(25.));
+        assert_eq!(at(-100.).thumb_x, px(50.));
+        // 行き過ぎたずらし量でも、つまみは列の中に収まる
+        assert_eq!(at(-500.).thumb_x, px(50.));
+        // はみ出していなければ出さない
+        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(100.), px(42.)));
+        assert!(tab_scrollbar_at(bounds, px(0.), px(0.)).is_none());
+    }
 
     #[test]
     fn tab_visibility_counts_the_offset() {
@@ -1587,6 +1640,17 @@ mod tests {
         assert!(!tab_is_visible(tab(150.), view, px(0.)));
         assert!(tab_is_visible(tab(150.), view, px(-10.)));
         assert!(!tab_is_visible(tab(84.), view, px(-10.)));
+    }
+
+    #[test]
+    fn tab_scrollbar_is_redrawn_only_when_it_moved() {
+        let (start, end) = (bar(0.), bar(-100.));
+        assert!(TabScrollbar::moved(end.as_ref(), start.as_ref()));
+        assert!(TabScrollbar::moved(None, start.as_ref()));
+        assert!(TabScrollbar::moved(start.as_ref(), None));
+        // 同じ位置なら描き直さない（描き直しが続かないこと）
+        assert!(!TabScrollbar::moved(start.as_ref(), bar(0.).as_ref()));
+        assert!(!TabScrollbar::moved(None, None));
     }
 
     fn moved(from: usize, slot: usize) -> (Vec<char>, usize) {
