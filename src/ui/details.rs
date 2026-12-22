@@ -508,6 +508,7 @@ impl RepoView {
                 gpui_kit::component::tooltip::Tooltip::new(tooltip_path.clone()).build(window, cx)
             });
 
+        // 行の中のボタンは、押しても行のクリック（ファイルを開く）には渡さない
         match group {
             FileGroup::Commit => {}
             FileGroup::Conflict => {
@@ -521,6 +522,7 @@ impl RepoView {
                         )
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
+                                cx.stop_propagation();
                                 this.ask_resolve_with_side(p1.clone(), Side::Ours, window, cx)
                             },
                         )),
@@ -533,6 +535,7 @@ impl RepoView {
                         )
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
+                                cx.stop_propagation();
                                 this.ask_resolve_with_side(p2.clone(), Side::Theirs, window, cx)
                             },
                         )),
@@ -545,6 +548,7 @@ impl RepoView {
                         )
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
+                                cx.stop_propagation();
                                 this.ask_mark_resolved(p3.clone(), window, cx)
                             },
                         )),
@@ -564,6 +568,7 @@ impl RepoView {
                         text::UNSTAGE,
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
                         this.unstage_paths(vec![p.clone()], window, cx)
                     })),
                 );
@@ -579,6 +584,7 @@ impl RepoView {
                         )
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
+                                cx.stop_propagation();
                                 this.ask_discard(vec![p1.clone()], window, cx)
                             },
                         )),
@@ -591,6 +597,7 @@ impl RepoView {
                         )
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
+                                cx.stop_propagation();
                                 this.stage_paths(vec![p2.clone()], window, cx)
                             },
                         )),
