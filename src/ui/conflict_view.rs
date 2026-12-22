@@ -5,7 +5,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -14,7 +14,7 @@ use crate::git::{ConflictKind, Pick, Side};
 use crate::text;
 use crate::ui::dialogs::{MONO, icon_button};
 use crate::ui::repo_view::{ConflictState, RepoView};
-use crate::ui::theme::{Palette, bg, hex, hexa, panel};
+use crate::ui::theme::{Palette, hex, hexa, shade, ui_font};
 
 /// すべての行を同じ高さにする（uniform_list の条件）
 const LINE_H: f32 = 22.0;
@@ -126,12 +126,13 @@ impl RepoView {
             .flex_row()
             .items_center()
             .gap_2()
-            .h(px(32.))
-            .px_2()
+            .h(px(42.))
+            .pl(px(14.))
+            .pr_2()
             .flex_shrink_0()
             .border_b_1()
             .border_color(hex(Palette::BORDER))
-            .bg(panel())
+            .font(ui_font())
             .child(
                 div()
                     .text_color(hex(Palette::WARNING))
@@ -230,7 +231,6 @@ impl RepoView {
             .flex()
             .flex_col()
             .size_full()
-            .bg(bg())
             .font_family(MONO)
             .child(header)
             .child(body)
@@ -353,7 +353,7 @@ fn render_row(row: &Row, cx: &mut Context<RepoView>) -> AnyElement {
             .text_xs()
             .font_weight(FontWeight::BOLD)
             .text_color(hex(Palette::TEXT_DIM))
-            .bg(panel())
+            .bg(hex(Palette::SUBTLE))
             .child(column_title(text::OURS, ours))
             .child(div().w(px(1.)).h_full().bg(hex(Palette::BORDER)))
             .child(column_title(text::THEIRS, theirs))
@@ -366,7 +366,7 @@ fn render_row(row: &Row, cx: &mut Context<RepoView>) -> AnyElement {
             .pl(px(NO_W))
             .text_xs()
             .text_color(hex(Palette::TEXT_FAINT))
-            .bg(hexa(0xffffff, 0.02))
+            .bg(shade(0.02))
             .child(text::fold_lines(*count))
             .into_any_element(),
         Row::Head { index, total, pick } => {
@@ -384,6 +384,7 @@ fn render_row(row: &Row, cx: &mut Context<RepoView>) -> AnyElement {
                     .label(label)
                     .xsmall()
                     .ghost()
+                    .selected(pick == Some(p))
                     .toggled(pick == Some(p))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_pick(i, p, cx)))
             };
@@ -451,7 +452,7 @@ fn column_title(side: &'static str, label: &str) -> Div {
 fn half(line: Option<&(usize, SharedString)>, used: Option<bool>) -> Div {
     let base = div().flex().flex_row().flex_1().min_w_0().h_full();
     let Some((no, text)) = line else {
-        return base.bg(hexa(0xffffff, 0.02));
+        return base.bg(shade(0.02));
     };
     let (background, color, strike) = match used {
         None => (hexa(Palette::WARNING, 0.06), hex(Palette::TEXT), false),

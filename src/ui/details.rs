@@ -7,7 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -19,7 +19,7 @@ use crate::ui::SettingsGlobal;
 use crate::ui::dialogs::{MONO, icon_button};
 use crate::ui::menus;
 use crate::ui::repo_view::{OpenFile, RepoView, Selection};
-use crate::ui::theme::{Palette, hex, hexa, panel};
+use crate::ui::theme::{Palette, hex, hexa, shade};
 
 /// ツリー表示の 1 行。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,7 +111,6 @@ impl RepoView {
             .flex()
             .flex_col()
             .size_full()
-            .bg(panel())
             .overflow_y_scroll();
         match self.selection.as_ref() {
             None => panel
@@ -141,7 +140,7 @@ impl RepoView {
             Some((s, b)) => (s.to_string(), b.trim().to_string()),
             None => (d.message.clone(), String::new()),
         };
-        let mut col = div().flex().flex_col().gap_2().p_3();
+        let mut col = div().flex().flex_col().gap_2().px(px(14.)).py(px(14.));
 
         if let Some(from) = &self.comparison_base {
             col = col.child(
@@ -149,7 +148,7 @@ impl RepoView {
                     .px_2()
                     .py_1()
                     .rounded_md()
-                    .bg(hexa(Palette::ACCENT, 0.15))
+                    .bg(hexa(Palette::ACCENT, 0.08))
                     .text_sm()
                     .child(format!(
                         "{}  {} → {}",
@@ -163,7 +162,8 @@ impl RepoView {
         col = col
             .child(
                 div()
-                    .text_base()
+                    .text_size(px(18.))
+                    .line_height(px(26.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hex(Palette::TEXT))
                     .child(subject),
@@ -216,10 +216,17 @@ impl RepoView {
                     .child(
                         div()
                             .w(px(64.))
+                            .flex_shrink_0()
                             .text_color(hex(Palette::TEXT_DIM))
                             .child(text::COL_HASH),
                     )
-                    .child(div().font_family(MONO).child(hash.clone()))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(MONO)
+                            .child(hash.clone()),
+                    )
                     .child(
                         icon_button("copy-hash", IconName::Copy, text::COPY_HASH).on_click(
                             move |_, _, cx| {
@@ -276,9 +283,8 @@ impl RepoView {
             .child(
                 div()
                     .flex_1()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(hex(Palette::TEXT_DIM))
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child(title.to_string()),
             )
             .child(
@@ -286,6 +292,7 @@ impl RepoView {
                     .icon(IconName::ListTree)
                     .ghost()
                     .xsmall()
+                    .selected(view == FileView::Tree)
                     .toggled(view == FileView::Tree)
                     .tooltip(text::TREE_VIEW)
                     .on_click(|_, _, cx| set_file_view(FileView::Tree, cx)),
@@ -295,6 +302,7 @@ impl RepoView {
                     .icon(IconName::List)
                     .ghost()
                     .xsmall()
+                    .selected(view == FileView::List)
                     .toggled(view == FileView::List)
                     .tooltip(text::LIST_VIEW)
                     .on_click(|_, _, cx| set_file_view(FileView::List, cx)),
@@ -322,7 +330,7 @@ impl RepoView {
         match view {
             FileView::List => {
                 for (i, f) in files.iter().enumerate() {
-                    col = col.child(self.file_row(id, i, f, f.path.clone(), 0, group, cx));
+                    col = col.child(self.file_row(id, i, f, None, 0, group, cx));
                 }
             }
             FileView::Tree => {
@@ -350,7 +358,7 @@ impl RepoView {
                                     .text_sm()
                                     .text_color(hex(Palette::TEXT_DIM))
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(hexa(0xffffff, 0.05)))
+                                    .hover(|s| s.bg(shade(0.05)))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if !this.collapsed_dirs.remove(&key) {
                                             this.collapsed_dirs.insert(key.clone());
@@ -375,7 +383,7 @@ impl RepoView {
                                 id,
                                 index,
                                 &files[index],
-                                name,
+                                Some(name),
                                 depth,
                                 group,
                                 cx,
@@ -394,7 +402,8 @@ impl RepoView {
         id: &'static str,
         index: usize,
         f: &FileChange,
-        name: String,
+        // ツリー表示での名前。None（リスト表示）なら、ファイル名の右にフォルダを添える
+        tree_name: Option<String>,
         depth: usize,
         group: FileGroup,
         cx: &mut Context<Self>,
@@ -420,6 +429,13 @@ impl RepoView {
             }
             _ => false,
         };
+        let (name, folder) = match tree_name {
+            Some(n) => (n, None),
+            None => match f.path.rsplit_once('/') {
+                Some((dir, n)) => (n.to_string(), Some(dir.to_string())),
+                None => (f.path.clone(), None),
+            },
+        };
         let f2 = f.clone();
         let path = f.path.clone();
         let tooltip_path = match &f.old_path {
@@ -433,14 +449,14 @@ impl RepoView {
             .flex_row()
             .items_center()
             .gap(px(6.))
-            .h(px(24.))
-            .pl(px(4.0 + depth as f32 * 14.0))
+            .h(px(28.))
+            .pl(px(6.0 + depth as f32 * 14.0))
             .pr_1()
-            .rounded_sm()
-            .text_sm()
+            .rounded(px(4.))
+            .text_size(px(13.))
             .cursor_pointer()
-            .when(is_open, |d| d.bg(hexa(Palette::ACCENT, 0.18)))
-            .hover(|s| s.bg(hexa(0xffffff, 0.05)))
+            .when(is_open, |d| d.bg(hex(Palette::RAISED)))
+            .hover(|s| s.bg(shade(0.05)))
             .on_click(cx.listener(move |this, _, _, cx| match &target {
                 None => this.open_commit_file(&f2, cx),
                 Some(t) => this.open(
@@ -464,7 +480,8 @@ impl RepoView {
             )
             .child(
                 div()
-                    .flex_1()
+                    // 狭いときは、ファイル名よりフォルダを先に切り詰める
+                    .flex_shrink(1.)
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
@@ -476,6 +493,16 @@ impl RepoView {
                     }))
                     .when(f.kind == ChangeKind::Deleted, |d| d.line_through())
                     .child(name),
+            )
+            .child(
+                div()
+                    .flex_grow(1.)
+                    .flex_shrink(20.)
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(hex(Palette::TEXT_DIM))
+                    .child(folder.unwrap_or_default()),
             )
             .tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tooltip_path.clone()).build(window, cx)
@@ -595,7 +622,7 @@ impl RepoView {
             self.status.conflicts().map(|e| e.change.clone()).collect();
         let unstaged_paths: Vec<String> = unstaged.iter().map(|f| f.path.clone()).collect();
 
-        let mut col = div().flex().flex_col().gap_1().p_3();
+        let mut col = div().flex().flex_col().gap_1().px(px(14.)).py(px(12.));
 
         // 途中で止まっている操作
         if let Some(ip) = self.in_progress {

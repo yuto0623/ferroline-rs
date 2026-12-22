@@ -10,7 +10,7 @@ use crate::text;
 use crate::ui::commit_list::{DragPreview, DraggedBranch};
 use crate::ui::menus;
 use crate::ui::repo_view::{RepoView, Section};
-use crate::ui::theme::{Palette, hex, hexa, panel};
+use crate::ui::theme::{Palette, hex, hexa, shade};
 
 /// サイドバーの 1 行。描画のたびに作るので、ラベル本体ではなく添字だけを持つ。
 #[derive(Clone, Copy)]
@@ -31,7 +31,7 @@ enum Item {
 }
 
 /// すべての行を同じ高さにする（uniform_list の条件）
-const ROW_H: f32 = 24.0;
+const ROW_H: f32 = 30.0;
 
 impl RepoView {
     pub fn render_sidebar(
@@ -44,8 +44,9 @@ impl RepoView {
             .flex()
             .flex_col()
             .size_full()
-            .bg(panel())
-            .text_sm()
+            .py(px(8.))
+            .pl(px(6.))
+            .text_size(px(13.))
             .child(
                 uniform_list(
                     "sidebar",
@@ -150,9 +151,10 @@ impl RepoView {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_1()
+                .gap(px(8.))
+                .w_full()
                 .h(px(ROW_H))
-                .pl(px(20.))
+                .pl(px(12.))
                 .text_xs()
                 .text_color(hex(Palette::TEXT_DIM))
                 .child(IconName::Cloud)
@@ -207,32 +209,42 @@ impl RepoView {
             .flex()
             .flex_row()
             .items_center()
-            .gap_1()
+            .gap(px(8.))
+            .w_full()
             .h(px(ROW_H))
-            .px_2()
-            .text_xs()
-            .font_weight(FontWeight::BOLD)
-            .text_color(hex(Palette::TEXT_DIM))
+            .px(px(12.))
+            .rounded(px(4.))
+            .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
-            .hover(|s| s.text_color(hex(Palette::TEXT)))
+            .hover(|s| s.bg(shade(0.04)))
+            // 節の境目の線（先頭の節には引かない）
+            .when(section != Section::Local, |d| {
+                d.border_t_1().border_color(shade(0.10))
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.collapsed_sections.remove(&section) {
                     this.collapsed_sections.insert(section);
                 }
                 cx.notify();
             }))
-            .child(if collapsed {
-                IconName::ChevronRight
-            } else {
-                IconName::ChevronDown
-            })
-            .child(icon)
+            .child(div().text_color(hex(Palette::TEXT_DIM)).child(icon))
             .child(title)
             .child(div().flex_1())
             .child(
                 div()
+                    .text_xs()
                     .font_weight(FontWeight::NORMAL)
+                    .text_color(hex(Palette::TEXT_DIM))
                     .child(count.to_string()),
+            )
+            .child(
+                div()
+                    .text_color(hex(Palette::TEXT_DIM))
+                    .child(if collapsed {
+                        IconName::ChevronRight
+                    } else {
+                        IconName::ChevronDown
+                    }),
             )
     }
 
@@ -265,8 +277,17 @@ impl RepoView {
         let in_graph = self.index_of.contains_key(&l.target);
         let mut row = sidebar_row(id, depth)
             .when(is_current, |d| {
-                d.bg(hexa(Palette::ACCENT, 0.14))
-                    .font_weight(FontWeight::BOLD)
+                // 選択中の印は、行の左端の短い縦線（Windows 11 の作法）
+                d.bg(shade(0.06)).font_weight(FontWeight::SEMIBOLD).child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px((ROW_H - 16.0) / 2.0))
+                        .w(px(3.))
+                        .h(px(16.))
+                        .rounded_full()
+                        .bg(hex(Palette::ACCENT)),
+                )
             })
             .when(!in_graph, |d| d.text_color(hex(Palette::TEXT_FAINT)))
             .child(
@@ -328,35 +349,47 @@ impl RepoView {
 fn sidebar_row(id: (&'static str, usize), depth: usize) -> Stateful<Div> {
     div()
         .id(id)
+        .relative()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(6.))
+        .gap(px(8.))
+        .w_full()
         .h(px(ROW_H))
-        .pl(px(8.0 + depth as f32 * 12.0))
+        .rounded(px(4.))
+        .pl(px(4.0 + depth as f32 * 10.0))
         .pr_2()
         .text_color(hex(Palette::TEXT))
         .cursor_pointer()
-        .hover(|s| s.bg(hexa(0xffffff, 0.05)))
+        .hover(|s| s.bg(shade(0.05)))
+}
+
+/// `[ahead 1, behind 2]` → `(1, 2)`
+pub fn ahead_behind(track: &str) -> (u32, u32) {
+    let (mut ahead, mut behind) = (0, 0);
+    for part in track.trim_matches(['[', ']']).split(',') {
+        let part = part.trim();
+        if let Some(n) = part.strip_prefix("ahead ") {
+            ahead = n.parse().unwrap_or(0);
+        } else if let Some(n) = part.strip_prefix("behind ") {
+            behind = n.parse().unwrap_or(0);
+        }
+    }
+    (ahead, behind)
 }
 
 /// `[ahead 1, behind 2]` → `↑1 ↓2`
 fn track_badge(track: &str) -> Option<String> {
-    let t = track.trim_matches(|c| c == '[' || c == ']');
-    if t.is_empty() {
-        return None;
-    }
-    if t == "gone" {
+    if track.trim_matches(['[', ']']) == "gone" {
         return Some("×".into());
     }
+    let (ahead, behind) = ahead_behind(track);
     let mut out = Vec::new();
-    for part in t.split(',') {
-        let part = part.trim();
-        if let Some(n) = part.strip_prefix("ahead ") {
-            out.push(format!("↑{n}"));
-        } else if let Some(n) = part.strip_prefix("behind ") {
-            out.push(format!("↓{n}"));
-        }
+    if ahead > 0 {
+        out.push(format!("↑{ahead}"));
+    }
+    if behind > 0 {
+        out.push(format!("↓{behind}"));
     }
     (!out.is_empty()).then(|| out.join(" "))
 }

@@ -147,8 +147,10 @@ pub struct RepoView {
     pub collapsed_sections: HashSet<Section>,
     pub collapsed_dirs: HashSet<String>,
     pub sidebar_width: f32,
-    pub detail_width: f32,
-    pub diff_height: f32,
+    /// 右パネルの幅。None なら窓の幅から決める
+    pub right_width: Option<f32>,
+    /// 差分の高さ。None なら置く場所に合わせて決める
+    pub diff_height: Option<f32>,
     pub sidebar_hidden: bool,
     pub detail_hidden: bool,
     pub resizing: Option<Resizing>,
@@ -225,9 +227,9 @@ impl RepoView {
             diff_scroll: UniformListScrollHandle::new(),
             collapsed_sections: HashSet::new(),
             collapsed_dirs: HashSet::new(),
-            sidebar_width: 230.0,
-            detail_width: 340.0,
-            diff_height: 320.0,
+            sidebar_width: 240.0,
+            right_width: None,
+            diff_height: None,
             sidebar_hidden: false,
             detail_hidden: false,
             resizing: None,
@@ -251,6 +253,16 @@ impl RepoView {
 
     pub fn current_branch(&self) -> Option<&str> {
         self.refs.head_branch.as_deref()
+    }
+
+    /// 今のブランチの、upstream に送っていない／取り込んでいないコミットの数。
+    pub fn ahead_behind(&self) -> (u32, u32) {
+        let current = self.current_branch();
+        self.refs
+            .labels
+            .iter()
+            .find(|l| l.kind == crate::git::RefKind::Branch && Some(l.name.as_str()) == current)
+            .map_or((0, 0), |l| crate::ui::sidebar::ahead_behind(&l.track))
     }
 
     // ---------------------------------------------------------------

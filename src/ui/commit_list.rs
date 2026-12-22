@@ -15,7 +15,7 @@ use crate::text;
 use crate::ui::SettingsGlobal;
 use crate::ui::menus;
 use crate::ui::repo_view::{DisplayRow, RepoView, Resizing, Selection};
-use crate::ui::theme::{Palette, bg, hex, hexa, lane_color, lane_color_alpha, panel};
+use crate::ui::theme::{JP_FONT, Palette, hex, hexa, lane_color, lane_color_alpha, shade};
 
 pub const LANE_W: f32 = 24.0;
 pub const GRAPH_PAD: f32 = 8.0;
@@ -85,16 +85,14 @@ impl RepoView {
         GRAPH_PAD * 2.0 + lanes as f32 * LANE_W
     }
 
-    pub fn render_commit_list(
-        &mut self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    pub fn render_commit_list(&mut self, list_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let row_h = self.settings(cx).graph.row_height.clamp(20.0, 60.0);
         let count = self.rows.len();
         let graph_w = self.graph_width();
         let cols = self.settings(cx).commit_list.columns;
-        let shown = self.settings(cx).commit_list.shown;
+        let setting = self.settings(cx).commit_list.shown;
+        let shown = setting.fitted(&cols, list_w, graph_w);
+        let cols = cols.fitted(&shown, list_w, graph_w);
         let view = cx.entity().downgrade();
 
         let header = div()
@@ -102,11 +100,10 @@ impl RepoView {
             .flex()
             .flex_row()
             .items_center()
-            .h(px(26.))
+            .h(px(32.))
             .flex_shrink_0()
             .border_b_1()
             .border_color(hex(Palette::BORDER))
-            .bg(panel())
             .text_xs()
             .text_color(hex(Palette::TEXT_DIM))
             .when(shown.labels, |d| {
@@ -126,7 +123,7 @@ impl RepoView {
                 d.child(self.header_cell(Column::Hash, text::COL_HASH, cols, shown, cx))
             })
             // 見出しを右クリックすると、出す列を切り替えるメニューを出す
-            .context_menu(move |menu, _w, _cx| menus::column_menu(menu, &view, shown));
+            .context_menu(move |menu, _w, _cx| menus::column_menu(menu, &view, setting));
 
         let body = if count == 0 {
             let msg = if self.loaded_once {
@@ -151,7 +148,7 @@ impl RepoView {
                 cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                     let end = range.end;
                     let items: Vec<AnyElement> = range
-                        .map(|ix| this.render_row(ix, row_h, graph_w, window, cx))
+                        .map(|ix| this.render_row(ix, row_h, graph_w, shown, cols, window, cx))
                         .collect();
                     if this.has_more {
                         cx.defer_in(window, move |this, _w, cx| this.maybe_load_more(end, cx));
@@ -168,16 +165,18 @@ impl RepoView {
             .flex()
             .flex_col()
             .size_full()
-            .bg(bg())
             .child(header)
             .child(body)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_row(
         &mut self,
         ix: usize,
         row_h: f32,
         graph_w: f32,
+        shown: ShownColumns,
+        cols: ColumnWidths,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -208,9 +207,6 @@ impl RepoView {
             0.035
         };
         let view = cx.entity().downgrade();
-        let cols = self.settings(cx).commit_list.columns;
-        let shown = self.settings(cx).commit_list.shown;
-
         // ---- ラベル列 ----
         let labels: Vec<RefLabel> = match kind {
             DisplayRow::Commit(i) => sorted_labels(self, &self.commits[i].hash),
@@ -309,7 +305,10 @@ impl RepoView {
                     .text_sm()
                     .text_color(text_color)
                     .when(is_head, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .when(is_match, |d| d.text_color(hex(Palette::WARNING)))
+                    .when(is_match, |d| {
+                        d.text_color(hex(Palette::WARNING))
+                            .font_weight(FontWeight::SEMIBOLD)
+                    })
                     .when(uncommitted, |d| d.italic())
                     .child(message),
             )
@@ -330,13 +329,20 @@ impl RepoView {
             .w_full()
             .h(px(row_h))
             .cursor_default()
-            .hover(|s| s.bg(hexa(0xffffff, 0.03)))
+            .hover(|s| s.bg(shade(0.03)))
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 this.click_commit_row(ix, ev.modifiers(), cx);
                 window.focus(&this.focus, cx);
             }))
             .when(shown.labels, |d| {
-                d.child(self.render_label_cell(&labels, current.as_deref(), color, window, cx))
+                d.child(self.render_label_cell(
+                    &labels,
+                    current.as_deref(),
+                    color,
+                    cols,
+                    window,
+                    cx,
+                ))
             })
             .when(shown.graph, |d| d.child(graph_cell))
             .child(rest);
@@ -372,10 +378,11 @@ impl RepoView {
         labels: &[RefLabel],
         current: Option<&str>,
         color: usize,
+        cols: ColumnWidths,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let column_width = px(self.settings(cx).commit_list.columns.get(Column::Labels));
+        let column_width = px(cols.get(Column::Labels));
         let gap = window.rem_size() * LABEL_GAP;
         let cellv = div()
             .flex()
@@ -912,6 +919,7 @@ fn render_graph_cell(
                         .object_fit(ObjectFit::Cover),
                 ),
                 None => d
+                    .font_family(JP_FONT)
                     .text_size(px(9.5))
                     .font_weight(FontWeight::BOLD)
                     .text_color(lane_color(color))

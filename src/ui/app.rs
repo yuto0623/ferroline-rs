@@ -7,7 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -17,7 +17,7 @@ use crate::text;
 use crate::ui::SettingsGlobal;
 use crate::ui::dialogs::{self, Confirm, Field, Opt, icon_button};
 use crate::ui::repo_view::{RepoView, RepoViewEvent};
-use crate::ui::theme::{Palette, bg, chrome, hex, hexa, panel, root_bg};
+use crate::ui::theme::{Palette, chrome, hex, hexa, root_bg, shade, ui_font};
 
 gpui_kit::actions!(
     ferroline,
@@ -84,7 +84,7 @@ impl Render for TabDragPreview {
             .border_color(hex(Palette::ACCENT))
             .text_sm()
             .text_color(hex(Palette::TEXT))
-            .font_family("Yu Gothic UI")
+            .font(ui_font())
             .child(IconName::FolderGit2)
             .child(self.name.clone())
     }
@@ -355,7 +355,7 @@ impl FerrolineApp {
         if let Some(t) = self.active_tab() {
             let t = t.read(cx);
             self.state.sidebar_width = Some(t.sidebar_width);
-            self.state.detail_width = Some(t.detail_width);
+            self.state.right_width = t.right_width;
             self.state.sidebar_hidden = t.sidebar_hidden;
             self.state.detail_hidden = t.detail_hidden;
         }
@@ -372,9 +372,7 @@ impl FerrolineApp {
                 if let Some(w) = s.sidebar_width {
                     t.sidebar_width = w;
                 }
-                if let Some(w) = s.detail_width {
-                    t.detail_width = w;
-                }
+                t.right_width = s.saved_right_width();
                 t.sidebar_hidden = s.sidebar_hidden;
                 t.detail_hidden = s.detail_hidden;
                 cx.notify();
@@ -521,6 +519,7 @@ impl FerrolineApp {
     /// 環境変数で操作を再現し、画面を撮って確かめるためのフック（仕様書 11 章）。
     /// - `FERROLINE_DEBUG_OPEN`   開くリポジトリ（`;` 区切り）
     /// - `FERROLINE_DEBUG_SELECT` 選ぶ行の番号
+    /// - `FERROLINE_DEBUG_COMPARE` 選んだ行からこの行までを選び、両端を比べる
     /// - `FERROLINE_DEBUG_FILE`   開く変更ファイルの番号
     /// - `FERROLINE_DEBUG_SEARCH` 検索語
     /// - `FERROLINE_DEBUG_DIALOG` 開くダイアログ（`settings` / `branch` / `push` / `discard` / `error` / `history` / `author`）
@@ -543,6 +542,12 @@ impl FerrolineApp {
                     debug_env("FERROLINE_DEBUG_SELECT").and_then(|s| s.parse::<usize>().ok())
                 {
                     this.with_active(cx, |t, cx| t.select_row(row, cx));
+                }
+                if let Some(row) =
+                    debug_env("FERROLINE_DEBUG_COMPARE").and_then(|s| s.parse::<usize>().ok())
+                {
+                    let shift = Modifiers::shift();
+                    this.with_active(cx, |t, cx| t.click_commit_row(row, shift, cx));
                 }
             })
             .ok();
@@ -603,12 +608,12 @@ impl FerrolineApp {
 }
 
 /// macOS の信号機ボタン（閉じる・しまう・拡大）を置く位置（ウィンドウの左上から）。
-/// 高さ 44px のツールバーの縦の真ん中に来るようにする。
+/// 高さ 42px のタブ列の縦の真ん中に来るようにする。
 pub(super) fn traffic_light_position() -> Point<Pixels> {
     point(px(14.), px(14.))
 }
 
-/// macOS で信号機ボタンのために、ツールバーの左に空けておく幅。
+/// macOS で信号機ボタンのために、タブ列の左に空けておく幅。
 const TRAFFIC_LIGHT_INSET: Pixels = px(84.);
 
 /// つかむとウィンドウを動かせる所。
@@ -650,7 +655,7 @@ fn window_controls(window: &Window) -> impl IntoElement {
                 d.hover(|s| s.bg(hex(0xc42b1c)).text_color(hex(0xffffff)))
             })
             .when(!close, |d| {
-                d.hover(|s| s.bg(hexa(0xffffff, 0.08)).text_color(hex(Palette::TEXT)))
+                d.hover(|s| s.bg(shade(0.06)).text_color(hex(Palette::TEXT)))
             })
             .child(icon)
     };
@@ -776,30 +781,31 @@ impl Render for FerrolineApp {
             .size_full()
             .bg(root_bg())
             .text_color(hex(Palette::TEXT))
-            .font_family("Yu Gothic UI")
-            .child(self.render_toolbar(window, cx))
-            .child(self.render_tabs(cx))
+            .font(ui_font())
+            .child(self.render_tabs(window, cx))
+            .child(self.render_toolbar(cx))
             .child(body)
     }
 }
 
 impl FerrolineApp {
-    fn render_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (name, branch, busy) = match self.active_tab() {
+    /// タブの下の操作の列。よく使う git の操作・検索・表示の切り替えを置く。
+    fn render_toolbar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (branch, busy, ahead, behind) = match self.active_tab() {
             Some(t) => {
                 let t = t.read(cx);
-                (
-                    t.repo.name(),
-                    t.current_branch()
-                        .map(str::to_string)
-                        .unwrap_or_else(|| text::DETACHED_HEAD.to_string()),
-                    t.busy.is_some(),
-                )
+                let (ahead, behind) = t.ahead_behind();
+                // ブランチ名はふだんサイドバーで分かるので、隠しているときと、
+                // ブランチにいないとき（detached HEAD）だけここにも出す
+                let branch = match t.current_branch() {
+                    Some(b) => t.sidebar_hidden.then(|| b.to_string()),
+                    None => t.loaded_once.then(|| text::DETACHED_HEAD.to_string()),
+                };
+                (branch, t.busy.is_some(), ahead, behind)
             }
-            None => (String::new(), String::new(), false),
+            None => (None, false, 0, 0),
         };
         let has_repo = self.active_tab().is_some();
-        let traffic_lights = cfg!(target_os = "macos") && !window.is_fullscreen();
         let matches = self
             .active_tab()
             .map(|t| {
@@ -808,168 +814,122 @@ impl FerrolineApp {
             })
             .unwrap_or(None);
 
+        let enabled = has_repo && !busy;
         let tool = |id: &'static str, icon: IconName, label: &'static str| {
+            let icon = Icon::new(icon);
             Button::new(id)
-                .icon(icon)
+                .icon(if enabled {
+                    icon.text_color(hex(Palette::ACCENT))
+                } else {
+                    icon
+                })
                 .label(label)
                 .ghost()
-                .small()
-                .disabled(!has_repo || busy)
+                .disabled(!enabled)
         };
 
-        // タイトルバーとツールバーを一体にする。空いている所をつかむとウィンドウを動かせ、
-        // 右端に最小化・最大化・閉じるのボタンを置く。
         div()
+            .id("toolbar")
             .flex()
             .flex_row()
             .items_center()
-            .h(px(44.))
+            .gap_1()
+            .h(px(48.))
             .flex_shrink_0()
+            .px(px(10.))
             .bg(chrome())
             .border_b_1()
             .border_color(hex(Palette::BORDER))
             .child(
-                div()
-                    .id("toolbar")
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .h_full()
-                    .flex_1()
-                    .min_w_0()
-                    .pl_2()
-                    .pr_2()
-                    .child(
-                        // リポジトリ名のあたりもつかんで動かせる
-                        drag_area("drag-left")
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .px_2()
-                            // macOS では左上に信号機ボタンが乗るので、その分を空ける
-                            // （全画面のときはボタンが隠れるので空けない）
-                            .when(traffic_lights, |d| d.pl(TRAFFIC_LIGHT_INSET))
-                            .h_full()
-                            .min_w(px(160.))
-                            .child(
-                                div()
-                                    .text_color(hex(Palette::ACCENT))
-                                    .child(IconName::GitCommitHorizontal),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .child(div().text_sm().font_weight(FontWeight::BOLD).child(
-                                        if has_repo {
-                                            name
-                                        } else {
-                                            text::APP_NAME.to_string()
-                                        },
-                                    ))
-                                    .when(has_repo, |d| {
-                                        d.child(
-                                            div()
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap_1()
-                                                .text_xs()
-                                                .text_color(hex(Palette::TEXT_DIM))
-                                                .child(IconName::GitBranch)
-                                                .child(branch),
-                                        )
-                                    }),
-                            ),
-                    )
-                    .child(div().w(px(1.)).h(px(24.)).bg(hex(Palette::BORDER)))
-                    .child(
-                        tool("fetch", IconName::CloudDownload, text::FETCH).on_click(cx.listener(
-                            |this, _, window, cx| {
-                                this.with_active_window(window, cx, |t, w, cx| t.fetch(w, cx))
-                            },
-                        )),
-                    )
-                    .child(
-                        tool("pull", IconName::ArrowDownToLine, text::PULL).on_click(cx.listener(
-                            |this, _, window, cx| {
-                                this.with_active_window(window, cx, |t, w, cx| t.ask_pull(w, cx))
-                            },
-                        )),
-                    )
-                    .child(
-                        tool("push", IconName::ArrowUpFromLine, text::PUSH).on_click(cx.listener(
-                            |this, _, window, cx| {
-                                this.with_active_window(window, cx, |t, w, cx| {
-                                    t.ask_push(None, w, cx)
-                                })
-                            },
-                        )),
-                    )
-                    .child(
-                        tool("branch", IconName::GitBranchPlus, text::NEW_BRANCH).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.with_active_window(window, cx, |t, w, cx| {
-                                    t.ask_create_branch("HEAD".into(), w, cx)
-                                })
-                            }),
-                        ),
-                    )
-                    .child(
-                        tool("stash", IconName::Archive, text::STASH).on_click(cx.listener(
-                            |this, _, window, cx| {
-                                this.with_active_window(window, cx, |t, w, cx| t.ask_stash(w, cx))
-                            },
-                        )),
-                    )
-                    .child(self.render_busy(cx))
-                    // ボタンの間の空きをつかんでウィンドウを動かす。
-                    // （ボタンの上まで掴む範囲にすると、Windows がクリックを奪ってボタンが押せなくなる）
-                    .child(drag_area("drag-middle").flex_1().h_full())
-                    .child(
-                        div().w(px(340.)).child(
-                            Input::new(&self.search)
-                                .small()
-                                .prefix(IconName::Search)
-                                .cleanable(true),
-                        ),
-                    )
-                    .when_some(matches, |d, n| {
-                        d.child(
-                            div()
-                                .text_xs()
-                                .text_color(hex(Palette::TEXT_DIM))
-                                .min_w(px(40.))
-                                .child(format!("{n} 件")),
-                        )
-                    })
-                    .child(div().w(px(1.)).h(px(24.)).bg(hex(Palette::BORDER)))
-                    .child(
-                        icon_button("reload", IconName::RefreshCw, text::RELOAD)
-                            .disabled(!has_repo)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.with_active(cx, |t, cx| t.reload(cx))
-                            })),
-                    )
-                    .child(
-                        icon_button("toggle-sidebar", IconName::PanelLeft, text::TOGGLE_SIDEBAR)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(true, cx))),
-                    )
-                    .child(
-                        icon_button("toggle-detail", IconName::PanelRight, text::TOGGLE_DETAIL)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(false, cx))),
-                    )
-                    .child(
-                        icon_button("settings", IconName::Settings, text::SETTINGS).on_click(
-                            cx.listener(|this, _, window, cx| this.open_settings(window, cx)),
-                        ),
+                tool("fetch", IconName::CloudDownload, text::FETCH).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.with_active_window(window, cx, |t, w, cx| t.fetch(w, cx))
+                    },
+                )),
+            )
+            .child(
+                tool("pull", IconName::ArrowDownToLine, text::PULL)
+                    .when(behind > 0, |b| b.child(count_badge(behind)))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.with_active_window(window, cx, |t, w, cx| t.ask_pull(w, cx))
+                    })),
+            )
+            .child(
+                tool("push", IconName::ArrowUpFromLine, text::PUSH)
+                    .when(ahead > 0, |b| b.child(count_badge(ahead)))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.with_active_window(window, cx, |t, w, cx| t.ask_push(None, w, cx))
+                    })),
+            )
+            .child(toolbar_line())
+            .child(
+                tool("branch", IconName::GitBranchPlus, text::NEW_BRANCH).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.with_active_window(window, cx, |t, w, cx| {
+                            t.ask_create_branch("HEAD".into(), w, cx)
+                        })
+                    },
+                )),
+            )
+            .child(
+                tool("stash", IconName::Archive, text::STASH).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.with_active_window(window, cx, |t, w, cx| t.ask_stash(w, cx))
+                    },
+                )),
+            )
+            .when_some(branch, |d, b| {
+                d.child(toolbar_line()).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .min_w_0()
+                        .max_w(px(260.))
+                        .text_sm()
+                        .text_color(hex(Palette::TEXT_DIM))
+                        .child(IconName::GitBranch)
+                        .child(div().min_w_0().truncate().child(b)),
+                )
+            })
+            .child(self.render_busy(cx))
+            .child(div().flex_1())
+            .child(
+                div().w(px(300.)).min_w(px(110.)).flex_shrink(1.).child(
+                    Input::new(&self.search)
+                        .prefix(IconName::Search)
+                        .cleanable(true),
+                ),
+            )
+            .when_some(matches, |d, n| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(hex(Palette::TEXT_DIM))
+                        .min_w(px(40.))
+                        .child(format!("{n} 件")),
+                )
+            })
+            .child(
+                icon_button("reload", IconName::RefreshCw, text::RELOAD)
+                    .disabled(!has_repo)
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.with_active(cx, |t, cx| t.reload(cx))),
                     ),
             )
-            .when(!cfg!(target_os = "macos"), |d| {
-                d.child(window_controls(window))
-            })
+            .child(
+                icon_button("toggle-sidebar", IconName::PanelLeft, text::TOGGLE_SIDEBAR)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(true, cx))),
+            )
+            .child(
+                icon_button("toggle-detail", IconName::PanelRight, text::TOGGLE_DETAIL)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(false, cx))),
+            )
+            .child(
+                icon_button("settings", IconName::Settings, text::SETTINGS)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
+            )
     }
 
     /// git の処理中は、ツールバーのボタンの右に進行状況を出す（仕様書 6 章）。
@@ -1008,15 +968,17 @@ impl FerrolineApp {
         })
     }
 
-    fn render_tabs(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// いちばん上の列。タブ・タブの一覧・「＋」と、窓のボタンを置く。空いている所をつかむと窓を動かせる。
+    fn render_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let traffic_lights = cfg!(target_os = "macos") && !window.is_fullscreen();
         // スクロールする列にはタブだけを入れる（`scroll_to_item` の番号をタブの番号とそろえる）
         let mut row = div()
             .id("tabs")
             .flex()
             .flex_row()
             .items_end()
-            .size_full()
-            .px_1()
+            .h_full()
+            .max_w_full()
             .gap(px(2.))
             .track_scroll(&self.tabs_scroll)
             .overflow_x_scroll()
@@ -1045,18 +1007,17 @@ impl FerrolineApp {
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .h(px(30.))
+                    .h(px(34.))
+                    .flex_shrink_0()
                     .pl_3()
                     .pr_1()
-                    .rounded_t_md()
-                    .text_sm()
+                    .rounded_t(px(8.))
+                    .text_size(px(13.))
                     .cursor_pointer()
-                    .when(active, |d| {
-                        d.bg(bg()).border_t_2().border_color(hex(Palette::ACCENT))
-                    })
+                    .when(active, |d| d.bg(chrome()))
                     .when(!active, |d| {
                         d.text_color(hex(Palette::TEXT_DIM))
-                            .hover(|s| s.bg(hexa(0xffffff, 0.04)))
+                            .hover(|s| s.bg(shade(0.04)))
                     })
                     .on_click(cx.listener(move |this, _, window, cx| this.activate(i, window, cx)))
                     // ドラッグで並べ替える。タブの左半分なら前、右半分なら後ろに入れる
@@ -1093,8 +1054,17 @@ impl FerrolineApp {
                     .when(drop_slot == Some(i + 1) && i + 1 == count, |d| {
                         d.child(drop_marker().right(px(-2.)))
                     })
-                    .child(IconName::FolderGit2)
-                    .child(name)
+                    .child(
+                        div()
+                            .text_color(hex(if active {
+                                Palette::ACCENT
+                            } else {
+                                Palette::TEXT_DIM
+                            }))
+                            .child(IconName::FolderGit2),
+                    )
+                    // 長い名前は途中で切る（全部の名前は、タブの一覧と窓の題名で分かる）
+                    .child(div().max_w(px(220.)).truncate().child(name))
                     .when(dirty, |d| {
                         d.child(div().size(px(6.)).rounded_full().bg(hex(Palette::WARNING)))
                     })
@@ -1156,10 +1126,16 @@ impl FerrolineApp {
             );
         }
         // はみ出しの影とスクロールバーは、スクロールする列の上に重ねる
-        let mut area = div().relative().flex_1().min_w_0().h_full().child(row);
+        let mut area = div()
+            .relative()
+            .flex_shrink(1.)
+            .min_w_0()
+            .h_full()
+            .child(row);
         if let Some(bar) = tab_scrollbar(&self.tabs_scroll) {
             let fade = |left: bool| {
-                let (from, to) = (chrome(), chrome().opacity(0.));
+                let base = hex(Palette::BASE);
+                let (from, to) = (base, base.opacity(0.));
                 div()
                     .absolute()
                     .top_0()
@@ -1221,10 +1197,8 @@ impl FerrolineApp {
                                 .w(bar.thumb_w)
                                 .h(px(3.))
                                 .rounded_full()
-                                .bg(hexa(0xffffff, if dragging { 0.45 } else { 0.26 }))
-                                .group_hover("tabs-scrollbar", |s| {
-                                    s.h(px(5.)).bg(hexa(0xffffff, 0.4))
-                                }),
+                                .bg(shade(if dragging { 0.45 } else { 0.26 }))
+                                .group_hover("tabs-scrollbar", |s| s.h(px(5.)).bg(shade(0.4))),
                         ),
                 );
         }
@@ -1233,18 +1207,27 @@ impl FerrolineApp {
             .flex()
             .flex_row()
             .items_end()
-            .h(px(34.))
+            .h(px(42.))
             .flex_shrink_0()
-            .bg(chrome())
-            .border_b_1()
-            .border_color(hex(Palette::BORDER))
+            .child(
+                // macOS では左上に信号機ボタンが乗るので、その分を空ける
+                // （全画面のときはボタンが隠れるので空けない）
+                drag_area("drag-left")
+                    .h_full()
+                    .flex_shrink_0()
+                    .w(if traffic_lights {
+                        TRAFFIC_LIGHT_INSET
+                    } else {
+                        px(10.)
+                    }),
+            )
             .child(area)
-            // 一覧と「＋」は、タブがいくつあっても右端に出す
+            // 一覧と「＋」はタブのすぐ右に置く。タブが多くて列を流すときも、押し出されずに残る
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .h(px(30.))
+                    .h(px(34.))
                     .pl_1()
                     .pr_1()
                     .gap_1()
@@ -1281,6 +1264,12 @@ impl FerrolineApp {
                         ),
                     ),
             )
+            // 空いている所をつかんでウィンドウを動かす。
+            // （ボタンの上まで掴む範囲にすると、Windows がクリックを奪ってボタンが押せなくなる）
+            .child(drag_area("drag-middle").flex_1().min_w(px(40.)).h_full())
+            .when(!cfg!(target_os = "macos"), |d| {
+                d.child(window_controls(window))
+            })
     }
 
     fn render_welcome(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1326,8 +1315,10 @@ impl FerrolineApp {
                         .py_2()
                         .rounded_md()
                         .cursor_pointer()
-                        .bg(panel())
-                        .hover(|s| s.bg(hex(Palette::RAISED)))
+                        .bg(hex(Palette::BG))
+                        .border_1()
+                        .border_color(hex(Palette::BORDER))
+                        .hover(|s| s.bg(hex(Palette::SUBTLE)))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_path(&p1, true, window, cx)
                         }))
@@ -1457,6 +1448,28 @@ impl RepoView {
             }
         }
     }
+}
+
+/// ツールバーの区切りの縦線。
+fn toolbar_line() -> Div {
+    div()
+        .w(px(1.))
+        .h(px(20.))
+        .mx_1()
+        .flex_shrink_0()
+        .bg(hex(Palette::BORDER))
+}
+
+/// プル・プッシュのボタンに出す、取り込んでいない／送っていないコミットの数。
+fn count_badge(n: u32) -> Div {
+    div()
+        .px(px(6.))
+        .rounded_full()
+        .bg(hex(Palette::ACCENT))
+        .text_color(hex(0xffffff))
+        .text_size(px(11.))
+        .line_height(px(16.))
+        .child(n.to_string())
 }
 
 /// タブを落とすと入る位置の縦線。

@@ -72,11 +72,39 @@ impl AssetSource for AppAssets {
     }
 }
 
-/// 暗いテーマを当てる。すりガラスのときは、ウィンドウ全体の土台を透明にする
+/// 明るいテーマを当てる。すりガラスのときは、ウィンドウ全体の土台を透明にする
 /// （gpui-component は土台をテーマの背景色で不透明に塗るため）。
 pub fn apply_theme(translucent: bool, cx: &mut App) {
     use gpui_kit::component::{Theme, ThemeMode};
-    Theme::change(ThemeMode::Dark, None, cx);
+    use theme::{Palette, hex};
+    Theme::change(ThemeMode::Light, None, cx);
+    // 主なボタン・チェックボックス・入力欄の枠を、差し色にそろえる
+    Theme::update(cx, |t| {
+        let accent = hex(Palette::ACCENT);
+        let (hover, active) = (hex(Palette::ACCENT_HOVER), hex(Palette::ACCENT_ACTIVE));
+        t.primary = accent;
+        t.primary_hover = hover;
+        t.primary_active = active;
+        t.button_primary = accent;
+        t.button_primary_hover = hover;
+        t.button_primary_active = active;
+        t.button_primary_foreground = hex(0xffffff);
+        t.primary_foreground = hex(0xffffff);
+        let danger = hex(Palette::DANGER);
+        t.danger = danger;
+        t.danger_hover = danger.opacity(0.9);
+        t.danger_active = danger;
+        t.danger_foreground = hex(0xffffff);
+        t.button_danger = danger;
+        t.button_danger_hover = danger.opacity(0.9);
+        t.button_danger_active = danger;
+        t.button_danger_foreground = hex(0xffffff);
+        t.ring = accent;
+        t.input = hex(Palette::INPUT_BORDER);
+        t.foreground = hex(Palette::TEXT);
+        t.muted_foreground = hex(Palette::TEXT_DIM);
+        t.radius = px(4.);
+    });
     theme::set_translucent(translucent);
     if translucent {
         Theme::global_mut(cx).tokens.background = transparent_black().into();
@@ -103,7 +131,15 @@ pub fn run() {
         avatars::AvatarStore::init(cx);
         app::bind_keys(cx);
 
-        let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+        // 一覧と差分を横に並べるので、画面に収まる範囲で広めに開く
+        let screen = cx
+            .primary_display()
+            .map_or(size(px(1440.), px(900.)), |d| d.bounds().size);
+        let initial = size(
+            (screen.width * 0.92).clamp(px(900.), px(1600.)),
+            (screen.height * 0.88).clamp(px(560.), px(1000.)),
+        );
+        let bounds = Bounds::centered(None, initial, cx);
         // タイトルバーはアプリ側で描く（ツールバーと一体にする）
         let base = gpui_kit::component::TitleBar::window_options();
         let options = WindowOptions {

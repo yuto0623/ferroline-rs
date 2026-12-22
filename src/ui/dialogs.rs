@@ -51,7 +51,7 @@ pub fn show_git_error(window: &mut Window, cx: &mut App, title: &str, err: &GitE
                             .overflow_y_scroll()
                             .p_2()
                             .rounded_md()
-                            .bg(hex(Palette::BG))
+                            .bg(hex(Palette::SUBTLE))
                             .font_family(MONO)
                             .text_sm()
                             .text_color(hex(Palette::DANGER))
@@ -223,7 +223,7 @@ impl Confirm {
                         .px_3()
                         .py_2()
                         .rounded_md()
-                        .bg(hex(Palette::BG))
+                        .bg(hex(Palette::SUBTLE))
                         .border_1()
                         .border_color(hex(if this.danger {
                             Palette::DANGER
@@ -305,7 +305,7 @@ impl Confirm {
                     div()
                         .p_2()
                         .rounded_md()
-                        .bg(hex(Palette::BG))
+                        .bg(hex(Palette::SUBTLE))
                         .text_xs()
                         .text_color(hex(Palette::TEXT_DIM))
                         .child(n.clone()),

@@ -1,10 +1,10 @@
-//! Ferroline の配色（仕様書 4.1）。暗いテーマを基本にした独自のパレット。
+//! Ferroline の配色（仕様書 4.1）。Windows 11 の標準アプリになじむ明るい配色。
 //!
-//! 背景は青みのない黒鉄の灰色、差し色は控えめな鋼色。色が目立つのはグラフの線だけにする。
+//! うすい灰色の地に白い面（カード）を置き、差し色は Windows の青にする。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui_kit::{Hsla, Rgba, rgb, rgba};
+use gpui_kit::*;
 
 /// 16 進の色を Hsla にする。
 pub fn hex(c: u32) -> Hsla {
@@ -26,46 +26,62 @@ pub fn rgba_hex(c: u32) -> Rgba {
 pub struct Palette;
 
 impl Palette {
-    /// いちばん奥の背景（黒鉄。青みを入れない無彩色）
-    pub const BG: u32 = 0x17181a;
-    /// パネルの背景
-    pub const PANEL: u32 = 0x1e1f22;
-    /// ツールバー・タブ列
-    pub const CHROME: u32 = 0x131415;
-    /// 浮き上がった部品（ラベル・入力欄）
-    pub const RAISED: u32 = 0x2a2b2e;
-    pub const BORDER: u32 = 0x313236;
+    /// 中心の面（一覧・詳細・差分のカード）
+    pub const BG: u32 = 0xffffff;
+    /// 浮かぶ面（ダイアログ・ポップアップ）
+    pub const PANEL: u32 = 0xffffff;
+    /// カードの後ろの地。タブ列とサイドバーもこの上に置く
+    pub const BASE: u32 = 0xeef1f5;
+    /// ツールバーと、選んでいるタブ
+    pub const CHROME: u32 = 0xf9fafb;
+    /// 白い面の中で一段沈ませる所（差分の区切り・ダイアログの中の枠）
+    pub const SUBTLE: u32 = 0xf3f5f8;
+    /// 浮き上がった部品・選んだ行
+    pub const RAISED: u32 = 0xe9edf2;
+    pub const BORDER: u32 = 0xdfe3e8;
+    /// 入力欄とチェックボックスの枠。押せる所だと分かるように BORDER より濃くする。
+    pub const INPUT_BORDER: u32 = 0x868d96;
     /// コミットの丸の内側
-    pub const NODE: u32 = 0x222326;
-    pub const TEXT: u32 = 0xe4e4e6;
-    pub const TEXT_DIM: u32 = 0x8e9096;
-    pub const TEXT_FAINT: u32 = 0x5f6166;
-    /// 差し色（鋼）。選択・チェックアウト中・進行状況などに控えめに使う
-    pub const ACCENT: u32 = 0x9aa4b2;
-    pub const DANGER: u32 = 0xd9695f;
-    pub const WARNING: u32 = 0xd6a45a;
-    pub const ADDED: u32 = 0x6cb985;
-    pub const REMOVED: u32 = 0xd9695f;
-    pub const ADDED_BG: u32 = 0x1f2e24;
-    pub const REMOVED_BG: u32 = 0x352224;
-    pub const ADDED_WORD: u32 = 0x2b4a35;
-    pub const REMOVED_WORD: u32 = 0x55302f;
+    pub const NODE: u32 = 0xffffff;
+    pub const TEXT: u32 = 0x1b1b1b;
+    pub const TEXT_DIM: u32 = 0x555555;
+    pub const TEXT_FAINT: u32 = 0x636363;
+    /// 差し色（Windows の青）。選択・チェックアウト中・主なボタンに使う
+    pub const ACCENT: u32 = 0x005fb8;
+    pub const ACCENT_HOVER: u32 = 0x1a6fc0;
+    pub const ACCENT_ACTIVE: u32 = 0x0a5299;
+    pub const DANGER: u32 = 0xb3261e;
+    pub const WARNING: u32 = 0x8a5300;
+    pub const ADDED: u32 = 0x0f6b2f;
+    pub const REMOVED: u32 = 0xb3261e;
+    pub const ADDED_BG: u32 = 0xe4f4e8;
+    pub const REMOVED_BG: u32 = 0xfde9e7;
+    pub const ADDED_WORD: u32 = 0xb4e0c0;
+    pub const REMOVED_WORD: u32 = 0xf6c4bf;
     /// 名前変更・コピーの印
-    pub const RENAMED: u32 = 0x6aa2d4;
+    pub const RENAMED: u32 = 0x005fb8;
+}
+
+/// マウスを乗せたときなど、下の色を少しだけ暗くする重ね色。
+pub fn shade(alpha: f32) -> Hsla {
+    hexa(0x000000, alpha)
 }
 
 /// レーンの色（Ferroline 独自）。順に使い、足りなければ繰り返す。
+///
+/// 白い面の上で丸の中の頭文字まで読めるよう、色味はそのままで、白との
+/// コントラストが 4.5:1 を超える濃さにしている。
 pub const LANE_COLORS: [u32; 10] = [
-    0x4fa89e, // 青緑
-    0xd08a5a, // 橙
-    0x9188d6, // 菫
-    0xc9b45a, // 黄土
-    0xcf6f8e, // 薔薇
-    0x6aa2d4, // 空
-    0x86b56a, // 若草
-    0xb987c4, // 藤
-    0xd6a36a, // 杏
-    0x6cbcbc, // 水
+    0x3c8078, // 青緑
+    0xaa6230, // 橙
+    0x7267ca, // 菫
+    0x85742c, // 黄土
+    0xc34a71, // 薔薇
+    0x3479b6, // 空
+    0x57803f, // 若草
+    0x9f5aae, // 藤
+    0xa0692c, // 杏
+    0x3a7e7e, // 水
 ];
 
 pub fn lane_color(index: usize) -> Hsla {
@@ -89,32 +105,21 @@ pub fn is_translucent() -> bool {
     TRANSLUCENT.load(Ordering::Relaxed)
 }
 
-/// 面の色。すりガラスのときは `alpha` の濃さにし、そうでなければ不透明にする。
+/// アプリ全体の下地。タブ列とサイドバーは、この上にそのまま置く。
 ///
-/// 面は「アプリ全体の下地」の上に重なるので、見た目の濃さは
-/// 1 - (1 - 下地) × (1 - 面) になる（下地 0.45・面 0.50 で約 0.73）。
-/// 後ろが明るくても文字が読めるよう、7 割ほどの濃さにしている。
-fn surface(color: u32, alpha: f32) -> Hsla {
+/// すりガラスのときに透けるのはここだけで、カード・ツールバー・ダイアログは不透明にする。
+/// 後ろが暗くてもサイドバーの文字が読めるよう、9 割ほどの濃さにしている。
+pub fn root_bg() -> Hsla {
     if is_translucent() {
-        hexa(color, alpha)
+        hexa(Palette::BASE, 0.9)
     } else {
-        hex(color)
+        hex(Palette::BASE)
     }
 }
 
-/// アプリ全体の下地（何も置いていない所の濃さ）
-pub fn root_bg() -> Hsla {
-    surface(Palette::BG, 0.45)
-}
-
-/// コミット一覧・差分など、中心の面
+/// コミット一覧・詳細・差分など、中心の面
 pub fn bg() -> Hsla {
-    surface(Palette::BG, 0.50)
-}
-
-/// サイドバー・右パネル・見出し
-pub fn panel() -> Hsla {
-    surface(Palette::PANEL, 0.50)
+    hex(Palette::BG)
 }
 
 /// ダイアログの面。すりガラスのときも不透明にする（後ろの一覧と文字が重なって読めなくなるため）。
@@ -125,7 +130,76 @@ pub fn dialog_bg() -> Hsla {
     hex(Palette::PANEL)
 }
 
-/// ツールバー・タブ列
+/// ツールバーと、選んでいるタブ
 pub fn chrome() -> Hsla {
-    surface(Palette::CHROME, 0.50)
+    hex(Palette::CHROME)
+}
+
+/// 画面の文字の書体。欧文は Segoe UI、和文は Yu Gothic UI で描く。
+pub fn ui_font() -> Font {
+    Font {
+        fallbacks: Some(FontFallbacks::from_fonts(vec![JP_FONT.to_string()])),
+        ..font("Segoe UI")
+    }
+}
+
+/// 和文の書体。グラフの丸の頭文字にも使う。
+pub const JP_FONT: &str = "Yu Gothic UI";
+
+/// 白い面（カード）。角を丸め、細い枠で囲む。
+///
+/// GPUI は子を四角くしか切り抜かないので、下に少し余白を取り、行の背景が角からはみ出さないようにする。
+pub fn card() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(hex(Palette::BORDER))
+        .bg(bg())
+        .pb(px(4.))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LANE_COLORS, Palette};
+
+    fn luminance(c: u32) -> f32 {
+        let f = |shift: u32| {
+            let v = ((c >> shift) & 0xff) as f32 / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * f(16) + 0.7152 * f(8) + 0.0722 * f(0)
+    }
+
+    fn contrast(a: u32, b: u32) -> f32 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn text_is_readable_on_every_surface() {
+        let surfaces = [
+            Palette::BG,
+            Palette::BASE,
+            Palette::CHROME,
+            Palette::SUBTLE,
+            Palette::RAISED,
+            Palette::ADDED_BG,
+            Palette::REMOVED_BG,
+        ];
+        for text in [Palette::TEXT, Palette::TEXT_DIM, Palette::TEXT_FAINT] {
+            for s in surfaces {
+                assert!(contrast(text, s) >= 4.5, "{text:06x} on {s:06x}");
+            }
+        }
+        for c in LANE_COLORS {
+            assert!(contrast(c, Palette::NODE) >= 4.5, "{c:06x}");
+        }
+    }
 }

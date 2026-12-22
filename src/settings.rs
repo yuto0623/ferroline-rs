@@ -146,12 +146,43 @@ impl Default for ShownColumns {
             graph: true,
             author: true,
             date: true,
-            hash: true,
+            // 右パネルを広く取る配置なので、初めは隠しておく（ハッシュは右パネルに出る）
+            hash: false,
         }
     }
 }
 
 impl ShownColumns {
+    /// 一覧の幅に収まるように列を減らす。メッセージの幅が `MIN_MESSAGE` に足りないとき、
+    /// ハッシュ → 作者 → 日時の順に、足りるまで隠す（設定は変えない）。
+    /// `list_w` はコミット一覧の幅、`graph_w` はグラフの列の幅。
+    pub fn fitted(mut self, widths: &ColumnWidths, list_w: f32, graph_w: f32) -> ShownColumns {
+        let mut message = list_w;
+        if self.labels {
+            message -= widths.get(Column::Labels);
+        }
+        if self.graph {
+            message -= graph_w;
+        }
+        for c in self.right_columns() {
+            message -= widths.get(c);
+        }
+        for (col, on) in [
+            (Column::Hash, &mut self.hash),
+            (Column::Author, &mut self.author),
+            (Column::Date, &mut self.date),
+        ] {
+            if message >= MIN_MESSAGE {
+                break;
+            }
+            if *on {
+                *on = false;
+                message += widths.get(col);
+            }
+        }
+        self
+    }
+
     pub fn is_shown(&self, col: ListColumn) -> bool {
         match col {
             ListColumn::Labels => self.labels,
@@ -196,6 +227,11 @@ impl ShownColumns {
     }
 }
 
+/// 一覧が狭いときに、メッセージの列に残す幅（px）。
+const MIN_MESSAGE: f32 = 300.0;
+/// さらに狭いときに、ブランチ・タグの列を縮めてでもメッセージの列に残す幅（px）。
+const MIN_MESSAGE_NARROW: f32 = 180.0;
+
 /// コミット一覧の列。幅を変えられるもの（メッセージの列は残りの幅を使う）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
@@ -231,7 +267,7 @@ impl Default for ColumnWidths {
     fn default() -> Self {
         ColumnWidths {
             labels: 180.0,
-            author: 120.0,
+            author: 96.0,
             date: 118.0,
             hash: 76.0,
         }
@@ -239,6 +275,17 @@ impl Default for ColumnWidths {
 }
 
 impl ColumnWidths {
+    /// 一覧がとても狭いとき、ブランチ・タグの列を 100px まで縮めて、メッセージの幅を空ける。
+    /// 右側の列（作者・日時・ハッシュ）は、先に `ShownColumns::fitted` で隠れている。
+    pub fn fitted(mut self, shown: &ShownColumns, list_w: f32, graph_w: f32) -> ColumnWidths {
+        if shown.labels && shown.right_columns().is_empty() {
+            let graph_w = if shown.graph { graph_w } else { 0.0 };
+            let room = (list_w - graph_w - MIN_MESSAGE_NARROW).max(100.0);
+            self.set(Column::Labels, self.get(Column::Labels).min(room));
+        }
+        self
+    }
+
     /// 列の幅（設定ファイルを手で書き換えても、範囲の外にはしない）。
     pub fn get(&self, col: Column) -> f32 {
         let w = match col {
@@ -334,7 +381,21 @@ pub enum DateFormat {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DiffSettings {
+    /// 一覧の下に広く出すときの並べ方
     pub layout: DiffLayout,
+    /// 右パネルに出すときの並べ方。幅が狭いので別に覚え、初めは 1 列にまとめる
+    pub panel_layout: PanelDiffLayout,
+}
+
+/// 右パネルの差分の並べ方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PanelDiffLayout(pub DiffLayout);
+
+impl Default for PanelDiffLayout {
+    fn default() -> Self {
+        PanelDiffLayout(DiffLayout::Inline)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -354,10 +415,13 @@ pub struct FileSettings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum FileView {
-    #[default]
     Tree,
+    #[default]
     List,
 }
+
+/// 以前の右パネルの幅を引き継ぐ下限（px）。
+const MIN_INHERITED_RIGHT: f32 = 420.0;
 
 /// 前回の状態（開いていたタブなど）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -367,12 +431,21 @@ pub struct AppState {
     pub active_tab: usize,
     pub recent: Vec<PathBuf>,
     pub sidebar_width: Option<f32>,
+    /// 以前の配置での右パネルの幅。差分を下に出していたころの値なので、`right_width` がないときだけ使う
     pub detail_width: Option<f32>,
+    /// 右パネル（詳細と差分）の幅
+    pub right_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub detail_hidden: bool,
 }
 
 impl AppState {
+    /// 前回の右パネルの幅。以前の幅しかなければ、差分が入る幅に足りるときだけ引き継ぐ。
+    pub fn saved_right_width(&self) -> Option<f32> {
+        self.right_width
+            .or(self.detail_width.filter(|w| *w >= MIN_INHERITED_RIGHT))
+    }
+
     /// 最近のリポジトリの先頭に追加する（重複は除き、20 件まで）。
     pub fn touch_recent(&mut self, path: &Path) {
         self.recent.retain(|p| p != path);
@@ -457,14 +530,14 @@ mod tests {
         let d = ColumnWidths::default();
         // 作者｜日時 を右へ 30: 作者が広がり、日時が同じだけ狭くなる（合計は変わらない）
         let w = ColumnWidths::dragged(d, Boundary::Trade(Column::Author, Column::Date), 30.0);
-        assert_eq!((w.author, w.date, w.hash), (150.0, 88.0, 76.0));
+        assert_eq!((w.author, w.date, w.hash), (126.0, 88.0, 76.0));
         assert_eq!(w.author + w.date, d.author + d.date);
         // 日時の下限（60）を超えては動かない。作者も日時を食った分しか広がらない
         let w = ColumnWidths::dragged(d, Boundary::Trade(Column::Author, Column::Date), 500.0);
-        assert_eq!((w.author, w.date), (178.0, 60.0));
+        assert_eq!((w.author, w.date), (154.0, 60.0));
         // メッセージ｜作者 を左へ 40: 作者だけが広がる（メッセージの列が狭くなる）
         let w = ColumnWidths::dragged(d, Boundary::Shrink(Column::Author), -40.0);
-        assert_eq!((w.author, w.date), (160.0, 118.0));
+        assert_eq!((w.author, w.date), (136.0, 118.0));
         // ブランチ・タグ｜グラフ を右へ 100
         let w = ColumnWidths::dragged(d, Boundary::Grow(Column::Labels), 100.0);
         assert_eq!(w.labels, 280.0);
@@ -477,7 +550,10 @@ mod tests {
 
     #[test]
     fn boundaries_follow_hidden_columns() {
-        let mut s = ShownColumns::default();
+        let mut s = ShownColumns {
+            hash: true,
+            ..ShownColumns::default()
+        };
         assert_eq!(
             s.left_boundary(Column::Author),
             Boundary::Shrink(Column::Author)
@@ -505,11 +581,66 @@ mod tests {
     }
 
     #[test]
+    fn narrow_list_hides_columns_until_the_message_fits() {
+        let w = ColumnWidths::default();
+        let all = ShownColumns {
+            hash: true,
+            ..ShownColumns::default()
+        };
+        // 180 + 100 + 96 + 118 + 76 = 570。メッセージに 300 残れば何も隠さない
+        assert_eq!(all.fitted(&w, 870.0, 100.0), all);
+        let s = all.fitted(&w, 800.0, 100.0);
+        assert!(!s.hash && s.author && s.date);
+        let s = all.fitted(&w, 700.0, 100.0);
+        assert!(!s.hash && !s.author && s.date);
+        // どんなに狭くても、ラベルとグラフは残す
+        let s = all.fitted(&w, 300.0, 100.0);
+        assert!(s.labels && s.graph && !s.hash && !s.author && !s.date);
+        // その代わり、ラベルの列を 100 まで縮める
+        assert_eq!(w.fitted(&s, 480.0, 100.0), w);
+        assert_eq!(w.fitted(&s, 420.0, 100.0).labels, 140.0);
+        assert_eq!(w.fitted(&s, 300.0, 100.0).labels, 100.0);
+    }
+
+    #[test]
+    fn files_saved_by_the_previous_version_are_read() {
+        // 前の版が書いた形（新しいキーがない）
+        let s: Settings = serde_json::from_str(
+            r#"{"graph":{"rowHeight":30.0,"order":"topo","showRemoteBranches":true},
+                "commitList":{"dateFormat":"relative","pageSize":500,
+                  "columns":{"labels":240.0,"author":120.0,"date":118.0,"hash":76.0},
+                  "shown":{"labels":true,"graph":true,"author":false,"date":true,"hash":true}},
+                "diff":{"layout":"sideBySide"},"files":{"view":"tree"},
+                "avatars":{"enabled":true},"appearance":{"translucent":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(s.commit_list.columns.get(Column::Labels), 240.0);
+        assert!(s.commit_list.shown.hash && !s.commit_list.shown.author);
+        assert_eq!(s.files.view, FileView::Tree);
+        assert_eq!(s.diff.layout, DiffLayout::SideBySide);
+        assert_eq!(s.diff.panel_layout.0, DiffLayout::Inline);
+        assert!(s.avatars.enabled && s.appearance.translucent);
+
+        let read = |s: &str| serde_json::from_str::<AppState>(s).unwrap();
+        // 差分が入らない狭い幅は引き継がず、広げてあった幅は引き継ぐ
+        assert_eq!(read(r#"{"detailWidth":340.0}"#).saved_right_width(), None);
+        assert_eq!(
+            read(r#"{"detailWidth":600.0}"#).saved_right_width(),
+            Some(600.0)
+        );
+        assert_eq!(
+            read(r#"{"detailWidth":600.0,"rightWidth":450.0}"#).saved_right_width(),
+            Some(450.0)
+        );
+    }
+
+    #[test]
     fn keys_are_camel_case() {
         let v = serde_json::to_value(Settings::default()).unwrap();
         assert!(v["graph"]["rowHeight"].is_number());
         assert_eq!(v["commitList"]["dateFormat"], "absolute");
         assert_eq!(v["diff"]["layout"], "sideBySide");
+        assert_eq!(v["diff"]["panelLayout"], "inline");
     }
 
     #[test]
