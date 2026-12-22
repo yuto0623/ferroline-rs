@@ -33,6 +33,16 @@ gpui_kit::actions!(
         PrevTab,
         MoveTabLeft,
         MoveTabRight,
+        // ここから下は Mac のメニューバーから使う
+        About,
+        OpenSettings,
+        FetchRemote,
+        PullRemote,
+        PushRemote,
+        CreateBranch,
+        StashChanges,
+        ToggleSidebar,
+        ToggleDetail,
     ]
 );
 
@@ -40,20 +50,41 @@ const CONTEXT: &str = "Ferroline";
 
 /// キーの割り当て（独自）。検索・再読み込み・上下移動・Esc は最初の版から入れる。
 pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys(if cfg!(target_os = "macos") {
+        mac_keys()
+    } else {
+        windows_keys()
+    });
     cx.bind_keys([
-        KeyBinding::new("ctrl-f", FocusSearch, Some(CONTEXT)),
         KeyBinding::new("f5", Reload, Some(CONTEXT)),
-        KeyBinding::new("ctrl-r", Reload, Some(CONTEXT)),
         KeyBinding::new("up", SelectPrev, Some(CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(CONTEXT)),
         KeyBinding::new("escape", Dismiss, Some(CONTEXT)),
-        KeyBinding::new("ctrl-o", OpenRepository, Some(CONTEXT)),
-        KeyBinding::new("ctrl-w", CloseTab, Some(CONTEXT)),
         KeyBinding::new("ctrl-tab", NextTab, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-tab", PrevTab, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-pageup", MoveTabLeft, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-pagedown", MoveTabRight, Some(CONTEXT)),
     ]);
+}
+
+fn windows_keys() -> Vec<KeyBinding> {
+    vec![
+        KeyBinding::new("ctrl-f", FocusSearch, Some(CONTEXT)),
+        KeyBinding::new("ctrl-r", Reload, Some(CONTEXT)),
+        KeyBinding::new("ctrl-o", OpenRepository, Some(CONTEXT)),
+        KeyBinding::new("ctrl-w", CloseTab, Some(CONTEXT)),
+    ]
+}
+
+/// メニューバーには先に割り当てたキーが出るので、共通のキー（F5 など）より前に割り当てる。
+fn mac_keys() -> Vec<KeyBinding> {
+    vec![
+        KeyBinding::new("cmd-f", FocusSearch, Some(CONTEXT)),
+        KeyBinding::new("cmd-r", Reload, Some(CONTEXT)),
+        KeyBinding::new("cmd-o", OpenRepository, Some(CONTEXT)),
+        KeyBinding::new("cmd-w", CloseTab, Some(CONTEXT)),
+        KeyBinding::new("cmd-,", OpenSettings, Some(CONTEXT)),
+    ]
 }
 
 /// ドラッグ中のタブ（並べ替え）。
@@ -498,7 +529,7 @@ impl FerrolineApp {
             .option(remotes)
             .option(translucent)
             .option(avatars)
-            .note(text::AVATARS_NOTE)
+            .note(text::avatars_note())
             .ok(text::OK)
             .open(window, cx, move |window, cx| {
                 let (rhv, pgv) = (rh.value(cx), pg.value(cx));
@@ -782,6 +813,39 @@ impl Render for FerrolineApp {
                     this.activate(i, window, cx);
                 }
             }))
+            .on_action(cx.listener(|_, _: &About, window, cx| {
+                let version = concat!("バージョン ", env!("CARGO_PKG_VERSION"));
+                // 閉じるだけの案内なので、返事は待たない
+                drop(window.prompt(
+                    PromptLevel::Info,
+                    text::APP_TITLE,
+                    Some(version),
+                    &[text::OK],
+                    cx,
+                ));
+            }))
+            .on_action(
+                cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &FetchRemote, window, cx| {
+                this.with_active_window(window, cx, |t, w, cx| t.fetch(w, cx))
+            }))
+            .on_action(cx.listener(|this, _: &PullRemote, window, cx| {
+                this.with_active_window(window, cx, |t, w, cx| t.ask_pull(w, cx))
+            }))
+            .on_action(cx.listener(|this, _: &PushRemote, window, cx| {
+                this.with_active_window(window, cx, |t, w, cx| t.ask_push(None, w, cx))
+            }))
+            .on_action(cx.listener(|this, _: &CreateBranch, window, cx| {
+                this.with_active_window(window, cx, |t, w, cx| {
+                    t.ask_create_branch("HEAD".into(), w, cx)
+                })
+            }))
+            .on_action(cx.listener(|this, _: &StashChanges, window, cx| {
+                this.with_active_window(window, cx, |t, w, cx| t.ask_stash(w, cx))
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_panel(true, cx)))
+            .on_action(cx.listener(|this, _: &ToggleDetail, _, cx| this.toggle_panel(false, cx)))
             // タブ列のスクロールバーのつまみは、窓のどこまで動かしても追従させる
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                 let Some((start_x, start_offset)) = this.tabs_scrollbar_drag else {
@@ -921,11 +985,29 @@ impl FerrolineApp {
             .child(self.render_busy(cx))
             .child(div().flex_1())
             .child(
-                div().w(px(300.)).min_w(px(110.)).flex_shrink(1.).child(
-                    Input::new(&self.search)
-                        .prefix(IconName::Search)
-                        .cleanable(true),
-                ),
+                // Mac では「⌘F」を右に出す分だけ広くする
+                div()
+                    .w(px(if cfg!(target_os = "macos") {
+                        335.
+                    } else {
+                        300.
+                    }))
+                    .min_w(px(110.))
+                    .flex_shrink(1.)
+                    .child(
+                        Input::new(&self.search)
+                            .prefix(IconName::Search)
+                            .cleanable(true)
+                            .when(cfg!(target_os = "macos"), |i| {
+                                i.suffix(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_xs()
+                                        .text_color(hex(Palette::TEXT_FAINT))
+                                        .child("⌘F"),
+                                )
+                            }),
+                    ),
             )
             .when_some(matches, |d, n| {
                 d.child(
@@ -1144,9 +1226,11 @@ impl FerrolineApp {
                             },
                         ))
                         .item(
-                            PopupMenuItem::new(text::SHOW_IN_EXPLORER).on_click(move |_, _, cx| {
-                                cx.open_with_system(&p);
-                            }),
+                            PopupMenuItem::new(text::SHOW_IN_FILE_MANAGER).on_click(
+                                move |_, _, cx| {
+                                    cx.open_with_system(&p);
+                                },
+                            ),
                         )
                     }),
             );

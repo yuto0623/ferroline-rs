@@ -8,8 +8,10 @@ pub mod details;
 pub mod dialogs;
 pub mod diff_view;
 pub mod layout;
+mod menu_bar;
 pub mod menus;
 pub mod operations;
+mod platform;
 pub mod repo_view;
 pub mod sidebar;
 pub mod theme;
@@ -111,7 +113,7 @@ pub fn apply_theme(appearance: &AppearanceSettings, cx: &mut App) {
         t.input = hex(Palette::INPUT_BORDER);
         t.foreground = hex(Palette::TEXT);
         t.muted_foreground = hex(Palette::TEXT_DIM);
-        t.radius = px(4.);
+        t.radius = px(platform::STYLE.control_radius);
         if dark {
             // 部品の暗い配色はほぼ黒なので、メニュー・ツールチップ・ボタンなどを Ferroline の面の色にする
             t.background = hex(Palette::BG);
@@ -188,6 +190,9 @@ pub fn run() {
         cx.set_global(SettingsGlobal(settings));
         avatars::AvatarStore::init(cx);
         app::bind_keys(cx);
+        if cfg!(target_os = "macos") {
+            menu_bar::install(cx);
+        }
 
         // 一覧と差分を横に並べるので、画面に収まる範囲で広めに開く
         let screen = cx

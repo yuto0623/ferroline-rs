@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::*;
 
+use super::platform::STYLE;
+
 /// 明るい画面と暗い画面の色の組。どちらを使うかは、描くときに [`is_dark`] で決まる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tone {
@@ -13,7 +15,7 @@ pub struct Tone {
     pub dark: u32,
 }
 
-const fn tone(light: u32, dark: u32) -> Tone {
+pub(super) const fn tone(light: u32, dark: u32) -> Tone {
     Tone { light, dark }
 }
 
@@ -71,10 +73,10 @@ impl Palette {
     pub const TEXT: Tone = tone(0x1b1b1b, 0xe8e8ea);
     pub const TEXT_DIM: Tone = tone(0x555555, 0xc3c6cc);
     pub const TEXT_FAINT: Tone = tone(0x636363, 0xa1a5ac);
-    /// 差し色（Windows の青）。選択・チェックアウト中・主なボタンに使う
-    pub const ACCENT: Tone = tone(0x005fb8, 0x6cb4f2);
-    pub const ACCENT_HOVER: Tone = tone(0x1a6fc0, 0x85c2f6);
-    pub const ACCENT_ACTIVE: Tone = tone(0x0a5299, 0x58a2e2);
+    /// 差し色（その OS の青）。選択・チェックアウト中・主なボタンに使う
+    pub const ACCENT: Tone = STYLE.accent;
+    pub const ACCENT_HOVER: Tone = STYLE.accent_hover;
+    pub const ACCENT_ACTIVE: Tone = STYLE.accent_active;
     pub const DANGER: Tone = tone(0xb3261e, 0xf5968c);
     pub const WARNING: Tone = tone(0x8a5300, 0xdfae66);
     pub const ADDED: Tone = tone(0x0f6b2f, 0x86d49d);
@@ -84,7 +86,7 @@ impl Palette {
     pub const ADDED_WORD: Tone = tone(0xb4e0c0, 0x2f6142);
     pub const REMOVED_WORD: Tone = tone(0xf6c4bf, 0x7a3d3d);
     /// 差し色・危険色で塗ったボタンの上の文字
-    pub const ON_ACCENT: Tone = tone(0xffffff, 0x10202e);
+    pub const ON_ACCENT: Tone = STYLE.on_accent;
     pub const ON_DANGER: Tone = tone(0xffffff, 0x2b1110);
     /// 並べ方の切り替えで、選んでいる側の面
     pub const TOGGLE_ON: Tone = tone(0xffffff, 0x454a52);
@@ -171,16 +173,16 @@ pub fn chrome() -> Hsla {
     hex(Palette::CHROME)
 }
 
-/// 画面の文字の書体。欧文は Segoe UI、和文は Yu Gothic UI で描く。
+/// 画面の文字の書体。欧文と和文の書体は OS ごとに決める（`platform`）。
 pub fn ui_font() -> Font {
     Font {
         fallbacks: Some(FontFallbacks::from_fonts(vec![JP_FONT.to_string()])),
-        ..font("Segoe UI")
+        ..font(STYLE.ui_font)
     }
 }
 
 /// 和文の書体。グラフの丸の頭文字にも使う。
-pub const JP_FONT: &str = "Yu Gothic UI";
+pub const JP_FONT: &str = STYLE.jp_font;
 
 /// 白い面（カード）。角を丸め、細い枠で囲む。
 ///
@@ -190,7 +192,7 @@ pub fn card() -> Div {
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(8.))
+        .rounded(px(STYLE.card_radius))
         .border_1()
         .border_color(hex(Palette::BORDER))
         .bg(bg())
@@ -200,6 +202,7 @@ pub fn card() -> Div {
 #[cfg(test)]
 mod tests {
     use super::{LANE_COLORS, Palette, Tone};
+    use crate::ui::platform::{MAC, WINDOWS};
 
     fn luminance(c: u32) -> f32 {
         let f = |shift: u32| {
@@ -241,7 +244,8 @@ mod tests {
                 }
             }
             for text in [
-                Palette::ACCENT,
+                WINDOWS.accent,
+                MAC.accent,
                 Palette::DANGER,
                 Palette::WARNING,
                 Palette::ADDED,
@@ -256,12 +260,10 @@ mod tests {
             ok(Palette::TEXT, Palette::ADDED_WORD);
             ok(Palette::TEXT, Palette::REMOVED_WORD);
             ok(Palette::TEXT, Palette::TOGGLE_ON);
-            for fill in [
-                Palette::ACCENT,
-                Palette::ACCENT_HOVER,
-                Palette::ACCENT_ACTIVE,
-            ] {
-                ok(Palette::ON_ACCENT, fill);
+            for os in [WINDOWS, MAC] {
+                for fill in [os.accent, os.accent_hover, os.accent_active] {
+                    ok(os.on_accent, fill);
+                }
             }
             ok(Palette::ON_DANGER, Palette::DANGER);
             for c in LANE_COLORS {

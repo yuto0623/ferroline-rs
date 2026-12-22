@@ -8,11 +8,12 @@ pub mod diff;
 pub mod ops;
 pub mod parse;
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 pub use conflict::{ConflictFile, ConflictKind, Pick, Side};
 pub use diff::{DiffLine, DiffLineKind, FileDiff, Hunk};
@@ -333,8 +334,36 @@ where
 /// git を起動するコマンド（コンソールの窓は出さない）。
 fn git_command() -> Command {
     let mut cmd = Command::new("git");
+    if cfg!(target_os = "macos") {
+        static SEARCH_PATH: OnceLock<OsString> = OnceLock::new();
+        cmd.env(
+            "PATH",
+            SEARCH_PATH.get_or_init(|| {
+                let current = std::env::var_os("PATH").unwrap_or_default();
+                with_mac_tool_dirs(&current, |dir| dir.is_dir())
+            }),
+        );
+    }
     hide_console(&mut cmd);
     cmd
+}
+
+/// Mac で git と、git が呼ぶもの（git-lfs・gh・フックなど）が入ることの多い場所。
+const MAC_TOOL_DIRS: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"];
+
+/// PATH に足りない [`MAC_TOOL_DIRS`] を先頭に足す。
+///
+/// Finder や Dock から開いたアプリの PATH は `/usr/bin:/bin:/usr/sbin:/sbin` だけで、Homebrew などで
+/// 入れた git が見つからない。`/usr/bin/git` は開発ツールの導入を促すだけの仮のもののことがあるので、
+/// その前に探す。もとから PATH にある場所の順番は変えない。
+fn with_mac_tool_dirs(current: &OsStr, exists: impl Fn(&Path) -> bool) -> OsString {
+    let current_dirs: Vec<PathBuf> = std::env::split_paths(current).collect();
+    let missing = MAC_TOOL_DIRS
+        .iter()
+        .map(PathBuf::from)
+        .filter(|dir| !current_dirs.contains(dir) && exists(dir));
+    let dirs: Vec<PathBuf> = missing.chain(current_dirs.iter().cloned()).collect();
+    std::env::join_paths(dirs).unwrap_or_else(|_| current.to_os_string())
 }
 
 /// git をコンソールなしで起動する。
@@ -356,4 +385,28 @@ fn hide_console(_cmd: &mut Command) {}
 pub fn version() -> Option<(u32, u32, u32)> {
     let out = run_in(Path::new("."), ["--version"], None).ok()?;
     parse::parse_version(&out.stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    fn dirs(current: &[&str], existing: &[&str]) -> Vec<PathBuf> {
+        let path = std::env::join_paths(current).unwrap();
+        let out = super::with_mac_tool_dirs(&path, |d| existing.iter().any(|e| d == *e));
+        std::env::split_paths(&out).collect()
+    }
+
+    #[test]
+    fn mac_tool_dirs_are_searched_first_when_missing() {
+        let want = |v: &[&str]| v.iter().map(PathBuf::from).collect::<Vec<_>>();
+        // Finder から開いたとき。無い場所は足さない
+        assert_eq!(
+            dirs(&["/usr/bin", "/bin"], &["/opt/homebrew/bin"]),
+            want(&["/opt/homebrew/bin", "/usr/bin", "/bin"])
+        );
+        // ターミナルから開いたとき。もとの順番のまま
+        let shell = ["/usr/bin", "/opt/homebrew/bin"];
+        assert_eq!(dirs(&shell, &["/opt/homebrew/bin"]), want(&shell));
+    }
 }

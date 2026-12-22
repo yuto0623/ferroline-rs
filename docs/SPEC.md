@@ -23,7 +23,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 対象 OS | Windows 10/11（まず Windows のみ。macOS・Linux は後で検討） |
+| 対象 OS | Windows 10/11。macOS はコードだけ用意し、実機では未確認（[MACOS.md](MACOS.md)）。Linux は後で検討 |
 | 言語 | Rust |
 | UI | GPUI（`gpui-kit`、Apache-2.0） |
 | Git の操作 | 端末にインストール済みの git コマンドを呼び出す（ライブラリは使わない） |
@@ -43,7 +43,7 @@
 - 表記:
   - 実行ファイル: `ferroline.exe`
   - リポジトリ名: `ferroline-rs`（crate 名は `ferroline`）
-  - 設定・データの保存先: `%APPDATA%\Ferroline\`
+  - 設定・データの保存先: `%APPDATA%\Ferroline\`（macOS では `~/.config/ferroline/`）
   - 説明文: 「A Git client written in Rust」
 - 確認済み（2026-12-02）: crates.io に `ferroline` はない。GitHub の同名リポジトリは、無関係の小さなゲームが数件だけ。
 - 未確認: 商標データベース（J-PlatPat、米国 USPTO）。公開前に調べる。
@@ -90,8 +90,9 @@ Windows 11 になじむ画面にし、明るい配色と暗い配色を用意す
 - 明るさは「OS に合わせる」（初期値）「明るい」「暗い」から選ぶ。選ぶとその場で変わり、「OS に合わせる」では起動中の変更にも付いていく。
 - 下地は灰色（明 `#EEF1F5`、暗 `#191B1E`）。一覧・詳細・差分は、角を丸めた、下地より明るいカード（明 `#FFFFFF`、暗 `#25272B`）にして下地の上に並べる。暗い画面も真っ黒にはしない。
 - 差し色は青（明 `#005FB8`、暗 `#6CB4F2`）。主なボタン、選択中のブランチの印、件数の印、リンクだけに使う。赤は取り返しのつかない操作とエラーに使う。
-- 文字は Segoe UI と Yu Gothic UI。文字と背景の明るさの比は 4.5 以上にする（テストで確かめる）。
+- 文字は Segoe UI と Yu Gothic UI、等幅は Consolas。文字と背景の明るさの比は 4.5 以上にする（テストで確かめる）。
 - ウィンドウは半透明のすりガラスにできる（設定で切り替え）。透かすのは下地だけで、カードとダイアログは透かさない。
+- macOS では、書体（システムの書体・Hiragino Sans・Menlo）、差し色（明 `#0062D1`、暗 `#5AA9FF`）、角丸、サイドバーの選択の形を macOS の作法に合わせる。値は `src/ui/platform.rs` に Windows のものと並べて置く。操作のキーは ⌘ にし、メニューバーを出す。配置とグラフは同じにする。
 
 コミットグラフ:
 
@@ -215,7 +216,7 @@ Windows 11 になじむ画面にし、明るい配色と暗い配色を用意す
 
 ## 8. 設定
 
-- 保存場所: `%APPDATA%\Ferroline\settings.json`
+- 保存場所: `%APPDATA%\Ferroline\settings.json`（macOS では `~/.config/ferroline/settings.json`）
 - キーは独自に決める（例: `graph.rowHeight`、`commitList.dateFormat`、`avatars.enabled`）。
 - 設定画面をアプリ内に用意し、JSON を直接書かなくても変えられるようにする（優先度 B）。
 

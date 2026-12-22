@@ -6,7 +6,7 @@ A Git client written in Rust.
 
 ## 必要なもの
 
-- Windows 10 / 11
+- Windows 10 / 11（Mac 向けのコードもありますが、実機ではまだ動作を確かめていません。[docs/MACOS.md](docs/MACOS.md)）
 - Git 2.30 以上（`git` に PATH が通っていること）
 - ビルドする場合: Rust（edition 2024 に対応したもの）
 
@@ -65,9 +65,11 @@ cargo run --release
 | Ctrl+Tab / Ctrl+Shift+Tab | 次 / 前のタブ |
 | Ctrl+Shift+PageUp / PageDown | 選択中のタブを左 / 右へ移動 |
 
+Mac では Ctrl+F / R / O / W の代わりに ⌘F / ⌘R / ⌘O / ⌘W を使います。⌘,（設定）・⌘Q（終了）などはメニューバーに出ます。
+
 ## 設定
 
-設定は `%APPDATA%\Ferroline\settings.json` に保存されます（画面右上の歯車からも変えられます）。
+設定は `%APPDATA%\Ferroline\settings.json`（Mac では `~/.config/ferroline/settings.json`）に保存されます（画面右上の歯車からも変えられます）。
 
 ```json
 {

@@ -27,7 +27,39 @@ pub const CLOSE_OTHER_TABS: &str = "ほかのタブを閉じる";
 pub const MOVE_TAB_LEFT: &str = "左へ移動";
 pub const ALL_TABS: &str = "開いているタブの一覧";
 pub const MOVE_TAB_RIGHT: &str = "右へ移動";
-pub const SHOW_IN_EXPLORER: &str = "エクスプローラーで開く";
+pub const SHOW_IN_FILE_MANAGER: &str = if cfg!(target_os = "macos") {
+    "Finder で開く"
+} else {
+    "エクスプローラーで開く"
+};
+// ---- メニューバー（Mac だけ） ----
+pub const MENU_APP: &str = "Ferroline";
+pub const MENU_ABOUT: &str = "Ferroline について";
+pub const MENU_SETTINGS: &str = "設定…";
+pub const MENU_SERVICES: &str = "サービス";
+pub const MENU_HIDE: &str = "Ferroline を隠す";
+pub const MENU_HIDE_OTHERS: &str = "ほかを隠す";
+pub const MENU_SHOW_ALL: &str = "すべてを表示";
+pub const MENU_QUIT: &str = "Ferroline を終了";
+pub const MENU_FILE: &str = "ファイル";
+pub const MENU_OPEN: &str = "リポジトリを開く…";
+pub const MENU_EDIT: &str = "編集";
+pub const MENU_UNDO: &str = "取り消す";
+pub const MENU_REDO: &str = "やり直す";
+pub const MENU_CUT: &str = "カット";
+pub const MENU_COPY: &str = "コピー";
+pub const MENU_PASTE: &str = "ペースト";
+pub const MENU_SELECT_ALL: &str = "すべてを選択";
+pub const MENU_FIND: &str = "検索";
+pub const MENU_VIEW: &str = "表示";
+pub const MENU_FULL_SCREEN: &str = "フルスクリーンの切り替え";
+pub const MENU_REPOSITORY: &str = "リポジトリ";
+pub const MENU_WINDOW: &str = "ウインドウ";
+pub const MENU_MINIMIZE: &str = "しまう";
+pub const MENU_ZOOM: &str = "拡大／縮小";
+pub const MENU_NEXT_TAB: &str = "次のタブ";
+pub const MENU_PREV_TAB: &str = "前のタブ";
+
 pub const RECENT_REPOS: &str = "最近のリポジトリ";
 pub const NO_REPO_TITLE: &str = "リポジトリが開かれていません";
 pub const NO_REPO_HINT: &str = "フォルダを選んで、Git のリポジトリを追加してください。";
@@ -341,10 +373,20 @@ pub const THEME_LIGHT: &str = "明るい";
 pub const THEME_DARK: &str = "暗い";
 pub const SETTING_TRANSLUCENT: &str = "ウィンドウを半透明のすりガラスにする";
 pub const SETTING_AVATARS: &str = "作者のアイコンを GitHub から取得する";
-pub const AVATARS_NOTE: &str = "オンにすると、次の情報を GitHub に送ります。\n\
+/// 取れたアイコンの保存先（`settings::config_dir` の案内用の書き方）。
+const AVATARS_DIR: &str = if cfg!(target_os = "macos") {
+    "~/.config/ferroline/avatars"
+} else {
+    "%APPDATA%\\Ferroline\\avatars"
+};
+pub fn avatars_note() -> String {
+    format!(
+        "オンにすると、次の情報を GitHub に送ります。\n\
 ・作者のメールが GitHub の noreply アドレスなら、ユーザー ID（avatars.githubusercontent.com へ）\n\
 ・それ以外は、リモートが GitHub のリポジトリに限り、リポジトリ名（owner/repo）とコミットのハッシュ（api.github.com へ）\n\
-取れた画像は %APPDATA%\\Ferroline\\avatars に保存し、次からは送りません。";
+取れた画像は {AVATARS_DIR} に保存し、次からは送りません。"
+    )
+}
 
 // ---- 日時 ----
 

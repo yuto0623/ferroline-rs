@@ -69,7 +69,7 @@ pub fn show_git_error(window: &mut Window, cx: &mut App, title: &str, err: &GitE
     });
 }
 
-pub const MONO: &str = "Consolas";
+pub const MONO: &str = crate::ui::platform::STYLE.mono_font;
 
 pub fn v_flex_gap() -> Div {
     div().flex().flex_col().gap_2()

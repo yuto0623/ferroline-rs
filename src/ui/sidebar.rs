@@ -9,6 +9,7 @@ use crate::git::{RefKind, RefLabel};
 use crate::text;
 use crate::ui::commit_list::{DragPreview, DraggedBranch};
 use crate::ui::menus;
+use crate::ui::platform::STYLE;
 use crate::ui::repo_view::{RepoView, Section};
 use crate::ui::theme::{Palette, hex, hexa, shade};
 
@@ -277,17 +278,21 @@ impl RepoView {
         let in_graph = self.index_of.contains_key(&l.target);
         let mut row = sidebar_row(id, depth)
             .when(is_current, |d| {
-                // 選択中の印は、行の左端の短い縦線（Windows 11 の作法）
-                d.bg(shade(0.06)).font_weight(FontWeight::SEMIBOLD).child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top(px((ROW_H - 16.0) / 2.0))
-                        .w(px(3.))
-                        .h(px(16.))
-                        .rounded_full()
-                        .bg(hex(Palette::ACCENT)),
-                )
+                // 選択中の印は、Windows では行の左端の短い縦線、Mac では行を囲む角丸の面だけ
+                d.bg(shade(0.06))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(STYLE.selection_bar, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top(px((ROW_H - 16.0) / 2.0))
+                                .w(px(3.))
+                                .h(px(16.))
+                                .rounded_full()
+                                .bg(hex(Palette::ACCENT)),
+                        )
+                    })
             })
             .when(!in_graph, |d| d.text_color(hex(Palette::TEXT_FAINT)))
             .child(
@@ -356,7 +361,7 @@ fn sidebar_row(id: (&'static str, usize), depth: usize) -> Stateful<Div> {
         .gap(px(8.))
         .w_full()
         .h(px(ROW_H))
-        .rounded(px(4.))
+        .rounded(px(STYLE.row_radius))
         .pl(px(4.0 + depth as f32 * 10.0))
         .pr_2()
         .text_color(hex(Palette::TEXT))

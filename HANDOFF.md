@@ -56,7 +56,10 @@ src/
     operations.rs 確認ダイアログを経て git 操作を呼ぶ関数群
     menus.rs      右クリックメニュー（対象ごと）
     dialogs.rs    確認ダイアログ・エラー表示
+    platform.rs   OS ごとの書体・差し色・角丸（Windows と Mac の値を並べて持つ）
+    menu_bar.rs   Mac のメニューバー（Windows では使わない）
     sidebar.rs / theme.rs / avatars.rs
+docs/MACOS.md     Mac 向けに変えた所、未確認の所、実機のチェックリスト、型の確認のしかた
 tests/git_ops.rs  一時リポジトリで git 操作の層を確かめる結合テスト
 examples/bench.rs 読み込み時間の計測
 scripts/          Windows インストーラー（Inno Setup）
@@ -123,6 +126,7 @@ Start-Process $dst -WorkingDirectory (Split-Path $dst)
 
 | コミット | 内容 | 決めたこと・理由 |
 |---|---|---|
+| 2026-12-22 | Mac 向けの直し（書体・⌘・メニューバー・Finder・PATH） | **実機では未確認**。型だけを Windows の PC で確かめた。残りは `docs/MACOS.md`。Windows の動きと見た目は変えていない |
 | 2026-12-22 | 画面を Windows 11 になじむ明るい見た目に変えた | 6 案から F を利用者が選んだ（「グラフのデザインだけあまり変えないで」）。**グラフの描き方は変えない**。配色は明暗の 2 組（`theme::Tone`）で、`apply_theme` が設定と OS の明るさから選ぶ。差分は右パネルの下（`diff.panelLayout`）、狭いときは一覧の下（`diff.layout`） |
 | `f8be795` | 見出しの右クリックで列を出す・隠す | 案 A〜D から A を利用者が選んだ。メッセージ列は常に出す。`commitList.shown` に保存 |
 | `421b872` | 列の境目のドラッグを直した | 2 列の間の境目は**両隣で幅をやりとり**する。メッセージ列と接する境目はその列だけ変える（`settings::Boundary`） |
@@ -150,6 +154,7 @@ Start-Process $dst -WorkingDirectory (Split-Path $dst)
 - `overflow_hidden` は四角くしか切り抜かない。角の丸いカード（`theme::card()`）は、中身が角にかからないよう下に余白を取っている
 - 色は `hex(Palette::…)` で描くたびに求める。**`Hsla` を保存して使い回すと、明るさを切り替えても変わらない**
 - 暗い画面のメニュー・ツールチップなど gpui-component の部品の色は `apply_theme` で上書きしている。新しい部品を使うときは暗い画面でも撮って確かめる
+- 書体の名前を画面のコードに直接書かない（`theme::ui_font`・`JP_FONT`・`dialogs::MONO` を使う）。その OS に無い書体は GPUI が別の書体に置き換え、差分の桁がずれる
 - `Button::toggled` は読み上げ用で見た目が変わらない。選択中の見た目には `.selected()` も付ける
 - `use gpui_kit::*` は `test` マクロも持ち込む。テストのモジュールで `use super::*` とすると `#[test]` がコンパイルできなくなるので、使うものだけ読み込む
 - **gpui-component のダイアログ**は `tokens.background` で塗る → すりガラスで透ける（7 章）。`Dialog` は `.bg()` を後から上書きできる
