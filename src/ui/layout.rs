@@ -16,7 +16,7 @@ use crate::ui::theme::{Palette, card, hex};
 /// 境目のドラッグを終える。列の幅は全部のタブで共通の設定なので、ここで保存する。
 fn finish_resizing(this: &mut RepoView, cx: &mut Context<RepoView>) {
     if matches!(this.resizing, Some(Resizing::Column { .. })) {
-        let _ = cx.global::<SettingsGlobal>().0.save();
+        crate::ui::save_settings(cx);
         cx.refresh_windows();
     }
     this.resizing = None;

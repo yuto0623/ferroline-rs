@@ -3,7 +3,11 @@
 //! git の用語はカタカナにし、ブランチ名・ファイル名などの git の中の名前は訳さない。
 //! git が返すエラー文は訳さずにそのまま見せ、ここでは見出しだけを用意する。
 
+use std::path::Path;
+
 use chrono::{Local, TimeZone};
+
+use crate::settings::{Unreadable, UnreadableReason};
 
 pub const APP_NAME: &str = "Ferroline";
 pub const APP_TITLE: &str = "Ferroline for Git";
@@ -361,18 +365,86 @@ pub fn running(what: &str) -> String {
 
 // ---- 設定画面 ----
 pub const SETTINGS_TITLE: &str = "設定";
-pub const SETTING_ROW_HEIGHT: &str = "行の高さ（px）";
-pub const SETTING_DATE_RELATIVE: &str = "日時を相対表示にする（「3 時間前」）";
-pub const SETTING_DATE_ORDER: &str = "日付順に並べる（オフならトポロジカル順）";
-pub const SETTING_PAGE_SIZE: &str = "一度に読み込むコミット数";
-pub const SETTING_SHOW_REMOTES: &str = "リモートブランチをグラフに出す";
-pub const SETTING_FILE: &str = "設定ファイル";
+pub const SECTION_APPEARANCE: &str = "見た目";
 pub const SETTING_THEME: &str = "画面の明るさ";
 pub const THEME_SYSTEM: &str = "OS に合わせる";
 pub const THEME_LIGHT: &str = "明るい";
 pub const THEME_DARK: &str = "暗い";
-pub const SETTING_TRANSLUCENT: &str = "ウィンドウを半透明のすりガラスにする";
+pub const SETTING_TRANSLUCENT: &str = "背景を透かす";
+pub const SETTING_TRANSLUCENT_HINT: &str = "タブの列とサイドバーに、後ろの画面がうっすら見えます";
+pub const SETTING_ROW_SPACING: &str = "一覧の行の間隔";
+pub const ROW_NARROW: &str = "せまい";
+pub const ROW_NORMAL: &str = "標準";
+pub const ROW_WIDE: &str = "ゆったり";
+
+pub const SECTION_COMMIT_LIST: &str = "コミット一覧";
+pub const SETTING_DATE_FORMAT: &str = "日時の書き方";
+pub const SETTING_ORDER: &str = "コミットの並べ方";
+pub const ORDER_TOPO: &str = "枝ごとにまとめる";
+pub const ORDER_DATE: &str = "新しい順";
+pub const SETTING_SHOW_REMOTES: &str = "リモートブランチも表示する";
+pub const SETTING_COLUMNS: &str = "表示する列";
+
+pub const SECTION_AUTHOR: &str = "作者";
 pub const SETTING_AVATARS: &str = "作者のアイコンを GitHub から取得する";
+pub const SETTING_AVATARS_HINT: &str = "オンにすると、作者の GitHub ユーザー ID か、リポジトリ名とコミットのハッシュを GitHub に送ります。";
+pub const AVATARS_DETAIL: &str = "送る内容を見る";
+pub const TITLE_AVATARS_DETAIL: &str = "GitHub に送る内容";
+pub const TITLE_AVATARS_ON: &str = "GitHub から取得する";
+pub const AVATARS_ON_MESSAGE: &str = "作者のアイコンを GitHub から取得しますか？";
+pub const TURN_ON: &str = "オンにする";
+pub const SETTING_REPO_AUTHOR: &str = "コミットに使う名前とメール";
+pub fn repo_author_scope(repo: Option<&str>) -> String {
+    match repo {
+        Some(name) => format!("このリポジトリだけの設定（{name}）"),
+        None => "リポジトリを開くと変えられます".to_string(),
+    }
+}
+pub const CHANGE: &str = "変更…";
+pub const SAVE: &str = "保存";
+
+pub const SECTION_APP: &str = "このアプリ";
+pub const SETTING_FILE: &str = "設定ファイル";
+pub const SETTING_FILE_HINT: &str = "書き換えた内容は、アプリを開き直すと反映されます";
+pub const OPEN: &str = "開く";
+pub const SETTING_RESET: &str = "初期設定に戻す";
+pub const RESET: &str = "戻す…";
+pub const RESET_OK: &str = "初期設定に戻す";
+pub const RESET_MESSAGE: &str = "すべての設定を初期設定に戻しますか？";
+pub const RESET_NOTE: &str = "この画面の項目のほか、列の幅、差分の並べ方、変更ファイルの見せ方、設定ファイルに書いた読み込み件数も戻ります。\n\
+コミットに使う名前とメール、開いているタブは変わりません。";
+
+pub const SETTINGS_UNREADABLE: &str = "設定ファイルを読めませんでした";
+pub fn settings_unreadable(u: &Unreadable) -> String {
+    let why = match &u.reason {
+        UnreadableReason::Syntax { line, column } => {
+            format!("{line} 行目の {column} 文字目あたりに、読めない書き方があります。")
+        }
+        UnreadableReason::NotUtf8 => "文字コードが UTF-8 ではありません。".to_string(),
+        UnreadableReason::Io(e) => format!("ファイルを開けません: {e}"),
+    };
+    format!(
+        "{why}\n\
+いまは初期設定で動いています。設定画面の「設定ファイル」から開いて直し、アプリを開き直すと元の設定に戻ります。\n\
+直す前に設定を変えたときは、元の内容を {} に残します。",
+        file_name(&u.kept_as)
+    )
+}
+pub fn settings_kept(kept: &Path) -> String {
+    format!(
+        "設定を保存しました。読めなかった元のファイルは {} に残しました。",
+        file_name(kept)
+    )
+}
+pub fn settings_not_saved(error: &str) -> String {
+    format!("設定を保存できませんでした: {error}")
+}
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 /// 取れたアイコンの保存先（`settings::config_dir` の案内用の書き方）。
 const AVATARS_DIR: &str = if cfg!(target_os = "macos") {
     "~/.config/ferroline/avatars"

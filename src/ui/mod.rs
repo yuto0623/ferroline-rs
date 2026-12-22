@@ -13,6 +13,7 @@ pub mod menus;
 pub mod operations;
 mod platform;
 pub mod repo_view;
+mod settings_view;
 pub mod sidebar;
 pub mod theme;
 
@@ -28,6 +29,38 @@ use crate::text;
 pub struct SettingsGlobal(pub Settings);
 
 impl Global for SettingsGlobal {}
+
+/// 設定を保存する。保存できなかったときと、読めなかった元のファイルを別の名前で残したときは知らせる。
+pub fn save_settings(cx: &mut App) {
+    let result = cx.global::<SettingsGlobal>().0.save();
+    if matches!(result, Ok(None)) {
+        return;
+    }
+    // 描画や操作の途中で呼ばれるので、終わってから出す
+    cx.defer(move |cx| {
+        let Some(window) = cx.windows().into_iter().next() else {
+            return;
+        };
+        window
+            .update(cx, |_, window, cx| match result {
+                Ok(None) => {}
+                Ok(Some(kept)) => dialogs::notify_settings_kept(window, cx, &kept),
+                Err(e) => {
+                    let message = text::settings_not_saved(&e.to_string());
+                    dialogs::notify_error(window, cx, &message)
+                }
+            })
+            .ok();
+    });
+}
+
+/// 見た目の設定を画面に当てる。
+pub fn apply_appearance(window: &mut Window, cx: &mut App) {
+    let appearance = cx.global::<SettingsGlobal>().0.appearance.clone();
+    follow_os_appearance(&appearance, cx);
+    apply_theme(&appearance, cx);
+    window.set_background_appearance(background_appearance(appearance.translucent));
+}
 
 // 既定のアイコン以外に使うもの（Lucide、ISC ライセンス）
 icon_assets!(
@@ -183,7 +216,7 @@ pub fn background_appearance(translucent: bool) -> WindowBackgroundAppearance {
 pub fn run() {
     gpui_kit::application().with_assets(AppAssets).run(|cx| {
         gpui_kit::init(cx);
-        let settings = Settings::load();
+        let (settings, unreadable) = Settings::load();
         let translucent = settings.appearance.translucent;
         follow_os_appearance(&settings.appearance, cx);
         apply_theme(&settings.appearance, cx);
@@ -218,6 +251,12 @@ pub fn run() {
             ..base
         };
         gpui_kit::open_window(options, cx, |window, cx| {
+            if let Some(u) = unreadable {
+                // 通知はウィンドウの土台ができてから出す
+                window.defer(cx, move |window, cx| {
+                    dialogs::notify_unreadable_settings(window, cx, &u)
+                });
+            }
             cx.new(|cx| app::FerrolineApp::new(window, cx))
         })
         .expect("failed to open window");

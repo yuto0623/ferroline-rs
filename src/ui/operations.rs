@@ -1155,6 +1155,7 @@ impl RepoView {
             .target(self.repo.root().display().to_string())
             .field(name)
             .field(email)
+            .ok(text::SAVE)
             .open(window, cx, move |window, cx| {
                 let (name, email) = (n.value(cx), e.value(cx));
                 run(window, cx, &|this, window, cx| {

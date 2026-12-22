@@ -90,6 +90,31 @@ impl Default for GraphSettings {
     }
 }
 
+/// 設定画面で選ぶ、一覧の行の間隔。ファイルには高さ（`graph.rowHeight`）で書く。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowSpacing {
+    Narrow,
+    Normal,
+    Wide,
+}
+
+impl RowSpacing {
+    pub const ALL: [RowSpacing; 3] = [RowSpacing::Narrow, RowSpacing::Normal, RowSpacing::Wide];
+
+    pub fn height(self) -> f32 {
+        match self {
+            RowSpacing::Narrow => 26.0,
+            RowSpacing::Normal => 30.0,
+            RowSpacing::Wide => 36.0,
+        }
+    }
+
+    /// 高さに当てはまるもの。ファイルに書いたほかの高さなら `None`。
+    pub fn of(height: f32) -> Option<RowSpacing> {
+        Self::ALL.into_iter().find(|r| r.height() == height)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum CommitOrder {
@@ -491,12 +516,89 @@ impl Settings {
     pub fn path() -> PathBuf {
         config_dir().join("settings.json")
     }
-    pub fn load() -> Settings {
-        load_json(&Self::path())
+
+    /// 設定を読む。読めない書き方があれば初期値にして、その理由も返す。元のファイルには触らない。
+    pub fn load() -> (Settings, Option<Unreadable>) {
+        Self::load_from(&Self::path())
     }
-    pub fn save(&self) -> std::io::Result<()> {
-        save_json(&Self::path(), self)
+
+    fn load_from(path: &Path) -> (Settings, Option<Unreadable>) {
+        match Self::read(path) {
+            Ok(s) => (s.unwrap_or_default(), None),
+            Err(reason) => (
+                Settings::default(),
+                Some(Unreadable {
+                    reason,
+                    kept_as: free_backup_path(path),
+                }),
+            ),
+        }
     }
+
+    /// 設定を保存する。今のファイルが読めないときは、上書きで元の内容が消えないよう、
+    /// 先に別の名前で残し、その場所を返す。残せなければ保存しない。
+    pub fn save(&self) -> std::io::Result<Option<PathBuf>> {
+        self.save_to(&Self::path())
+    }
+
+    fn save_to(&self, path: &Path) -> std::io::Result<Option<PathBuf>> {
+        let kept = match Self::read(path) {
+            Ok(_) => None,
+            Err(_) => {
+                let to = free_backup_path(path);
+                std::fs::copy(path, &to)?;
+                Some(to)
+            }
+        };
+        save_json(path, self)?;
+        Ok(kept)
+    }
+
+    /// ファイルを読む。まだ無ければ `Ok(None)`。
+    fn read(path: &Path) -> Result<Option<Settings>, UnreadableReason> {
+        let s = match std::fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                return Err(UnreadableReason::NotUtf8);
+            }
+            Err(e) => return Err(UnreadableReason::Io(e.to_string())),
+        };
+        // メモ帳などが先頭に付ける印（BOM）は読み飛ばす
+        serde_json::from_str(s.trim_start_matches('\u{feff}'))
+            .map(Some)
+            .map_err(|e| UnreadableReason::Syntax {
+                line: e.line(),
+                column: e.column(),
+            })
+    }
+}
+
+/// 設定ファイルを読めなかったこと。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreadable {
+    pub reason: UnreadableReason,
+    /// 次に保存するとき、元の内容を残す場所
+    pub kept_as: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnreadableReason {
+    /// 読めない書き方がある（1 から数えた行と、その行の中の位置）
+    Syntax { line: usize, column: usize },
+    /// 文字コードが UTF-8 でない
+    NotUtf8,
+    /// 開けない（ほかのアプリが使っているなど）。OS のエラー文
+    Io(String),
+}
+
+/// 読めない設定ファイルを残す場所。前に残したものは上書きしない。
+fn free_backup_path(path: &Path) -> PathBuf {
+    let name = |n: usize| match n {
+        1 => path.with_extension("unreadable.json"),
+        n => path.with_extension(format!("unreadable-{n}.json")),
+    };
+    (1..).map(name).find(|p| !p.exists()).unwrap_or(name(1))
 }
 
 impl AppState {
@@ -652,6 +754,96 @@ mod tests {
             read(r#"{"detailWidth":600.0,"rightWidth":450.0}"#).saved_right_width(),
             Some(450.0)
         );
+    }
+
+    #[test]
+    fn unreadable_file_is_reported_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let read = |p: &Path| std::fs::read(p).unwrap();
+
+        // ファイルがまだ無いのは問題ではない
+        assert_eq!(Settings::load_from(&path), (Settings::default(), None));
+
+        // 読めない書き方・知らない値・UTF-8 でないファイルは、どれも知らせる
+        let broken = "{\n  \"graph\": { \"rowHeight\": 36, }\n}";
+        let cases: [(&[u8], UnreadableReason); 3] = [
+            (
+                broken.as_bytes(),
+                UnreadableReason::Syntax {
+                    line: 2,
+                    column: 31,
+                },
+            ),
+            (
+                br#"{"appearance":{"theme":"blue"}}"#,
+                UnreadableReason::Syntax {
+                    line: 1,
+                    column: 29,
+                },
+            ),
+            (b"{\"x\":\"\x93\xfa\"}", UnreadableReason::NotUtf8),
+        ];
+        for (i, (bytes, reason)) in cases.into_iter().enumerate() {
+            std::fs::write(&path, bytes).unwrap();
+            let (s, problem) = Settings::load_from(&path);
+            let problem = problem.unwrap();
+            assert_eq!((s, problem.reason), (Settings::default(), reason));
+            // 読んだだけでは何も変えない
+            assert_eq!(read(&path), bytes);
+            assert!(!problem.kept_as.exists());
+            // 保存すると、知らせた場所に元の内容が残る。前に残したものも消えない
+            let kept = Settings::default().save_to(&path).unwrap();
+            assert_eq!(kept.as_ref(), Some(&problem.kept_as));
+            assert_eq!(read(&problem.kept_as), bytes);
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), i + 2);
+            // 次からは普通に読めて、もう別の名前では残さない
+            assert_eq!(Settings::load_from(&path).1, None);
+            assert_eq!(Settings::default().save_to(&path).unwrap(), None);
+        }
+        assert_eq!(
+            read(&dir.path().join("settings.unreadable.json")),
+            broken.as_bytes()
+        );
+    }
+
+    #[test]
+    fn unreadable_file_is_not_overwritten_when_it_cannot_be_kept() {
+        // ファイルの代わりにフォルダがあると、読めず、写しも作れない
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::create_dir(&path).unwrap();
+        assert!(Settings::load_from(&path).1.is_some());
+        assert!(Settings::default().save_to(&path).is_err());
+        assert!(path.is_dir());
+    }
+
+    #[test]
+    fn hand_written_values_survive_saving() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // 先頭に BOM があっても読む
+        let text = "\u{feff}{\"graph\":{\"rowHeight\":28},\"commitList\":{\"pageSize\":2500}}";
+        std::fs::write(&path, text).unwrap();
+        let (mut s, problem) = Settings::load_from(&path);
+        assert_eq!(problem, None);
+        assert_eq!(RowSpacing::of(s.graph.row_height), None);
+        // ほかの設定を変えて保存しても、画面に出ない値は変わらない
+        s.appearance.theme = ThemeSetting::Dark;
+        s.save_to(&path).unwrap();
+        let (s, _) = Settings::load_from(&path);
+        assert_eq!(s.graph.row_height, 28.0);
+        assert_eq!(s.commit_list.page_size, 2500);
+        assert_eq!(s.appearance.theme, ThemeSetting::Dark);
+    }
+
+    #[test]
+    fn row_spacing_matches_only_its_own_heights() {
+        for r in RowSpacing::ALL {
+            assert_eq!(RowSpacing::of(r.height()), Some(r));
+        }
+        let default = Settings::default().graph.row_height;
+        assert_eq!(RowSpacing::of(default), Some(RowSpacing::Normal));
     }
 
     #[test]

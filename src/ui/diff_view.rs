@@ -342,7 +342,7 @@ fn set_layout(layout: DiffLayout, on_right: bool, cx: &mut App) {
     } else {
         g.0.diff.layout = layout;
     }
-    let _ = g.0.save();
+    crate::ui::save_settings(cx);
     cx.refresh_windows();
 }
 

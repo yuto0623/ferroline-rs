@@ -3,6 +3,7 @@
 //! 取り返しのつかない操作では、対象の名前を見出しの下にはっきり出す。
 
 use std::cell::Cell;
+use std::path::Path;
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -14,6 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::git::GitError;
+use crate::settings::Unreadable;
 use crate::text;
 use crate::ui::theme::{Palette, dialog_bg, hex};
 
@@ -23,6 +25,21 @@ pub fn notify_error(window: &mut Window, cx: &mut App, message: &str) {
 
 pub fn notify_success(window: &mut Window, cx: &mut App, message: &str) {
     window.push_notification(Notification::success(message.to_string()), cx);
+}
+
+/// 設定ファイルについての通知。同じ種類は 1 つだけ出す（新しいものに置き換わる）。
+struct SettingsFileNotice;
+
+/// 設定ファイルを読めなかったことを知らせる。閉じるまで出しておく。
+pub fn notify_unreadable_settings(window: &mut Window, cx: &mut App, u: &Unreadable) {
+    let note = Notification::warning(text::settings_unreadable(u)).title(text::SETTINGS_UNREADABLE);
+    window.push_notification(note.id::<SettingsFileNotice>().autohide(false), cx);
+}
+
+/// 読めなかった元のファイルを別の名前で残したことを知らせる。閉じるまで出しておく。
+pub fn notify_settings_kept(window: &mut Window, cx: &mut App, kept: &Path) {
+    let note = Notification::success(text::settings_kept(kept));
+    window.push_notification(note.id::<SettingsFileNotice>().autohide(false), cx);
 }
 
 /// git のエラー文を、訳さずにそのまま見せる。
@@ -119,8 +136,6 @@ impl Field {
 /// 選択肢から 1 つ選ぶ（ラジオボタン相当）。
 #[derive(Clone)]
 pub struct Choice {
-    /// 見出し。あるときは選択肢を横に並べる
-    pub title: Option<&'static str>,
     pub labels: Vec<&'static str>,
     pub selected: Rc<Cell<usize>>,
 }
@@ -128,16 +143,8 @@ pub struct Choice {
 impl Choice {
     pub fn new(labels: Vec<&'static str>, initial: usize) -> Choice {
         Choice {
-            title: None,
             labels,
             selected: Rc::new(Cell::new(initial)),
-        }
-    }
-    /// 見出しを付けて横に並べる。
-    pub fn row(title: &'static str, labels: Vec<&'static str>, initial: usize) -> Choice {
-        Choice {
-            title: Some(title),
-            ..Choice::new(labels, initial)
         }
     }
     pub fn get(&self) -> usize {
@@ -214,6 +221,9 @@ impl Confirm {
         let this = Rc::new(self);
         let on_ok = Rc::new(on_ok);
         let first = Rc::new(Cell::new(true));
+        // Enter はどこを選んでいてもダイアログの「決定」になる。「キャンセル」や閉じるボタンを
+        // 選んでいるときに実行しないよう、入力欄と決定のボタンの範囲を覚えておく
+        let (in_body, in_ok) = (cx.focus_handle(), cx.focus_handle());
         window.open_dialog(cx, move |dialog, window, cx| {
             let this = this.clone();
             if first.replace(false)
@@ -221,7 +231,7 @@ impl Confirm {
             {
                 f.state.update(cx, |s, cx| s.focus(window, cx));
             }
-            let mut body = v_flex_gap().gap_3().child(
+            let mut body = v_flex_gap().track_focus(&in_body).gap_3().child(
                 div()
                     .text_sm()
                     .text_color(hex(Palette::TEXT))
@@ -260,9 +270,7 @@ impl Confirm {
                 );
             }
             if let Some(c) = &this.choice {
-                let mut col = v_flex_gap()
-                    .gap_1()
-                    .when(c.title.is_some(), |d| d.flex_row());
+                let mut col = v_flex_gap().gap_1();
                 for (i, label) in c.labels.iter().enumerate() {
                     let sel = c.selected.clone();
                     let on = sel.get() == i;
@@ -298,18 +306,7 @@ impl Confirm {
                             .child(div().text_sm().child(*label)),
                     );
                 }
-                body = body.child(match c.title {
-                    None => col,
-                    Some(title) => v_flex_gap()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(hex(Palette::TEXT_DIM))
-                                .child(title),
-                        )
-                        .child(col),
-                });
+                body = body.child(col);
             }
             for (i, o) in this.options.iter().enumerate() {
                 let v = o.value.clone();
@@ -349,11 +346,17 @@ impl Confirm {
                 ok_button.primary()
             };
             let ok2 = on_ok.clone();
+            let (in_body, in_ok2) = (in_body.clone(), in_ok.clone());
             dialog
                 .title(this.title)
                 .w(px(480.))
                 .bg(dialog_bg())
-                .on_ok(move |_, window, cx| ok2(window, cx))
+                .on_ok(move |_, window, cx| {
+                    let confirms =
+                        in_body.contains_focused(window, cx) || in_ok2.contains_focused(window, cx);
+                    // true を返すと、何もせずに閉じる
+                    !confirms || ok2(window, cx)
+                })
                 .child(body)
                 .footer(
                     h_flex_end()
@@ -363,7 +366,7 @@ impl Confirm {
                                 .ghost()
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
-                        .child(ok_button),
+                        .child(div().track_focus(&in_ok).child(ok_button)),
                 )
         });
     }

@@ -12,10 +12,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::git::Repo;
-use crate::settings::{AppState, CommitOrder, DateFormat, ThemeSetting};
+use crate::settings::{AppState, ThemeSetting};
 use crate::text;
 use crate::ui::SettingsGlobal;
-use crate::ui::dialogs::{self, Choice, Confirm, Field, Opt, icon_button};
+use crate::ui::dialogs::{self, icon_button};
 use crate::ui::repo_view::{RepoView, RepoViewEvent};
 use crate::ui::theme::{Palette, chrome, hex, hexa, root_bg, shade, ui_font};
 
@@ -474,101 +474,20 @@ impl FerrolineApp {
     // ---- 設定画面 ----
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let s = cx.global::<SettingsGlobal>().0.clone();
-        let row_h = Field::new(
-            text::SETTING_ROW_HEIGHT,
-            &s.graph.row_height.to_string(),
-            window,
-            cx,
-        );
-        let page = Field::new(
-            text::SETTING_PAGE_SIZE,
-            &s.commit_list.page_size.to_string(),
-            window,
-            cx,
-        );
-        let relative = Opt::new(
-            text::SETTING_DATE_RELATIVE,
-            s.commit_list.date_format == DateFormat::Relative,
-        );
-        let date_order = Opt::new(text::SETTING_DATE_ORDER, s.graph.order == CommitOrder::Date);
-        let remotes = Opt::new(text::SETTING_SHOW_REMOTES, s.graph.show_remote_branches);
-        let translucent = Opt::new(text::SETTING_TRANSLUCENT, s.appearance.translucent);
-        let avatars = Opt::new(text::SETTING_AVATARS, s.avatars.enabled);
-        let tr = translucent.clone();
-        const THEMES: [ThemeSetting; 3] = [
-            ThemeSetting::System,
-            ThemeSetting::Light,
-            ThemeSetting::Dark,
-        ];
-        let theme = Choice::row(
-            text::SETTING_THEME,
-            vec![text::THEME_SYSTEM, text::THEME_LIGHT, text::THEME_DARK],
-            THEMES
-                .iter()
-                .position(|t| *t == s.appearance.theme)
-                .unwrap_or(0),
-        );
-        let th = theme.clone();
-        let (rh, pg, rel, dord, rem, av) = (
-            row_h.clone(),
-            page.clone(),
-            relative.clone(),
-            date_order.clone(),
-            remotes.clone(),
-            avatars.clone(),
-        );
-        let tabs = self.tabs.clone();
-        Confirm::new(text::SETTINGS_TITLE, text::SETTING_FILE)
-            .target(crate::settings::Settings::path().display().to_string())
-            .field(row_h)
-            .field(page)
-            .choice(theme)
-            .option(relative)
-            .option(date_order)
-            .option(remotes)
-            .option(translucent)
-            .option(avatars)
-            .note(text::avatars_note())
-            .ok(text::OK)
-            .open(window, cx, move |window, cx| {
-                let (rhv, pgv) = (rh.value(cx), pg.value(cx));
-                let g = cx.global_mut::<SettingsGlobal>();
-                if let Ok(v) = rhv.parse::<f32>() {
-                    g.0.graph.row_height = v.clamp(20.0, 60.0);
+        let app = cx.entity().downgrade();
+        let repo = self.active_tab().map(|t| t.downgrade());
+        crate::ui::settings_view::open(app, repo, window, cx);
+    }
+
+    /// 開いているタブのコミットを読み直す（まだ読んでいないタブは、開いたときに読む）。
+    pub(super) fn reload_tabs(&mut self, cx: &mut Context<Self>) {
+        for t in &self.tabs {
+            t.update(cx, |t, cx| {
+                if t.load_started {
+                    t.reload(cx);
                 }
-                if let Ok(v) = pgv.parse::<usize>() {
-                    g.0.commit_list.page_size = v.clamp(100, 100_000);
-                }
-                g.0.commit_list.date_format = if rel.get() {
-                    DateFormat::Relative
-                } else {
-                    DateFormat::Absolute
-                };
-                g.0.graph.order = if dord.get() {
-                    CommitOrder::Date
-                } else {
-                    CommitOrder::Topo
-                };
-                g.0.graph.show_remote_branches = rem.get();
-                g.0.avatars.enabled = av.get();
-                g.0.appearance.translucent = tr.get();
-                g.0.appearance.theme = THEMES[th.get()];
-                let appearance = g.0.appearance.clone();
-                let _ = g.0.save();
-                crate::ui::follow_os_appearance(&appearance, cx);
-                crate::ui::apply_theme(&appearance, cx);
-                window.set_background_appearance(crate::ui::background_appearance(tr.get()));
-                window.refresh();
-                for t in &tabs {
-                    t.update(cx, |t, cx| {
-                        if t.load_started {
-                            t.reload(cx);
-                        }
-                    });
-                }
-                true
             });
+        }
     }
 
     // ---- 確認用フック（デバッグビルドのみ） ----

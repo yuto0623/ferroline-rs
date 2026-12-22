@@ -1034,7 +1034,7 @@ impl RepoView {
     pub fn toggle_column(&mut self, col: crate::settings::ListColumn, cx: &mut Context<Self>) {
         let g = cx.global_mut::<SettingsGlobal>();
         g.0.commit_list.shown.toggle(col);
-        let _ = g.0.save();
+        crate::ui::save_settings(cx);
         cx.refresh_windows();
     }
 
@@ -1043,7 +1043,7 @@ impl RepoView {
         let g = cx.global_mut::<SettingsGlobal>();
         g.0.commit_list.shown = Default::default();
         g.0.commit_list.columns = Default::default();
-        let _ = g.0.save();
+        crate::ui::save_settings(cx);
         cx.refresh_windows();
     }
 

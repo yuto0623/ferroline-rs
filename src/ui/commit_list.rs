@@ -539,7 +539,7 @@ impl RepoView {
                     if ev.click_count >= 2 {
                         let g = cx.global_mut::<SettingsGlobal>();
                         g.0.commit_list.columns.reset(boundary);
-                        let _ = g.0.save();
+                        crate::ui::save_settings(cx);
                         cx.refresh_windows();
                         this.resizing = None;
                         return;

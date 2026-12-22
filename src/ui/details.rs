@@ -815,7 +815,7 @@ fn meta_row(label: &'static str, value: String) -> impl IntoElement {
 fn set_file_view(view: FileView, cx: &mut App) {
     let g = cx.global_mut::<SettingsGlobal>();
     g.0.files.view = view;
-    let _ = g.0.save();
+    crate::ui::save_settings(cx);
     cx.refresh_windows();
 }
 

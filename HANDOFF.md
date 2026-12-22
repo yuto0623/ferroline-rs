@@ -55,6 +55,7 @@ src/
     conflict_view.rs コンフリクトの解決画面（差分ビューの場所に出す）
     operations.rs 確認ダイアログを経て git 操作を呼ぶ関数群
     menus.rs      右クリックメニュー（対象ごと）
+    settings_view.rs 設定画面（1 枚のカード。変えたらすぐ反映）
     dialogs.rs    確認ダイアログ・エラー表示
     platform.rs   OS ごとの書体・差し色・角丸（Windows と Mac の値を並べて持つ）
     menu_bar.rs   Mac のメニューバー（Windows では使わない）
@@ -72,7 +73,7 @@ scripts/          Windows インストーラー（Inno Setup）
 - **読み込みは並行**: `load_all` で refs / log / status を `std::thread::scope` で同時に読む。`Repo::refs` の中もさらに並行
 - **git の起動は `DETACHED_PROCESS`**（[src/git/mod.rs](src/git/mod.rs) `hide_console`）。`CREATE_NO_WINDOW` だと 1 回 25 ms ほど余計にかかった。git がさらに起動する ssh・フックにも窓が出ないことは確認済み
 - **起動時は git をなるべく呼ばない**。この PC では git 1 回が約 0.1 秒かかる。`Repo::open` はふつうのリポジトリなら `.git` フォルダを探して場所を決め（`Repo::find_plain`、`rev-parse` と同じ形にそろえる）、ワークツリーなどだけ git に聞く。起動時は表示中のタブだけ先に読み込み、読み終えてから残りのタブを読む（`load_others_if_ready`）。git の版の確認は画面を出したあと裏で行う
-- **設定は `SettingsGlobal`（gpui の Global）**。変えたら `save()` して `cx.refresh_windows()`
+- **設定は `SettingsGlobal`（gpui の Global）**。変えたら `ui::save_settings(cx)`（保存の失敗や、読めないファイルを残したことを知らせる）と `cx.refresh_windows()`
 - 取り返しのつかない操作（削除・hard reset・破棄・force push・版を選んでの解決）は確認ダイアログで対象名を見せる（仕様書 6 章）
 
 ## 4. 作業の進め方（利用者との約束）
@@ -126,6 +127,7 @@ Start-Process $dst -WorkingDirectory (Split-Path $dst)
 
 | コミット | 内容 | 決めたこと・理由 |
 |---|---|---|
+| 2026-12-22 | 設定画面を 1 枚のカードに変えた | 4 案から B を利用者が選んだ。変えたらすぐ反映し、「実行」「キャンセル」はない。読み込み件数は画面から外し、ファイルの値だけ使う。読めない設定ファイルは消さずに残す |
 | 2026-12-22 | Mac 向けの直し（書体・⌘・メニューバー・Finder・PATH） | **実機では未確認**。型だけを Windows の PC で確かめた。残りは `docs/MACOS.md`。Windows の動きと見た目は変えていない |
 | 2026-12-22 | 画面を Windows 11 になじむ明るい見た目に変えた | 6 案から F を利用者が選んだ（「グラフのデザインだけあまり変えないで」）。**グラフの描き方は変えない**。配色は明暗の 2 組（`theme::Tone`）で、`apply_theme` が設定と OS の明るさから選ぶ。差分は右パネルの下（`diff.panelLayout`）、狭いときは一覧の下（`diff.layout`） |
 | `f8be795` | 見出しの右クリックで列を出す・隠す | 案 A〜D から A を利用者が選んだ。メッセージ列は常に出す。`commitList.shown` に保存 |
@@ -158,6 +160,7 @@ Start-Process $dst -WorkingDirectory (Split-Path $dst)
 - `Button::toggled` は読み上げ用で見た目が変わらない。選択中の見た目には `.selected()` も付ける
 - `use gpui_kit::*` は `test` マクロも持ち込む。テストのモジュールで `use super::*` とすると `#[test]` がコンパイルできなくなるので、使うものだけ読み込む
 - **gpui-component のダイアログ**は `tokens.background` で塗る → すりガラスで透ける（7 章）。`Dialog` は `.bg()` を後から上書きできる
+- **ダイアログの中の Enter は、どこを選んでいても「決定」（`on_ok`）になる**。ボタンやスイッチを Enter で動かすには、外側で `Confirm` アクションを先に受け取る（`settings_view::pressable`）。確認ダイアログでは「キャンセル」と閉じるボタンの上の Enter で実行しないようにしてある
 - `flex_shrink()` は引数を取る（`flex_shrink(1.)`）。ツールチップ・ドラッグには `.id(...)` が要る
 - Git Bash のヒアドキュメントで Python を流すと、`'\0'` `'\t'` が本物の NUL・タブになったり、`'''` で bash が止まったりした。**長い書き換えはスクリプトをファイルに書いてから実行**するか、Edit ツールを使う
 - `git apply --cached --unidiff-zero` で一部の塊だけを入れると、**追加だけの塊が違う位置に入る**ことがあった。コミットを細かく分けるときは、`git hash-object -w` ＋ `git update-index --cacheinfo` で中身を直接入れ、途中のコミットごとにビルドとテストを通して確かめる
