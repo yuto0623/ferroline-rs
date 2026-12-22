@@ -211,6 +211,8 @@ impl FerrolineApp {
         }
         if debug_open.is_none() && active < app.tabs.len() {
             app.active = active;
+            // 開くたびに最後のタブを見せようとしているので、選んでいるタブに向け直す
+            app.tabs_scroll.scroll_to_item(active);
         }
         app.starting = false;
         // 表示中のタブを先に読み、ほかのタブはそれを読み終えてから読む（git の取り合いを避ける）
@@ -267,6 +269,18 @@ impl FerrolineApp {
         }
     }
 
+    /// 「変更あり」の印が付くとタブの幅が広がり、選んでいるタブが列の外へ押し出されることがある。
+    /// 見えていたときだけ見え続けるようにし、利用者が列を流して外したものは動かさない。
+    fn keep_active_tab_visible(&self) {
+        let scroll = &self.tabs_scroll;
+        let visible = scroll
+            .bounds_for_item(self.active)
+            .is_some_and(|tab| tab_is_visible(tab, scroll.bounds(), scroll.offset().x));
+        if visible {
+            scroll.scroll_to_item(self.active);
+        }
+    }
+
     /// フォルダを開いてタブに加える（すでに開いていればそのタブへ移る）。
     pub fn open_path(
         &mut self,
@@ -293,6 +307,7 @@ impl FerrolineApp {
         self._subscriptions
             .push(cx.subscribe(&view, |this, _, _e: &RepoViewEvent, cx| {
                 this.load_others_if_ready(cx);
+                this.keep_active_tab_visible();
                 cx.notify()
             }));
         self.tabs.push(view);
@@ -1513,6 +1528,12 @@ fn drop_marker() -> Div {
         .bg(hex(Palette::ACCENT))
 }
 
+/// タブ（ずらす前の位置）が、列の中に端まで見えているか。
+fn tab_is_visible(tab: Bounds<Pixels>, view: Bounds<Pixels>, offset: Pixels) -> bool {
+    let slack = px(0.5);
+    tab.left() + offset >= view.left() - slack && tab.right() + offset <= view.right() + slack
+}
+
 /// タブ列のスクロールバーの寸法。はみ出していなければ None。
 struct TabScrollbar {
     /// 列の左端（窓の座標）
@@ -1553,7 +1574,20 @@ fn tab_scrollbar(scroll: &ScrollHandle) -> Option<TabScrollbar> {
 
 #[cfg(test)]
 mod tests {
-    use super::move_item;
+    use super::{move_item, tab_is_visible};
+    use gpui_kit::{Bounds, point, px, size};
+
+    #[test]
+    fn tab_visibility_counts_the_offset() {
+        let view = Bounds::new(point(px(84.), px(0.)), size(px(100.), px(42.)));
+        let tab = |x: f32| Bounds::new(point(px(x), px(8.)), size(px(40.), px(34.)));
+        assert!(tab_is_visible(tab(84.), view, px(0.)));
+        assert!(tab_is_visible(tab(144.), view, px(0.)));
+        // 一部でもはみ出していれば、見えているとは数えない
+        assert!(!tab_is_visible(tab(150.), view, px(0.)));
+        assert!(tab_is_visible(tab(150.), view, px(-10.)));
+        assert!(!tab_is_visible(tab(84.), view, px(-10.)));
+    }
 
     fn moved(from: usize, slot: usize) -> (Vec<char>, usize) {
         let mut v = vec!['a', 'b', 'c', 'd'];
