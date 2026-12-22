@@ -258,7 +258,8 @@ fn remote_fetch_push_pull() {
     let p = d.path();
     commit_file(p, "a.txt", "1\n", "r");
     let bare = tempfile::tempdir().unwrap();
-    git(bare.path(), &["init", "-q", "--bare"]);
+    // 端末の設定（init.defaultBranch）によらず、クローンが main を取り出すようにする
+    git(bare.path(), &["init", "-q", "--bare", "-b", "main"]);
     git(
         p,
         &["remote", "add", "origin", bare.path().to_str().unwrap()],
@@ -422,6 +423,11 @@ fn find_plain_matches_rev_parse() {
     let lower = PathBuf::from(p.to_string_lossy().to_lowercase());
     // 最上位・下のフォルダ・大文字小文字の違う指定のどれでも、git と同じ場所になる
     for start in [p.to_path_buf(), p.join("sub/deeper"), lower] {
+        // git に聞かずに見つけるのは Windows だけ。ほかの OS では None を返し、git に任せる
+        if !cfg!(windows) {
+            assert!(Repo::find_plain(&start).is_none());
+            continue;
+        }
         let fast = Repo::find_plain(&start).expect("plain repo");
         let slow = Repo::open_with_git(&start).unwrap();
         assert_eq!(fast.root(), slow.root(), "{}", start.display());
