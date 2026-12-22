@@ -1,5 +1,7 @@
 //! unified diff（`git diff` の出力）を読み、表示しやすい形にする。
 
+use std::ops::Range;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffLineKind {
     Context,
@@ -169,6 +171,31 @@ fn parse_range(s: &str) -> Option<(u32, u32)> {
     }
 }
 
+/// 書き換えた行の、変わった部分（それぞれのバイト範囲）。前と後ろの同じ部分を除いた残り。
+///
+/// 同じ部分が少ない行（ほとんど書き直した行）は、全体が変わったとみて None を返す。
+pub fn changed_ranges(old: &str, new: &str) -> Option<(Range<usize>, Range<usize>)> {
+    let prefix: usize = old
+        .chars()
+        .zip(new.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum();
+    let suffix: usize = old[prefix..]
+        .chars()
+        .rev()
+        .zip(new[prefix..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum();
+    let common = old[..prefix].trim_start().len() + old[old.len() - suffix..].trim_end().len();
+    let longer = old.trim().len().max(new.trim().len());
+    if common * 3 < longer {
+        return None;
+    }
+    Some((prefix..old.len() - suffix, prefix..new.len() - suffix))
+}
+
 /// 左右に並べる表示用の 1 行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideBySideRow {
@@ -219,6 +246,24 @@ pub fn side_by_side(hunk: &Hunk) -> Vec<SideBySideRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changed_part_of_a_rewritten_line() {
+        let (a, b) = ("  summary += tax;", "  summary += price * qty;");
+        let (o, n) = changed_ranges(a, b).unwrap();
+        assert_eq!((&a[o], &b[n]), ("tax", "price * qty"));
+        // 文字の途中では切らない
+        let (a, b) = ("税率は八パーセント", "税率は十パーセント");
+        let (o, n) = changed_ranges(a, b).unwrap();
+        assert_eq!((&a[o], &b[n]), ("八", "十"));
+        // 追加だけのとき、前の行の範囲は空
+        let (o, n) = changed_ranges("foo(a)", "foo(a, b)").unwrap();
+        assert!(o.is_empty() && !n.is_empty());
+        // 重なる部分を二重に数えない
+        let (o, n) = changed_ranges("aa", "aaa").unwrap();
+        assert_eq!((o.len(), n.len()), (0, 1));
+        assert_eq!(changed_ranges("let a = 1;", "return foo(bar)"), None);
+    }
 
     const SAMPLE: &str = "diff --git a/a.txt b/a.txt
 index 1111111..2222222 100644
