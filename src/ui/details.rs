@@ -6,20 +6,19 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Textarea;
-use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::git::ops::{DiffTarget, InProgress};
-use crate::git::{ChangeKind, FileChange, Side, parse::short};
+use crate::git::ops::InProgress;
+use crate::git::parse::short;
 use crate::settings::FileView;
 use crate::text;
 use crate::ui::SettingsGlobal;
 use crate::ui::dialogs::{MONO, icon_button};
-use crate::ui::menus;
-use crate::ui::repo_view::{OpenFile, RepoView, Selection};
-use crate::ui::theme::{Palette, Tone, hex, hexa, shade};
+use crate::ui::file_list::FileGroup;
+use crate::ui::repo_view::{RepoView, Selection};
+use crate::ui::theme::{Palette, hex, hexa};
 
 /// ツリー表示の 1 行。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,25 +84,6 @@ pub fn build_tree(paths: &[&str], collapsed: &HashSet<String>) -> Vec<TreeRow> {
     out
 }
 
-fn kind_color(kind: ChangeKind) -> Tone {
-    match kind {
-        ChangeKind::Added | ChangeKind::Untracked => Palette::ADDED,
-        ChangeKind::Deleted => Palette::DANGER,
-        ChangeKind::Conflicted => Palette::WARNING,
-        ChangeKind::Renamed | ChangeKind::Copied => Palette::RENAMED,
-        _ => Palette::WARNING,
-    }
-}
-
-/// ステージング画面のファイル 1 件の「ボタン」の種類。
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FileGroup {
-    Commit,
-    Staged,
-    Unstaged,
-    Conflict,
-}
-
 impl RepoView {
     pub fn render_details(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let panel = div()
@@ -123,13 +103,14 @@ impl RepoView {
                 .child(self.render_staging(window, cx))
                 .into_any_element(),
             Some(Selection::Commit(_) | Selection::Commits { .. }) => panel
-                .child(self.render_commit_detail(cx))
+                .child(self.render_commit_detail(window, cx))
                 .into_any_element(),
         }
     }
 
-    fn render_commit_detail(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(d) = self.detail.clone() else {
+    fn render_commit_detail(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let files = self.commit_rows(window, cx);
+        let Some(d) = &self.detail else {
             return div()
                 .p_3()
                 .text_color(hex(Palette::TEXT_DIM))
@@ -257,7 +238,6 @@ impl RepoView {
         col = col.child(meta.child(parents));
 
         // 変更ファイル
-        let files = d.files.clone();
         col = col.child(
             self.files_header(&format!("{}（{}）", text::CHANGED_FILES, files.len()), cx)
                 .child(
@@ -265,7 +245,7 @@ impl RepoView {
                         .on_click(cx.listener(|this, _, window, cx| this.ask_export(window, cx))),
                 ),
         );
-        col = col.child(self.render_file_list("commit-files", &files, FileGroup::Commit, cx));
+        col = col.child(self.render_file_list(FileGroup::Commit, files, cx));
         col.into_any_element()
     }
 
@@ -309,325 +289,8 @@ impl RepoView {
             )
     }
 
-    fn render_file_list(
-        &self,
-        id: &'static str,
-        files: &[FileChange],
-        group: FileGroup,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let view = cx.global::<SettingsGlobal>().0.files.view;
-        let mut col = div().flex().flex_col();
-        if files.is_empty() {
-            return col.child(
-                div()
-                    .py_1()
-                    .text_xs()
-                    .text_color(hex(Palette::TEXT_FAINT))
-                    .child(text::NO_CHANGES),
-            );
-        }
-        match view {
-            FileView::List => {
-                for (i, f) in files.iter().enumerate() {
-                    col = col.child(self.file_row(id, i, f, None, 0, group, cx));
-                }
-            }
-            FileView::Tree => {
-                let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
-                let prefix = format!("{id}:");
-                let collapsed: HashSet<String> = self
-                    .collapsed_dirs
-                    .iter()
-                    .filter_map(|d| d.strip_prefix(&prefix).map(str::to_string))
-                    .collect();
-                for (k, row) in build_tree(&paths, &collapsed).into_iter().enumerate() {
-                    match row {
-                        TreeRow::Dir { path, name, depth } => {
-                            let key = format!("{prefix}{path}");
-                            let is_collapsed = collapsed.contains(&path);
-                            col = col.child(
-                                div()
-                                    .id(SharedString::from(format!("{id}-dir-{k}")))
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_1()
-                                    .h(px(22.))
-                                    .pl(px(4.0 + depth as f32 * 14.0))
-                                    .text_sm()
-                                    .text_color(hex(Palette::TEXT_DIM))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(shade(0.05)))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if !this.collapsed_dirs.remove(&key) {
-                                            this.collapsed_dirs.insert(key.clone());
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child(if is_collapsed {
-                                        IconName::ChevronRight
-                                    } else {
-                                        IconName::ChevronDown
-                                    })
-                                    .child(if is_collapsed {
-                                        IconName::FolderClosed
-                                    } else {
-                                        IconName::FolderOpen
-                                    })
-                                    .child(name),
-                            );
-                        }
-                        TreeRow::File { index, name, depth } => {
-                            col = col.child(self.file_row(
-                                id,
-                                index,
-                                &files[index],
-                                Some(name),
-                                depth,
-                                group,
-                                cx,
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-        col
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn file_row(
-        &self,
-        id: &'static str,
-        index: usize,
-        f: &FileChange,
-        // ツリー表示での名前。None（リスト表示）なら、ファイル名の右にフォルダを添える
-        tree_name: Option<String>,
-        depth: usize,
-        group: FileGroup,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let target = match group {
-            FileGroup::Commit => None,
-            FileGroup::Conflict => Some(DiffTarget::Conflict),
-            FileGroup::Staged => Some(DiffTarget::Staged),
-            FileGroup::Unstaged => Some(if f.kind == ChangeKind::Untracked {
-                DiffTarget::Untracked
-            } else {
-                DiffTarget::Unstaged
-            }),
-        };
-        let is_open = match (&self.open_file, &target) {
-            (Some(o), Some(t)) => o.path == f.path && o.target == *t,
-            (Some(o), None) => {
-                o.path == f.path
-                    && matches!(
-                        o.target,
-                        DiffTarget::Commit { .. } | DiffTarget::Range { .. }
-                    )
-            }
-            _ => false,
-        };
-        let (name, folder) = match tree_name {
-            Some(n) => (n, None),
-            None => match f.path.rsplit_once('/') {
-                Some((dir, n)) => (n.to_string(), Some(dir.to_string())),
-                None => (f.path.clone(), None),
-            },
-        };
-        let f2 = f.clone();
-        let path = f.path.clone();
-        let tooltip_path = match &f.old_path {
-            Some(o) => format!("{o} → {}", f.path),
-            None => f.path.clone(),
-        };
-        let mut row = div()
-            .id(SharedString::from(format!("{id}-{index}")))
-            .group("file-row")
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.))
-            .h(px(28.))
-            .pl(px(6.0 + depth as f32 * 14.0))
-            .pr_1()
-            .rounded(px(4.))
-            .text_size(px(13.))
-            .cursor_pointer()
-            .when(is_open, |d| d.bg(hex(Palette::RAISED)))
-            .hover(|s| s.bg(shade(0.05)))
-            .on_click(cx.listener(move |this, _, _, cx| match &target {
-                None => this.open_commit_file(&f2, cx),
-                Some(t) => this.open(
-                    OpenFile {
-                        target: t.clone(),
-                        path: f2.path.clone(),
-                        old_path: f2.old_path.clone(),
-                    },
-                    cx,
-                ),
-            }))
-            .child(
-                div()
-                    .w(px(14.))
-                    .flex_shrink_0()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .font_family(MONO)
-                    .text_color(hex(kind_color(f.kind)))
-                    .child(f.kind.letter()),
-            )
-            .child(
-                div()
-                    // 狭いときは、ファイル名よりフォルダを先に切り詰める
-                    .flex_shrink(1.)
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_color(hex(if f.kind == ChangeKind::Deleted {
-                        Palette::TEXT_DIM
-                    } else {
-                        Palette::TEXT
-                    }))
-                    .when(f.kind == ChangeKind::Deleted, |d| d.line_through())
-                    .child(name),
-            )
-            .child(
-                div()
-                    .flex_grow(1.)
-                    .flex_shrink(20.)
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(hex(Palette::TEXT_DIM))
-                    .child(folder.unwrap_or_default()),
-            )
-            .tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(tooltip_path.clone()).build(window, cx)
-            });
-
-        // 行の中のボタンは、押しても行のクリック（ファイルを開く）には渡さない
-        match group {
-            FileGroup::Commit => {}
-            FileGroup::Conflict => {
-                let (p1, p2, p3) = (path.clone(), path.clone(), path.clone());
-                row = row
-                    .child(
-                        icon_button(
-                            SharedString::from(format!("ours-{index}")),
-                            IconName::ArrowLeft,
-                            text::USE_OURS,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.ask_resolve_with_side(p1.clone(), Side::Ours, window, cx)
-                            },
-                        )),
-                    )
-                    .child(
-                        icon_button(
-                            SharedString::from(format!("theirs-{index}")),
-                            IconName::ArrowRight,
-                            text::USE_THEIRS,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.ask_resolve_with_side(p2.clone(), Side::Theirs, window, cx)
-                            },
-                        )),
-                    )
-                    .child(
-                        icon_button(
-                            SharedString::from(format!("resolved-{index}")),
-                            IconName::Check,
-                            text::MARK_RESOLVED,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.ask_mark_resolved(p3.clone(), window, cx)
-                            },
-                        )),
-                    );
-                let p = path.clone();
-                let view = cx.entity().downgrade();
-                return row
-                    .context_menu(move |m, _w, _cx| menus::conflict_menu(m, &view, &p))
-                    .into_any_element();
-            }
-            FileGroup::Staged => {
-                let p = path.clone();
-                row = row.child(
-                    icon_button(
-                        SharedString::from(format!("unstage-{index}")),
-                        IconName::Minus,
-                        text::UNSTAGE,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.unstage_paths(vec![p.clone()], window, cx)
-                    })),
-                );
-            }
-            FileGroup::Unstaged => {
-                let (p1, p2) = (path.clone(), path.clone());
-                row = row
-                    .child(
-                        icon_button(
-                            SharedString::from(format!("discard-{index}")),
-                            IconName::Undo2,
-                            text::DISCARD,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.ask_discard(vec![p1.clone()], window, cx)
-                            },
-                        )),
-                    )
-                    .child(
-                        icon_button(
-                            SharedString::from(format!("stage-{index}")),
-                            IconName::Plus,
-                            text::STAGE,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.stage_paths(vec![p2.clone()], window, cx)
-                            },
-                        )),
-                    );
-            }
-        }
-        let p = path.clone();
-        let view = cx.entity().downgrade();
-        row.context_menu(move |m, _w, _cx| menus::file_menu(m, &view, &p))
-            .into_any_element()
-    }
-
     fn render_staging(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let _ = window;
-        let staged: Vec<FileChange> = self
-            .status
-            .staged
-            .iter()
-            .map(|e| e.change.clone())
-            .collect();
-        let unstaged: Vec<FileChange> = self
-            .status
-            .unstaged
-            .iter()
-            .filter(|e| e.conflict.is_none())
-            .map(|e| e.change.clone())
-            .collect();
-        let conflicts: Vec<FileChange> =
-            self.status.conflicts().map(|e| e.change.clone()).collect();
-        let unstaged_paths: Vec<String> = unstaged.iter().map(|f| f.path.clone()).collect();
+        let [conflicts, unstaged, staged] = self.staging_rows(window, cx);
 
         let mut col = div().flex().flex_col().gap_1().px(px(14.)).py(px(12.));
 
@@ -724,18 +387,18 @@ impl RepoView {
             col = col.child(
                 self.files_header(&format!("{}（{}）", text::CONFLICTS, conflicts.len()), cx),
             );
-            col =
-                col.child(self.render_file_list("conflicts", &conflicts, FileGroup::Conflict, cx));
+            col = col.child(self.render_file_list(FileGroup::Conflict, conflicts, cx));
         }
 
         // 未ステージ
+        let all_unstaged = unstaged.clone();
         col = col.child(
             self.files_header(&format!("{}（{}）", text::UNSTAGED, unstaged.len()), cx)
                 .when(!unstaged.is_empty(), |h| {
                     h.child(
                         icon_button("discard-all", IconName::Undo2, text::DISCARD_ALL).on_click(
                             cx.listener(move |this, _, window, cx| {
-                                this.ask_discard(unstaged_paths.clone(), window, cx)
+                                this.ask_discard(all_unstaged.paths(), window, cx)
                             }),
                         ),
                     )
@@ -746,7 +409,7 @@ impl RepoView {
                     )
                 }),
         );
-        col = col.child(self.render_file_list("unstaged", &unstaged, FileGroup::Unstaged, cx));
+        col = col.child(self.render_file_list(FileGroup::Unstaged, unstaged, cx));
 
         // ステージ済み
         col = col.child(
@@ -760,12 +423,13 @@ impl RepoView {
                     )
                 }),
         );
-        col = col.child(self.render_file_list("staged", &staged, FileGroup::Staged, cx));
+        let has_staged = !staged.is_empty();
+        col = col.child(self.render_file_list(FileGroup::Staged, staged, cx));
 
         // コミット
         let amend = self.amend;
         let can_commit = !self.commit_message.read(cx).value().trim().is_empty()
-            && (!staged.is_empty() || amend)
+            && (has_staged || amend)
             && self.busy.is_none();
         col = col
             .child(div().h(px(8.)))

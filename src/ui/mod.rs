@@ -7,6 +7,7 @@ pub mod conflict_view;
 pub mod details;
 pub mod dialogs;
 pub mod diff_view;
+mod file_list;
 pub mod layout;
 mod menu_bar;
 pub mod menus;

@@ -21,6 +21,7 @@ use crate::settings::{CommitOrder, Settings};
 use crate::text;
 use crate::ui::SettingsGlobal;
 use crate::ui::dialogs;
+use crate::ui::file_list::FileLists;
 use crate::watch::RepoWatcher;
 
 /// 一覧の 1 行が何を表すか。
@@ -158,6 +159,8 @@ pub struct RepoView {
     pub diff_scroll: UniformListScrollHandle,
     pub collapsed_sections: HashSet<Section>,
     pub collapsed_dirs: HashSet<String>,
+    /// 変更ファイルの一覧の行と、行のボタンのフォーカス
+    pub(super) file_lists: FileLists,
     pub sidebar_width: f32,
     /// 右パネルの幅。None なら窓の幅から決める
     pub right_width: Option<f32>,
@@ -246,6 +249,7 @@ impl RepoView {
             diff_scroll: UniformListScrollHandle::new(),
             collapsed_sections: HashSet::new(),
             collapsed_dirs: HashSet::new(),
+            file_lists: FileLists::default(),
             sidebar_width: 240.0,
             right_width: None,
             diff_height: None,
