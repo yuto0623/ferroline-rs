@@ -89,10 +89,25 @@ impl RepoView {
         let row_h = self.settings(cx).graph.row_height.clamp(20.0, 60.0);
         let count = self.rows.len();
         let graph_w = self.graph_width();
-        let cols = self.settings(cx).commit_list.columns;
+        let saved = self.settings(cx).commit_list.columns;
         let setting = self.settings(cx).commit_list.shown;
-        let shown = setting.fitted(&cols, list_w, graph_w);
-        let cols = cols.fitted(&shown, list_w, graph_w);
+        let shown = setting.fitted(list_w, graph_w);
+        let cols = saved.fitted(&shown, list_w, graph_w);
+        let spare = cols.spare(&shown, list_w, graph_w);
+        let header = |this: &Self, col: Column, label, cx: &mut Context<Self>| {
+            let boundary = match col {
+                Column::Labels => Boundary::Grow(Column::Labels),
+                _ => shown.left_boundary(col),
+            };
+            let resizing = move |start_x| Resizing::Column {
+                boundary,
+                start_x,
+                start: cols,
+                saved,
+                spare,
+            };
+            this.header_cell(col, label, cols.get(col), boundary, resizing, cx)
+        };
         let view = cx.entity().downgrade();
 
         let header = div()
@@ -107,20 +122,20 @@ impl RepoView {
             .text_xs()
             .text_color(hex(Palette::TEXT_DIM))
             .when(shown.labels, |d| {
-                d.child(self.header_cell(Column::Labels, text::COL_LABELS, cols, shown, cx))
+                d.child(header(self, Column::Labels, text::COL_LABELS, cx))
             })
             .when(shown.graph, |d| {
                 d.child(div().w(px(graph_w)).px_2().child(text::COL_GRAPH))
             })
             .child(div().flex_1().min_w_0().px_2().child(text::COL_MESSAGE))
             .when(shown.author, |d| {
-                d.child(self.header_cell(Column::Author, text::COL_AUTHOR, cols, shown, cx))
+                d.child(header(self, Column::Author, text::COL_AUTHOR, cx))
             })
             .when(shown.date, |d| {
-                d.child(self.header_cell(Column::Date, text::COL_DATE, cols, shown, cx))
+                d.child(header(self, Column::Date, text::COL_DATE, cx))
             })
             .when(shown.hash, |d| {
-                d.child(self.header_cell(Column::Hash, text::COL_HASH, cols, shown, cx))
+                d.child(header(self, Column::Hash, text::COL_HASH, cx))
             })
             // 見出しを右クリックすると、出す列を切り替えるメニューを出す
             .context_menu(move |menu, _w, _cx| menus::column_menu(menu, &view, setting));
@@ -514,15 +529,12 @@ impl RepoView {
         &self,
         col: Column,
         label: &'static str,
-        cols: ColumnWidths,
-        shown: ShownColumns,
+        w: f32,
+        boundary: Boundary,
+        // ドラッグを始めた位置（x）から、ドラッグ中の状態を作る
+        resizing: impl Fn(f32) -> Resizing + 'static,
         cx: &mut Context<Self>,
     ) -> Div {
-        let w = cols.get(col);
-        let boundary = match col {
-            Column::Labels => Boundary::Grow(Column::Labels),
-            _ => shown.left_boundary(col),
-        };
         let handle = div()
             .id(SharedString::from(format!("col-handle-{col:?}")))
             .absolute()
@@ -544,11 +556,7 @@ impl RepoView {
                         this.resizing = None;
                         return;
                     }
-                    this.resizing = Some(Resizing::Column {
-                        boundary,
-                        start_x: ev.position.x / px(1.0),
-                        start: cols,
-                    });
+                    this.resizing = Some(resizing(ev.position.x / px(1.0)));
                 }),
             );
         div()

@@ -193,34 +193,38 @@ impl Default for ShownColumns {
 }
 
 impl ShownColumns {
-    /// 一覧の幅に収まるように列を減らす。メッセージの幅が `MIN_MESSAGE` に足りないとき、
-    /// ハッシュ → 作者 → 日時の順に、足りるまで隠す（設定は変えない）。
+    /// 一覧の幅に収まるように列を減らす。列を最小の幅まで縮めてもメッセージに
+    /// `MIN_MESSAGE` が残らないとき、ハッシュ → 作者 → 日時の順に、足りるまで隠す（設定は変えない）。
     /// `list_w` はコミット一覧の幅、`graph_w` はグラフの列の幅。
-    pub fn fitted(mut self, widths: &ColumnWidths, list_w: f32, graph_w: f32) -> ShownColumns {
-        let mut message = list_w;
-        if self.labels {
-            message -= widths.get(Column::Labels);
-        }
-        if self.graph {
-            message -= graph_w;
-        }
-        for c in self.right_columns() {
-            message -= widths.get(c);
-        }
-        for (col, on) in [
-            (Column::Hash, &mut self.hash),
-            (Column::Author, &mut self.author),
-            (Column::Date, &mut self.date),
-        ] {
-            if message >= MIN_MESSAGE {
+    ///
+    /// いまの列の幅は見ない。見ると、列を広げるドラッグだけで列が消えてしまう。
+    /// 入りきらない幅は `ColumnWidths::fitted` で縮める。
+    pub fn fitted(mut self, list_w: f32, graph_w: f32) -> ShownColumns {
+        for col in [Column::Hash, Column::Author, Column::Date] {
+            // パネルの境目がちょうど下限で止まったとき、小数の誤差で隠さない
+            if list_w + 0.5 >= self.min_list_width(graph_w) {
                 break;
             }
-            if *on {
-                *on = false;
-                message += widths.get(col);
+            match col {
+                Column::Hash => self.hash = false,
+                Column::Author => self.author = false,
+                _ => self.date = false,
             }
         }
         self
+    }
+
+    /// この列をどれも隠さずに出せる、一覧の幅の下限。
+    pub fn min_list_width(&self, graph_w: f32) -> f32 {
+        let graph_w = if self.graph { graph_w } else { 0.0 };
+        let columns: f32 = self.sized_columns().iter().map(|c| c.range().0).sum();
+        columns + graph_w + MIN_MESSAGE
+    }
+
+    /// 出している列のうち、幅を変えられるものを左から順に。
+    fn sized_columns(&self) -> Vec<Column> {
+        let labels = self.labels.then_some(Column::Labels);
+        labels.into_iter().chain(self.right_columns()).collect()
     }
 
     pub fn is_shown(&self, col: ListColumn) -> bool {
@@ -267,10 +271,12 @@ impl ShownColumns {
     }
 }
 
-/// 一覧が狭いときに、メッセージの列に残す幅（px）。
+/// ほかの列を最小の幅にしたとき、メッセージの列に残っていてほしい幅（px）。足りなければ列を隠す。
 const MIN_MESSAGE: f32 = 300.0;
-/// さらに狭いときに、ブランチ・タグの列を縮めてでもメッセージの列に残す幅（px）。
+/// メッセージの列の最小の幅（px）。ほかの列はこれを残すところまで広げられ、入りきらなければ縮める。
 const MIN_MESSAGE_NARROW: f32 = 180.0;
+/// 自動で縮めるときの、ブランチ・タグの列の下限（px）。
+const MIN_LABELS_FITTED: f32 = 100.0;
 
 /// コミット一覧の列。幅を変えられるもの（メッセージの列は残りの幅を使う）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -315,15 +321,49 @@ impl Default for ColumnWidths {
 }
 
 impl ColumnWidths {
-    /// 一覧がとても狭いとき、ブランチ・タグの列を 100px まで縮めて、メッセージの幅を空ける。
-    /// 右側の列（作者・日時・ハッシュ）は、先に `ShownColumns::fitted` で隠れている。
+    /// 一覧に入りきらない列を縮めて、メッセージの列に `MIN_MESSAGE_NARROW` を残す（設定は変えない）。
+    /// 初期の幅より広げた分 → ブランチ・タグ（100px まで）→ 残りの列（最小の幅まで）の順に縮める。
+    /// `shown` は `ShownColumns::fitted` で列を減らしたあとのもの。
     pub fn fitted(mut self, shown: &ShownColumns, list_w: f32, graph_w: f32) -> ColumnWidths {
-        if shown.labels && shown.right_columns().is_empty() {
-            let graph_w = if shown.graph { graph_w } else { 0.0 };
-            let room = (list_w - graph_w - MIN_MESSAGE_NARROW).max(100.0);
-            self.set(Column::Labels, self.get(Column::Labels).min(room));
+        let default = ColumnWidths::default();
+        let columns = shown.sized_columns();
+        let floors: [fn(Column, f32) -> f32; 3] = [
+            |_, default| default,
+            |c, default| match c {
+                Column::Labels => MIN_LABELS_FITTED,
+                _ => default,
+            },
+            |c, _| match c {
+                Column::Labels => MIN_LABELS_FITTED,
+                _ => c.range().0,
+            },
+        ];
+        for floor in floors {
+            let over = -self.spare(shown, list_w, graph_w);
+            if over <= 0.0 {
+                break;
+            }
+            // 縮められる幅の大きい列ほど多く縮める
+            let give = |c: Column| (self.get(c) - floor(c, default.get(c))).max(0.0);
+            let total: f32 = columns.iter().map(|c| give(*c)).sum();
+            if total <= 0.0 {
+                continue;
+            }
+            let rate = (over / total).min(1.0);
+            let mut next = self;
+            for c in &columns {
+                next.set(*c, (self.get(*c) - give(*c) * rate).floor());
+            }
+            self = next;
         }
         self
+    }
+
+    /// メッセージの列に最小の幅を残したうえで、ほかの列に使える残りの幅（足りなければ負）。
+    pub fn spare(&self, shown: &ShownColumns, list_w: f32, graph_w: f32) -> f32 {
+        let graph_w = if shown.graph { graph_w } else { 0.0 };
+        let columns: f32 = shown.sized_columns().iter().map(|c| self.get(*c)).sum();
+        list_w - graph_w - columns - MIN_MESSAGE_NARROW
     }
 
     /// 列の幅（設定ファイルを手で書き換えても、範囲の外にはしない）。
@@ -357,12 +397,14 @@ impl ColumnWidths {
     ///
     /// 2 つの列の間の境目は、両隣の列の間で幅をやりとりする（片方が広がった分だけ、
     /// もう片方が狭くなる）。メッセージの列と接する境目は、相手がメッセージの列なので
-    /// 片側の列だけを変え、残りはメッセージの列が使う。
-    pub fn dragged(start: ColumnWidths, boundary: Boundary, dx: f32) -> ColumnWidths {
+    /// 片側の列だけを変え、残りはメッセージの列が使う。`spare` は、その列をあとどれだけ
+    /// 広げられるか（`ColumnWidths::spare`）。メッセージの列が最小の幅になったら止まる。
+    pub fn dragged(start: ColumnWidths, boundary: Boundary, dx: f32, spare: f32) -> ColumnWidths {
         let mut w = start;
+        let spare = spare.max(0.0).floor();
         match boundary {
-            Boundary::Grow(c) => w.set(c, start.get(c) + dx),
-            Boundary::Shrink(c) => w.set(c, start.get(c) - dx),
+            Boundary::Grow(c) => w.set(c, start.get(c) + dx.min(spare)),
+            Boundary::Shrink(c) => w.set(c, start.get(c) - dx.max(-spare)),
             Boundary::Trade(l, r) => w.trade(start, l, r, dx),
         }
         w
@@ -646,21 +688,31 @@ mod tests {
     fn dragging_a_boundary_trades_width_between_neighbors() {
         let d = ColumnWidths::default();
         // 作者｜日時 を右へ 30: 作者が広がり、日時が同じだけ狭くなる（合計は変わらない）
-        let w = ColumnWidths::dragged(d, Boundary::Trade(Column::Author, Column::Date), 30.0);
+        let w = ColumnWidths::dragged(
+            d,
+            Boundary::Trade(Column::Author, Column::Date),
+            30.0,
+            1000.0,
+        );
         assert_eq!((w.author, w.date, w.hash), (126.0, 88.0, 76.0));
         assert_eq!(w.author + w.date, d.author + d.date);
         // 日時の下限（60）を超えては動かない。作者も日時を食った分しか広がらない
-        let w = ColumnWidths::dragged(d, Boundary::Trade(Column::Author, Column::Date), 500.0);
+        let w = ColumnWidths::dragged(
+            d,
+            Boundary::Trade(Column::Author, Column::Date),
+            500.0,
+            1000.0,
+        );
         assert_eq!((w.author, w.date), (154.0, 60.0));
         // メッセージ｜作者 を左へ 40: 作者だけが広がる（メッセージの列が狭くなる）
-        let w = ColumnWidths::dragged(d, Boundary::Shrink(Column::Author), -40.0);
+        let w = ColumnWidths::dragged(d, Boundary::Shrink(Column::Author), -40.0, 1000.0);
         assert_eq!((w.author, w.date), (136.0, 118.0));
         // ブランチ・タグ｜グラフ を右へ 100
-        let w = ColumnWidths::dragged(d, Boundary::Grow(Column::Labels), 100.0);
+        let w = ColumnWidths::dragged(d, Boundary::Grow(Column::Labels), 100.0, 1000.0);
         assert_eq!(w.labels, 280.0);
         // ダブルクリックで両隣を戻す
         let b = Boundary::Trade(Column::Date, Column::Hash);
-        let mut w = ColumnWidths::dragged(d, b, 20.0);
+        let mut w = ColumnWidths::dragged(d, b, 20.0, 1000.0);
         w.reset(b);
         assert_eq!(w, d);
     }
@@ -697,26 +749,95 @@ mod tests {
         assert!(shown.labels && shown.graph && !shown.hash);
     }
 
+    /// 右側の列を全部出す設定。
+    fn all_columns() -> ShownColumns {
+        ShownColumns {
+            hash: true,
+            ..ShownColumns::default()
+        }
+    }
+
     #[test]
     fn narrow_list_hides_columns_until_the_message_fits() {
         let w = ColumnWidths::default();
-        let all = ShownColumns {
-            hash: true,
-            ..ShownColumns::default()
-        };
-        // 180 + 100 + 96 + 118 + 76 = 570。メッセージに 300 残れば何も隠さない
-        assert_eq!(all.fitted(&w, 870.0, 100.0), all);
-        let s = all.fitted(&w, 800.0, 100.0);
+        let all = all_columns();
+        // 最小の幅は 80 + 100 + 50 + 60 + 50 = 340。メッセージに 300 残れば何も隠さない
+        assert_eq!(all.fitted(640.0, 100.0), all);
+        assert_eq!(all.fitted(639.99, 100.0), all);
+        let s = all.fitted(639.0, 100.0);
         assert!(!s.hash && s.author && s.date);
-        let s = all.fitted(&w, 700.0, 100.0);
+        let s = all.fitted(589.0, 100.0);
         assert!(!s.hash && !s.author && s.date);
         // どんなに狭くても、ラベルとグラフは残す
-        let s = all.fitted(&w, 300.0, 100.0);
+        let s = all.fitted(300.0, 100.0);
         assert!(s.labels && s.graph && !s.hash && !s.author && !s.date);
         // その代わり、ラベルの列を 100 まで縮める
         assert_eq!(w.fitted(&s, 480.0, 100.0), w);
         assert_eq!(w.fitted(&s, 420.0, 100.0).labels, 140.0);
         assert_eq!(w.fitted(&s, 300.0, 100.0).labels, 100.0);
+    }
+
+    #[test]
+    fn dragging_a_boundary_never_hides_a_column() {
+        let boundaries = [
+            Boundary::Grow(Column::Labels),
+            Boundary::Shrink(Column::Author),
+            Boundary::Trade(Column::Author, Column::Date),
+            Boundary::Trade(Column::Date, Column::Hash),
+        ];
+        let graph_w = 88.0;
+        for list_w in (628..1400).step_by(7).map(|w| w as f32) {
+            let shown = all_columns().fitted(list_w, graph_w);
+            assert_eq!(shown, all_columns());
+            let start = ColumnWidths::default().fitted(&shown, list_w, graph_w);
+            let spare = start.spare(&shown, list_w, graph_w);
+            for b in boundaries {
+                for dx in (-900..=900).step_by(50).map(|dx| dx as f32) {
+                    let w = ColumnWidths::dragged(start, b, dx, spare);
+                    // 描くときに縮め直されない = 境目が指した位置からずれない
+                    assert_eq!(w.fitted(&shown, list_w, graph_w), w, "{list_w} {b:?} {dx}");
+                    assert!(w.spare(&shown, list_w, graph_w) >= 0.0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn boundary_follows_the_pointer_until_the_message_is_narrowest() {
+        // 直す前は、メッセージが 300 を切った所（左へ 41px）で作者の列が消えていた
+        let (list_w, graph_w) = (798.0, 64.0);
+        let shown = ShownColumns::default().fitted(list_w, graph_w);
+        let start = ColumnWidths::default().fitted(&shown, list_w, graph_w);
+        assert_eq!(start, ColumnWidths::default());
+        let spare = start.spare(&shown, list_w, graph_w);
+        let author = |dx| {
+            let b = Boundary::Shrink(Column::Author);
+            ColumnWidths::dragged(start, b, dx, spare).author
+        };
+        assert_eq!(author(-41.0), 137.0);
+        assert_eq!(author(-160.0), 256.0);
+        // メッセージが 180 になったら、そこで止まる
+        assert_eq!(author(-600.0), 256.0);
+        assert_eq!(author(600.0), 50.0);
+    }
+
+    #[test]
+    fn too_wide_columns_shrink_to_fit_and_come_back() {
+        let saved = ColumnWidths {
+            labels: 520.0,
+            author: 320.0,
+            date: 240.0,
+            hash: 200.0,
+        };
+        let all = all_columns();
+        // 保存した幅が大きすぎても、隠さずに縮めて出す
+        let shown = all.fitted(700.0, 88.0);
+        assert_eq!(shown, all);
+        let w = saved.fitted(&shown, 700.0, 88.0);
+        assert!(w.spare(&shown, 700.0, 88.0) >= 0.0);
+        assert!(w.labels >= 100.0 && w.author >= 50.0 && w.date >= 60.0 && w.hash >= 50.0);
+        // 窓を広げれば、保存した幅に戻る
+        assert_eq!(saved.fitted(&shown, 1600.0, 88.0), saved);
     }
 
     #[test]

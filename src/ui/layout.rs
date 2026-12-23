@@ -33,6 +33,8 @@ const TOP_H: f32 = 90.0;
 /// コミット一覧に残す幅。足りなければ右パネルを狭める
 const MIN_LIST_W: f32 = 420.0;
 const MIN_RIGHT_W: f32 = 260.0;
+/// サイドバーが窓に占める割合の上限
+const MAX_SIDEBAR_RATIO: f32 = 0.24;
 /// 右パネルに差分を出すのに要る幅
 const MIN_DIFF_W: f32 = 380.0;
 
@@ -46,14 +48,47 @@ struct Sizes {
     diff_on_right: bool,
 }
 
+/// サイドバーをドラッグで広げられる限り。一覧に `min_list` を残す。
+/// `right` は右パネルに使いたい幅（隠していれば None）。
+fn sidebar_limit(w: f32, right: Option<f32>, min_list: f32) -> f32 {
+    let right = match right {
+        // 一覧が `MIN_LIST_W` より広い間は、右パネルは縮まない
+        Some(right) if min_list > MIN_LIST_W => right.max(MIN_RIGHT_W) + GAP,
+        Some(_) => MIN_RIGHT_W + GAP,
+        None => 0.0,
+    };
+    (w - GAP * 2.0 - right - min_list).min(w * MAX_SIDEBAR_RATIO)
+}
+
+/// 右パネルをドラッグで広げられる限り。`sidebar` はサイドバーに使っている幅。
+fn right_limit(w: f32, sidebar: f32, min_list: f32) -> f32 {
+    (w - sidebar - GAP * 3.0 - min_list.max(MIN_LIST_W)).min(w * 0.6)
+}
+
 impl RepoView {
+    /// 右パネルに使いたい幅（一覧が狭くなりすぎるときは、これより縮める）。
+    fn wanted_right(&self, w: f32) -> f32 {
+        self.right_width.unwrap_or((w * 0.31).clamp(340.0, 640.0))
+    }
+
+    /// いま出ている列を隠さずに済む、コミット一覧の幅。隠れる列がなければ 0。
+    fn min_list_width(&self, list_w: f32, cx: &App) -> f32 {
+        let graph_w = self.graph_width();
+        let shown = self.settings(cx).commit_list.shown.fitted(list_w, graph_w);
+        if shown.right_columns().is_empty() {
+            0.0
+        } else {
+            shown.min_list_width(graph_w)
+        }
+    }
+
     fn sizes(&self, window: &Window) -> Sizes {
         let view = window.viewport_size();
         let (w, h) = (f(view.width), f(view.height));
-        let sidebar = self.sidebar_width.min(w * 0.24);
+        let sidebar = self.sidebar_width.min(w * MAX_SIDEBAR_RATIO);
         let sidebar_used = if self.sidebar_hidden { 0.0 } else { sidebar };
         // 左右の端とサイドバーの右のすき間、一覧と右パネルの間のすき間
-        let wanted = self.right_width.unwrap_or((w * 0.31).clamp(340.0, 640.0));
+        let wanted = self.wanted_right(w);
         let room = w - sidebar_used - GAP * 3.0 - MIN_LIST_W;
         let right = wanted.min(room).max(MIN_RIGHT_W);
         let list =
@@ -126,6 +161,7 @@ fn handle(id: &'static str, vertical: bool) -> Stateful<Div> {
 impl Render for RepoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sizes = self.sizes(window);
+        let min_list = self.min_list_width(sizes.list, cx);
         let show_diff = self.open_file.is_some();
         let (sidebar_now, right_now, diff_now) = (sizes.sidebar, sizes.right, sizes.diff);
 
@@ -186,15 +222,32 @@ impl Render for RepoView {
                     return;
                 }
                 let size = window.viewport_size();
+                let w = f(size.width);
                 match r {
-                    Resizing::Sidebar { start_x, start_w } => {
-                        this.sidebar_width =
-                            (start_w + f(ev.position.x) - start_x).clamp(140.0, 520.0);
+                    Resizing::Sidebar {
+                        start_x,
+                        start_w,
+                        min_list,
+                    } => {
+                        let right = (!this.detail_hidden).then(|| this.wanted_right(w));
+                        this.sidebar_width = (start_w + f(ev.position.x) - start_x)
+                            .min(sidebar_limit(w, right, min_list))
+                            .clamp(140.0, 520.0);
                     }
-                    Resizing::Detail { start_x, start_w } => {
+                    Resizing::Detail {
+                        start_x,
+                        start_w,
+                        min_list,
+                    } => {
+                        let sidebar = if this.sidebar_hidden {
+                            0.0
+                        } else {
+                            this.sizes(window).sidebar
+                        };
                         this.right_width = Some(
                             (start_w - (f(ev.position.x) - start_x))
-                                .clamp(MIN_RIGHT_W, f(size.width) * 0.6),
+                                .min(right_limit(w, sidebar, min_list))
+                                .max(MIN_RIGHT_W),
                         );
                     }
                     Resizing::Diff { start_y, start_h } => {
@@ -207,10 +260,14 @@ impl Render for RepoView {
                         boundary,
                         start_x,
                         start,
+                        saved,
+                        spare,
                     } => {
                         let dx = f(ev.position.x) - start_x;
+                        let dragged = ColumnWidths::dragged(start, boundary, dx, spare);
+                        // 押しただけ、または元の位置に戻したときは、保存してあった幅を変えない
                         cx.global_mut::<SettingsGlobal>().0.commit_list.columns =
-                            ColumnWidths::dragged(start, boundary, dx);
+                            if dragged == start { saved } else { dragged };
                     }
                 }
                 cx.notify();
@@ -247,6 +304,7 @@ impl Render for RepoView {
                                 this.resizing = Some(Resizing::Sidebar {
                                     start_x: f(ev.position.x),
                                     start_w: sidebar_now,
+                                    min_list,
                                 });
                             }),
                         )
@@ -275,6 +333,7 @@ impl Render for RepoView {
                         this.resizing = Some(Resizing::Detail {
                             start_x: f(ev.position.x),
                             start_w: right_now,
+                            min_list,
                         });
                     }),
                 ))
@@ -300,5 +359,25 @@ impl Render for RepoView {
                 ),
         );
         root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GAP, MIN_LIST_W, right_limit, sidebar_limit};
+
+    #[test]
+    fn panels_stop_before_the_list_gets_too_narrow() {
+        let (w, min_list) = (1400.0, 578.0);
+        // 右パネル: 一覧に min_list が残る所で止まる
+        let right = right_limit(w, 240.0, min_list);
+        assert_eq!(w - 240.0 - GAP * 3.0 - right, min_list);
+        // サイドバー: 右パネルの幅はそのままで、一覧に min_list が残る所で止まる
+        let sidebar = sidebar_limit(w, Some(500.0), min_list);
+        assert_eq!(w - sidebar - GAP * 3.0 - 500.0, min_list);
+        // 隠れる列がなければ、これまでどおりの限りまで広げられる
+        assert_eq!(right_limit(w, 240.0, 0.0), w - 240.0 - 30.0 - MIN_LIST_W);
+        assert_eq!(sidebar_limit(w, Some(500.0), 0.0), w * 0.24);
+        assert_eq!(sidebar_limit(w, None, min_list), w * 0.24);
     }
 }

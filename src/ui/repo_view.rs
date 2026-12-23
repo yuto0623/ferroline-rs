@@ -78,10 +78,13 @@ pub enum Resizing {
     Sidebar {
         start_x: f32,
         start_w: f32,
+        /// コミット一覧に残す幅。これより狭めると、出ている列が隠れる
+        min_list: f32,
     },
     Detail {
         start_x: f32,
         start_w: f32,
+        min_list: f32,
     },
     Diff {
         start_y: f32,
@@ -91,7 +94,12 @@ pub enum Resizing {
     Column {
         boundary: crate::settings::Boundary,
         start_x: f32,
+        /// ドラッグを始めたときに見えていた幅
         start: crate::settings::ColumnWidths,
+        /// そのとき保存してあった幅（窓が狭くて縮めていると `start` と違う）
+        saved: crate::settings::ColumnWidths,
+        /// メッセージの列を狭めて、ほかの列に使える幅
+        spare: f32,
     },
 }
 
