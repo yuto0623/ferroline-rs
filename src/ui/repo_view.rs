@@ -116,6 +116,8 @@ pub struct RepoView {
     pub refs: Refs,
     pub status: Status,
     pub in_progress: Option<InProgress>,
+    /// 今のブランチをプルすると上書きされてしまう、追加していないファイル（▼ のメニュー用）
+    pub pull_blockers: Vec<String>,
     /// リモートが GitHub ならそのリポジトリ（アイコンの取得に使う）
     pub github: Option<crate::avatar::GitHubRepo>,
     pub limit: usize,
@@ -184,6 +186,7 @@ struct Loaded {
     refs: Refs,
     status: Status,
     in_progress: Option<InProgress>,
+    pull_blockers: Vec<String>,
     github: Option<crate::avatar::GitHubRepo>,
 }
 
@@ -211,6 +214,7 @@ impl RepoView {
             refs: Refs::default(),
             status: Status::default(),
             in_progress: None,
+            pull_blockers: Vec::new(),
             github: None,
             limit: settings.commit_list.page_size.max(100),
             has_more: false,
@@ -353,18 +357,27 @@ impl RepoView {
     pub fn refresh_status(&mut self, cx: &mut Context<Self>) {
         let repo = self.repo.clone();
         let generation = self.load_gen;
+        let only_behind = only_behind(&self.refs);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { repo.status().map(|s| (s, repo.in_progress())) })
+                .spawn(async move {
+                    let (status, blockers) = std::thread::scope(|s| {
+                        let blockers = s.spawn(|| Ok(current_pull_blockers(&repo, only_behind)));
+                        (repo.status(), join(blockers))
+                    });
+                    status.map(|s| (s, repo.in_progress(), blockers.unwrap_or_default()))
+                })
                 .await;
             this.update(cx, |this, cx| {
                 if this.load_gen != generation {
                     return;
                 }
-                if let Ok((status, ip)) = result
-                    && (status != this.status || ip != this.in_progress)
-                {
+                let Ok((status, ip, blockers)) = result else {
+                    return;
+                };
+                this.pull_blockers = blockers;
+                if status != this.status || ip != this.in_progress {
                     this.status = status;
                     this.in_progress = ip;
                     this.close_stale_conflict();
@@ -387,6 +400,7 @@ impl RepoView {
         self.refs = l.refs;
         self.status = l.status;
         self.in_progress = l.in_progress;
+        self.pull_blockers = l.pull_blockers;
         self.github = l.github;
         self.close_stale_conflict();
         self.rebuild_rows();
@@ -1122,6 +1136,24 @@ fn debug_picks(picks: &mut [Option<Pick>]) {
     }
 }
 
+/// 今のブランチが遅れているだけ（先に進めるだけ）か。
+fn only_behind(refs: &Refs) -> bool {
+    refs.branches()
+        .find(|l| Some(l.name.as_str()) == refs.head_branch.as_deref())
+        .map(|l| crate::git::parse::ahead_behind(&l.track))
+        .is_some_and(|(ahead, behind)| ahead == 0 && behind > 0)
+}
+
+/// 今のブランチのプルを止めるファイル。遅れているだけでなければ git を呼ばない。
+/// 実行するときにあらためて確かめるので、調べられなければないものとして扱う。
+fn current_pull_blockers(repo: &Repo, only_behind: bool) -> Vec<String> {
+    if !only_behind {
+        return Vec::new();
+    }
+    repo.pull_blockers("HEAD", "@{upstream}")
+        .unwrap_or_default()
+}
+
 fn load_all(repo: &Repo, limit: usize, order: Order, remotes: bool) -> GitResult<Loaded> {
     // git の起動は 1 回ごとに時間がかかるので、互いに関係のない読み込みは同時に走らせる
     let (refs, commits, status) = std::thread::scope(|s| {
@@ -1131,6 +1163,7 @@ fn load_all(repo: &Repo, limit: usize, order: Order, remotes: bool) -> GitResult
         (join(refs), join(commits), status)
     });
     let (refs, commits, status) = (refs?, commits?, status?);
+    let pull_blockers = current_pull_blockers(repo, only_behind(&refs));
     // origin を優先して、GitHub のリモートを探す
     let mut urls = refs.remote_urls.clone();
     urls.sort_by_key(|(name, _)| name != "origin");
@@ -1142,6 +1175,7 @@ fn load_all(repo: &Repo, limit: usize, order: Order, remotes: bool) -> GitResult
         refs,
         status,
         in_progress: repo.in_progress(),
+        pull_blockers,
         github,
     })
 }

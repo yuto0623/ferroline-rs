@@ -185,6 +185,15 @@ impl Status {
         self.staged.is_empty() && self.unstaged.is_empty()
     }
 
+    /// 追跡中のファイルに変更（ステージ済み・コンフリクトを含む）があるか。未追跡のファイルは数えない。
+    pub fn has_tracked_changes(&self) -> bool {
+        !self.staged.is_empty()
+            || self
+                .unstaged
+                .iter()
+                .any(|e| e.change.kind != ChangeKind::Untracked)
+    }
+
     pub fn conflicted(&self) -> bool {
         self.unstaged.iter().any(|e| e.conflict.is_some())
     }

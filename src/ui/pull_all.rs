@@ -58,7 +58,6 @@ impl RepoView {
 pub fn pull_menu(menu: PopupMenu, view: &Entity<RepoView>, window: &Window, cx: &App) -> PopupMenu {
     let v = view.read(cx);
     let current = v.current_branch().map(str::to_string);
-    let clean = v.status.is_clean();
     // 今のブランチを先頭に、あとは名前の順
     let mut behind: Vec<_> = v
         .refs
@@ -67,7 +66,7 @@ pub fn pull_menu(menu: PopupMenu, view: &Entity<RepoView>, window: &Window, cx: 
             let (ahead, n) = ahead_behind(&l.track);
             let is_current = current.as_deref() == Some(l.name.as_str());
             (n > 0).then(|| {
-                let hold = hold_reason(l, is_current, clean, v.in_progress);
+                let hold = hold_reason(l, is_current, &v.status, &v.pull_blockers, v.in_progress);
                 (!is_current, l.name.clone(), ahead, n, hold)
             })
         })

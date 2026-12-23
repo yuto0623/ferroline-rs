@@ -67,6 +67,7 @@ pub fn pull_hold_short(hold: &Hold) -> &'static str {
         Hold::Diverged => "両方が進んでいる",
         Hold::OtherWorktree => "別の worktree",
         Hold::Uncommitted => "未コミットの変更",
+        Hold::Untracked(_) => "同じ名前のファイル",
         Hold::InProgress => "マージなどの途中",
         Hold::Moved => "ほかの操作と重なった",
         Hold::Failed(_) => "失敗",
@@ -79,6 +80,19 @@ pub fn pull_hold(hold: &Hold) -> String {
         Hold::Diverged => "手元とリモートの両方が進んでいる".into(),
         Hold::OtherWorktree => "別の worktree で開いている".into(),
         Hold::Uncommitted => "コミットしていない変更がある".into(),
+        Hold::Untracked(paths) => {
+            let shown = paths.iter().take(3).map(String::as_str).collect::<Vec<_>>();
+            let rest = paths.len() - shown.len();
+            let rest = if rest > 0 {
+                format!(" ほか{rest}件")
+            } else {
+                String::new()
+            };
+            format!(
+                "届くファイルと名前がぶつかる、追加していないファイルがある: {}{rest}",
+                shown.join("、")
+            )
+        }
         Hold::InProgress => "マージやリベースなどの途中".into(),
         Hold::Moved => "途中でほかの操作がこのブランチを動かした".into(),
         Hold::Failed(message) => format!("git が中止した: {message}"),

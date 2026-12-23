@@ -3,12 +3,12 @@
 //! 強制更新・マージコミット・リベース・スタッシュ・ブランチの新規作成はしない。
 //! 進められないブランチは触らず、理由を返す。
 
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use super::ops::InProgress;
 use super::parse::{RefKind, RefLabel, ahead_behind, is_gone};
-use super::{GitError, GitResult, Repo};
+use super::{GitError, GitResult, Repo, Status};
 
 /// 遅れているのに触らなかった理由。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,8 +17,10 @@ pub enum Hold {
     Diverged,
     /// 別の worktree で開いている
     OtherWorktree,
-    /// 今開いていて、コミットしていない変更がある
+    /// 今開いていて、追跡中のファイルにコミットしていない変更がある
     Uncommitted,
+    /// 今開いていて、届くファイルと名前がぶつかる、追加していないファイルがある（そのパス）
+    Untracked(Vec<String>),
     /// マージ・リベースなどの途中
     InProgress,
     /// 進めようとしたら、ほかの操作が先に動かしていた
@@ -106,11 +108,13 @@ impl PullAllReport {
 }
 
 /// 今の画面の情報だけで分かる、プルできない理由（▼ のメニュー用）。None なら先に進めるだけ。
+/// `blockers` は今開いているブランチの `Repo::pull_blockers`。
 /// 遅れているブランチに使う。実行するときは `Repo::pull_all_branches` があらためて確かめる。
 pub fn hold_reason(
     label: &RefLabel,
     is_current: bool,
-    clean: bool,
+    status: &Status,
+    blockers: &[String],
     in_progress: Option<InProgress>,
 ) -> Option<Hold> {
     debug_assert!(label.kind == RefKind::Branch);
@@ -121,8 +125,10 @@ pub fn hold_reason(
         Some(Hold::OtherWorktree)
     } else if is_current && in_progress.is_some() {
         Some(Hold::InProgress)
-    } else if is_current && !clean {
+    } else if is_current && status.has_tracked_changes() {
         Some(Hold::Uncommitted)
+    } else if is_current && !blockers.is_empty() {
+        Some(Hold::Untracked(blockers.to_vec()))
     } else {
         None
     }
@@ -251,8 +257,14 @@ impl Repo {
         if b.is_current && self.in_progress().is_some() {
             return Ok(Outcome::Hold(Hold::InProgress));
         }
-        if b.is_current && !self.status()?.is_clean() {
-            return Ok(Outcome::Hold(Hold::Uncommitted));
+        if b.is_current {
+            if self.status()?.has_tracked_changes() {
+                return Ok(Outcome::Hold(Hold::Uncommitted));
+            }
+            let blockers = self.pull_blockers(&b.hash, new)?;
+            if !blockers.is_empty() {
+                return Ok(Outcome::Hold(Hold::Untracked(blockers)));
+            }
         }
         if self.busy_branches().contains(&b.full_name) {
             return Ok(Outcome::Hold(Hold::InProgress));
@@ -269,6 +281,7 @@ impl Repo {
         }
 
         let result = if b.is_current {
+            // 確かめたあとに未追跡のファイルができても、git が上書きせずに断る。
             // 設定（merge.ff・merge.autoStash・branch.*.mergeOptions）より、ここの指定が優先される
             self.run([
                 "merge",
@@ -306,6 +319,78 @@ impl Repo {
         }
     }
 
+    /// `old`（今の HEAD）から `new` へ進めると上書き・削除されてしまう、追加していないファイル。
+    /// 無視しているファイル、大文字小文字だけ違う名前、フォルダとファイルのぶつかりも見つける。
+    pub fn pull_blockers(&self, old: &str, new: &str) -> GitResult<Vec<String>> {
+        let added = self.run([
+            "diff-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "--no-renames",
+            "--diff-filter=A",
+            old,
+            new,
+            "--",
+        ])?;
+        let mut blockers = BTreeSet::new();
+        // 途中のフォルダは 1 度だけ調べる。true なら本物のフォルダなので、その中を見る
+        let mut parents: HashMap<&str, bool> = HashMap::new();
+        // 追跡中のファイルの一覧は、同じ名前のものが手元にあるときだけ読む
+        let mut tracked: Option<Tracked> = None;
+        'files: for path in added.split('\0').filter(|p| !p.is_empty()) {
+            for (i, _) in path.match_indices('/') {
+                let parent = &path[..i];
+                let is_dir = match parents.get(parent) {
+                    Some(d) => *d,
+                    None => {
+                        let meta = std::fs::symlink_metadata(self.root().join(parent));
+                        let is_dir = meta.as_ref().is_ok_and(|m| m.is_dir());
+                        // フォルダになる場所に、ファイルやリンクがある
+                        if meta.is_ok() && !is_dir && !self.tracked(&mut tracked)?.contains(parent)
+                        {
+                            blockers.insert(parent.to_string());
+                        }
+                        parents.insert(parent, is_dir);
+                        is_dir
+                    }
+                };
+                if !is_dir {
+                    continue 'files;
+                }
+            }
+            let full = self.root().join(path);
+            let Ok(meta) = std::fs::symlink_metadata(&full) else {
+                continue;
+            };
+            let tracked = self.tracked(&mut tracked)?;
+            if meta.is_dir() {
+                // ファイルになる場所に、フォルダがある
+                blockers.extend(first_untracked(&full, path, tracked));
+            } else if !tracked.contains(path) {
+                blockers.insert(path.to_string());
+            }
+        }
+        Ok(blockers.into_iter().collect())
+    }
+
+    fn tracked<'a>(&self, cache: &'a mut Option<Tracked>) -> GitResult<&'a Tracked> {
+        if cache.is_none() {
+            let ignore_case =
+                self.run_raw(["config", "--type=bool", "--get", "core.ignorecase"])?;
+            let ignore_case = ignore_case.stdout.trim() == "true";
+            let files = self.run(["ls-files", "-z"])?;
+            *cache = Some(Tracked {
+                files: files
+                    .split('\0')
+                    .map(|f| fold_case(f, ignore_case))
+                    .collect(),
+                ignore_case,
+            });
+        }
+        Ok(cache.as_ref().expect("直前に入れた"))
+    }
+
     /// どこかの作業ツリーでリベースや二分探索（bisect）の途中になっているブランチ。
     /// その間 HEAD はブランチを離れるので、開いているブランチとしては見えない。
     fn busy_branches(&self) -> HashSet<String> {
@@ -333,6 +418,47 @@ impl Repo {
         }
         busy
     }
+}
+
+/// 追跡中のファイル。大文字小文字の扱いは git（`core.ignorecase`、ASCII だけ）に合わせる。
+struct Tracked {
+    files: HashSet<String>,
+    ignore_case: bool,
+}
+
+impl Tracked {
+    fn contains(&self, path: &str) -> bool {
+        self.files.contains(&fold_case(path, self.ignore_case))
+    }
+}
+
+fn fold_case(path: &str, ignore_case: bool) -> String {
+    if ignore_case {
+        path.to_ascii_lowercase()
+    } else {
+        path.to_string()
+    }
+}
+
+/// フォルダの中の、追跡していないファイルを 1 つ返す。中を読めなければフォルダ自体を返す。
+fn first_untracked(dir: &Path, path: &str, tracked: &Tracked) -> Option<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Some(path.to_string());
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return Some(path.to_string());
+        };
+        let child = format!("{path}/{}", entry.file_name().to_string_lossy());
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            if let Some(found) = first_untracked(&entry.path(), &child, tracked) {
+                return Some(found);
+            }
+        } else if !tracked.contains(&child) {
+            return Some(child);
+        }
+    }
+    None
 }
 
 fn parse_state(line: &str) -> Option<BranchState> {
