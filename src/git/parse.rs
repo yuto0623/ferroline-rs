@@ -298,6 +298,8 @@ pub struct RefLabel {
     pub upstream: Option<String>,
     /// upstream との差（`[ahead 1, behind 2]` など、git の表記のまま）
     pub track: String,
+    /// 別の worktree で開いているブランチか
+    pub other_worktree: bool,
 }
 
 impl RefLabel {
@@ -352,8 +354,26 @@ impl Refs {
     }
 }
 
-pub const REF_FORMAT: &str =
-    "--format=%(objectname)%1f%(refname)%1f%(*objectname)%1f%(upstream:short)%1f%(upstream:track)";
+pub const REF_FORMAT: &str = "--format=%(objectname)%1f%(refname)%1f%(*objectname)%1f%(upstream:short)%1f%(upstream:track)%1f%(HEAD)%1f%(worktreepath)";
+
+/// `[ahead 1, behind 2]` → `(1, 2)`
+pub fn ahead_behind(track: &str) -> (u32, u32) {
+    let (mut ahead, mut behind) = (0, 0);
+    for part in track.trim_matches(['[', ']']).split(',') {
+        let part = part.trim();
+        if let Some(n) = part.strip_prefix("ahead ") {
+            ahead = n.parse().unwrap_or(0);
+        } else if let Some(n) = part.strip_prefix("behind ") {
+            behind = n.parse().unwrap_or(0);
+        }
+    }
+    (ahead, behind)
+}
+
+/// 追跡先がリモートで消えているか。
+pub fn is_gone(track: &str) -> bool {
+    track.trim_matches(['[', ']']) == "gone"
+}
 
 /// `git for-each-ref` の出力を読む。`remotes` はリモート名の一覧（`origin/x` の区切りに使う）。
 pub fn parse_refs(out: &str, remotes: &[String]) -> Vec<RefLabel> {
@@ -372,6 +392,10 @@ pub fn parse_refs(out: &str, remotes: &[String]) -> Vec<RefLabel> {
                 target: object.to_string(),
                 upstream: (!upstream.is_empty()).then(|| upstream.to_string()),
                 track: track.to_string(),
+                other_worktree: matches!(
+                    f.get(5..7),
+                    Some([head, path]) if *head != "*" && !path.is_empty()
+                ),
             });
         } else if let Some(name) = full.strip_prefix("refs/remotes/") {
             if name.ends_with("/HEAD") {
@@ -391,6 +415,7 @@ pub fn parse_refs(out: &str, remotes: &[String]) -> Vec<RefLabel> {
                 target: object.to_string(),
                 upstream: None,
                 track: String::new(),
+                other_worktree: false,
             });
         } else if let Some(name) = full.strip_prefix("refs/tags/") {
             let annotated = !peeled.is_empty();
@@ -401,6 +426,7 @@ pub fn parse_refs(out: &str, remotes: &[String]) -> Vec<RefLabel> {
                 target: if annotated { peeled } else { object }.to_string(),
                 upstream: None,
                 track: String::new(),
+                other_worktree: false,
             });
         }
     }

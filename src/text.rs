@@ -7,6 +7,7 @@ use std::path::Path;
 
 use chrono::{Local, TimeZone};
 
+use crate::git::pull_all::{Hold, Outcome, PullAllReport, Skip};
 use crate::settings::{Unreadable, UnreadableReason};
 
 pub const APP_NAME: &str = "Ferroline";
@@ -24,6 +25,101 @@ pub const RELOAD: &str = "再読み込み";
 pub const OPEN_REPO: &str = "リポジトリを開く";
 pub const TOGGLE_SIDEBAR: &str = "サイドバーを表示/非表示";
 pub const TOGGLE_DETAIL: &str = "右パネルを表示/非表示";
+
+// ---- すべてのブランチをプル ----
+pub const PULL_MENU: &str = "プルの範囲を選ぶ";
+pub const PULL_ALL: &str = "すべてのブランチをプル";
+/// 進行状況に出す操作名（`running` で「…を実行中…」になる）
+pub const PULL_ALL_OP: &str = "すべてのブランチのプル";
+pub const PULL_THIS_BRANCH: &str = "このブランチをプル…";
+pub const PULL_HELD: &str = "要確認（触っていません）";
+pub const PULLED_BRANCHES: &str = "プルしたブランチ";
+pub const PULL_SKIPPED: &str = "対象外";
+pub const PULL_FETCH_FAILED: &str = "フェッチできなかったリモート";
+pub const PULL_UNKNOWN: &str = "最新か分からないブランチ（触っていません）";
+pub const PULL_NOTHING: &str = "遅れているブランチはありません";
+pub const SHOW_BRANCH: &str = "表示";
+pub const CLEAR_PULL_RESULT: &str = "結果を消す";
+
+pub fn pull_this_branch(branch: &str) -> String {
+    format!("{PULL_THIS_BRANCH}（{branch}）")
+}
+
+pub fn behind_heading(n: usize) -> String {
+    format!("遅れているブランチ（{n}）")
+}
+
+pub fn branches_count(n: usize) -> String {
+    format!("{n}本")
+}
+
+pub fn commits_count(n: u32) -> String {
+    format!("{n}件")
+}
+
+pub fn fetch_failed_from(remote: &str) -> String {
+    format!("{remote} をフェッチできない")
+}
+
+/// ▼ のメニューに出す短い理由。
+pub fn pull_hold_short(hold: &Hold) -> &'static str {
+    match hold {
+        Hold::Diverged => "両方が進んでいる",
+        Hold::OtherWorktree => "別の worktree",
+        Hold::Uncommitted => "未コミットの変更",
+        Hold::InProgress => "マージなどの途中",
+        Hold::Moved => "ほかの操作と重なった",
+        Hold::Failed(_) => "失敗",
+    }
+}
+
+/// 結果の一覧に出す理由。
+pub fn pull_hold(hold: &Hold) -> String {
+    match hold {
+        Hold::Diverged => "手元とリモートの両方が進んでいる".into(),
+        Hold::OtherWorktree => "別の worktree で開いている".into(),
+        Hold::Uncommitted => "コミットしていない変更がある".into(),
+        Hold::InProgress => "マージやリベースなどの途中".into(),
+        Hold::Moved => "途中でほかの操作がこのブランチを動かした".into(),
+        Hold::Failed(message) => format!("git が中止した: {message}"),
+    }
+}
+
+pub fn pull_skip(skip: Skip) -> &'static str {
+    match skip {
+        Skip::NoUpstream => "追跡先がない",
+        Skip::Gone => "リモートで消えた",
+        Skip::LocalUpstream => "追跡先が手元のブランチ",
+        Skip::Alias => "ほかのブランチの別名",
+    }
+}
+
+/// 終わったあとの札（例: 「4本プル、2本要確認」）。
+pub fn pull_all_summary(report: &PullAllReport) -> String {
+    let mut parts = Vec::new();
+    if !report.fetch_failures.is_empty() {
+        parts.push("フェッチに失敗".to_string());
+    }
+    let (pulled, held) = (report.pulled().count(), report.held().count());
+    if pulled > 0 {
+        parts.push(format!("{pulled}本プル"));
+    }
+    if held > 0 {
+        parts.push(format!("{held}本要確認"));
+    }
+    if !parts.is_empty() {
+        return parts.join("、");
+    }
+    if report
+        .branches
+        .iter()
+        .any(|b| b.outcome == Outcome::UpToDate)
+    {
+        "すべて最新".into()
+    } else {
+        "プルできるブランチなし".into()
+    }
+}
 
 // ---- タブ ----
 pub const CLOSE_TAB: &str = "タブを閉じる";

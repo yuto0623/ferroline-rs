@@ -38,6 +38,7 @@ src/
     mod.rs        Repo（root / git_dir / common_dir を開いたときに 1 回だけ聞いて覚える）、git の起動
     ops.rs        読み取り・書き込みの操作すべて（log, refs, status, diff, merge, rebase, stash, コンフリクト解決…）
     parse.rs      git の出力の解析（status, refs, log, HEAD ファイル, remote 設定…）
+    pull_all.rs   全ブランチのプル（進めてよいかの判断と、安全な進め方）
     diff.rs       差分の解析と hunk 単位のパッチ
     conflict.rs   コンフリクトの印（<<<<<<< 等）の解析と、選んだ側での書き直し
   graph.rs        コミットグラフのレーン計算（仕様書 7 章）
@@ -54,6 +55,7 @@ src/
     diff_view.rs  差分ビュー
     conflict_view.rs コンフリクトの解決画面（差分ビューの場所に出す）
     operations.rs 確認ダイアログを経て git 操作を呼ぶ関数群
+    pull_all.rs   プルの ▼ のメニューと、全ブランチのプルの結果（札と一覧）
     menus.rs      右クリックメニュー（対象ごと）
     settings_view.rs 設定画面（1 枚のカード。変えたらすぐ反映）
     dialogs.rs    確認ダイアログ・エラー表示
@@ -62,6 +64,7 @@ src/
     sidebar.rs / theme.rs / avatars.rs
 docs/MACOS.md     Mac 向けに変えた所、未確認の所、実機のチェックリスト、型の確認のしかた
 tests/git_ops.rs  一時リポジトリで git 操作の層を確かめる結合テスト
+tests/pull_all.rs  全ブランチのプルの結合テスト
 examples/bench.rs 読み込み時間の計測
 scripts/          Windows インストーラー（Inno Setup）
 ```
@@ -127,6 +130,7 @@ Start-Process $dst -WorkingDirectory (Split-Path $dst)
 
 | コミット | 内容 | 決めたこと・理由 |
 |---|---|---|
+| 2026-12-23 | プルの ▼ に「すべてのブランチをプル」 | 3 案から A を利用者が選んだ。**fast-forward だけ**で、強制更新・マージコミット・リベース・スタッシュ・ブランチの新規作成はしない（`git/pull_all.rs`）。開いていないブランチは `update-ref` に元の値を渡して進める。フェッチはリモートごとに行い、失敗したリモートを追跡するブランチには触らない。未追跡のファイルだけでも「コミットしていない変更」とみなす |
 | 2026-12-22 | 設定画面を 1 枚のカードに変えた | 4 案から B を利用者が選んだ。変えたらすぐ反映し、「実行」「キャンセル」はない。読み込み件数は画面から外し、ファイルの値だけ使う。読めない設定ファイルは消さずに残す |
 | 2026-12-22 | Mac 向けの直し（書体・⌘・メニューバー・Finder・PATH） | **実機では未確認**。型だけを Windows の PC で確かめた。残りは `docs/MACOS.md`。Windows の動きと見た目は変えていない |
 | 2026-12-22 | 画面を Windows 11 になじむ明るい見た目に変えた | 6 案から F を利用者が選んだ（「グラフのデザインだけあまり変えないで」）。**グラフの描き方は変えない**。配色は明暗の 2 組（`theme::Tone`）で、`apply_theme` が設定と OS の明るさから選ぶ。差分は右パネルの下（`diff.panelLayout`）、狭いときは一覧の下（`diff.layout`） |

@@ -5,6 +5,7 @@ use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::git::parse::{ahead_behind, is_gone};
 use crate::git::{RefKind, RefLabel};
 use crate::text;
 use crate::ui::commit_list::{DragPreview, DraggedBranch};
@@ -369,23 +370,9 @@ fn sidebar_row(id: (&'static str, usize), depth: usize) -> Stateful<Div> {
         .hover(|s| s.bg(shade(0.05)))
 }
 
-/// `[ahead 1, behind 2]` → `(1, 2)`
-pub fn ahead_behind(track: &str) -> (u32, u32) {
-    let (mut ahead, mut behind) = (0, 0);
-    for part in track.trim_matches(['[', ']']).split(',') {
-        let part = part.trim();
-        if let Some(n) = part.strip_prefix("ahead ") {
-            ahead = n.parse().unwrap_or(0);
-        } else if let Some(n) = part.strip_prefix("behind ") {
-            behind = n.parse().unwrap_or(0);
-        }
-    }
-    (ahead, behind)
-}
-
 /// `[ahead 1, behind 2]` → `↑1 ↓2`
 fn track_badge(track: &str) -> Option<String> {
-    if track.trim_matches(['[', ']']) == "gone" {
+    if is_gone(track) {
         return Some("×".into());
     }
     let (ahead, behind) = ahead_behind(track);

@@ -16,6 +16,7 @@ use crate::settings::{AppState, ThemeSetting};
 use crate::text;
 use crate::ui::SettingsGlobal;
 use crate::ui::dialogs::{self, icon_button};
+use crate::ui::pull_all;
 use crate::ui::repo_view::{RepoView, RepoViewEvent};
 use crate::ui::theme::{Palette, chrome, hex, hexa, root_bg, shade, ui_font};
 
@@ -38,6 +39,7 @@ gpui_kit::actions!(
         OpenSettings,
         FetchRemote,
         PullRemote,
+        PullAllBranches,
         PushRemote,
         CreateBranch,
         StashChanges,
@@ -768,6 +770,9 @@ impl Render for FerrolineApp {
             .on_action(cx.listener(|this, _: &PullRemote, window, cx| {
                 this.with_active_window(window, cx, |t, w, cx| t.ask_pull(w, cx))
             }))
+            .on_action(cx.listener(|this, _: &PullAllBranches, window, cx| {
+                this.with_active_window(window, cx, |t, w, cx| t.pull_all(w, cx))
+            }))
             .on_action(cx.listener(|this, _: &PushRemote, window, cx| {
                 this.with_active_window(window, cx, |t, w, cx| t.ask_push(None, w, cx))
             }))
@@ -808,14 +813,14 @@ impl Render for FerrolineApp {
             .text_color(hex(Palette::TEXT))
             .font(ui_font())
             .child(self.render_tabs(window, cx))
-            .child(self.render_toolbar(cx))
+            .child(self.render_toolbar(window, cx))
             .child(body)
     }
 }
 
 impl FerrolineApp {
     /// タブの下の操作の列。よく使う git の操作・検索・表示の切り替えを置く。
-    fn render_toolbar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_toolbar(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (branch, busy, ahead, behind) = match self.active_tab() {
             Some(t) => {
                 let t = t.read(cx);
@@ -873,15 +878,21 @@ impl FerrolineApp {
                 )),
             )
             .child(
-                tool("pull", IconName::ArrowDownToLine, text::PULL)
-                    .when(behind > 0, |b| b.child(count_badge(behind)))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.with_active_window(window, cx, |t, w, cx| t.ask_pull(w, cx))
-                    })),
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .child(
+                        tool("pull", IconName::ArrowDownToLine, text::PULL)
+                            .when(behind > 0, |b| b.child(count_badge(behind.to_string())))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.with_active_window(window, cx, |t, w, cx| t.ask_pull(w, cx))
+                            })),
+                    )
+                    .child(self.render_pull_menu_button(enabled)),
             )
             .child(
                 tool("push", IconName::ArrowUpFromLine, text::PUSH)
-                    .when(ahead > 0, |b| b.child(count_badge(ahead)))
+                    .when(ahead > 0, |b| b.child(count_badge(ahead.to_string())))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.with_active_window(window, cx, |t, w, cx| t.ask_push(None, w, cx))
                     })),
@@ -918,6 +929,10 @@ impl FerrolineApp {
                 )
             })
             .child(self.render_busy(cx))
+            .children(
+                self.active_tab()
+                    .and_then(|t| pull_all::render_result(t, window, cx)),
+            )
             .child(div().flex_1())
             .child(
                 // Mac では「⌘F」を右に出す分だけ広くする
@@ -973,6 +988,22 @@ impl FerrolineApp {
                 icon_button("settings", IconName::Settings, text::SETTINGS)
                     .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
             )
+    }
+
+    /// プルの右の「▼」。今のブランチだけか、すべてのブランチかを選ぶ。
+    fn render_pull_menu_button(&self, enabled: bool) -> impl IntoElement {
+        let tab = self.active_tab().cloned();
+        Button::new("pull-menu")
+            .icon(Icon::new(IconName::ChevronDown).size(px(14.)))
+            .ghost()
+            .w(px(22.))
+            .px_0()
+            .tooltip(text::PULL_MENU)
+            .disabled(!enabled)
+            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, window, cx| match &tab {
+                Some(t) => pull_all::pull_menu(menu, t, window, cx),
+                None => menu,
+            })
     }
 
     /// git の処理中は、ツールバーのボタンの右に進行状況を出す（仕様書 6 章）。
@@ -1519,7 +1550,7 @@ fn toolbar_line() -> Div {
 }
 
 /// プル・プッシュのボタンに出す、取り込んでいない／送っていないコミットの数。
-fn count_badge(n: u32) -> Div {
+pub(super) fn count_badge(n: String) -> Div {
     div()
         .px(px(6.))
         .rounded_full()
@@ -1527,7 +1558,7 @@ fn count_badge(n: u32) -> Div {
         .text_color(hex(Palette::ON_ACCENT))
         .text_size(px(11.))
         .line_height(px(16.))
-        .child(n.to_string())
+        .child(n)
 }
 
 /// タブを落とすと入る位置の縦線。

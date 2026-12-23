@@ -7,6 +7,7 @@ pub mod conflict;
 pub mod diff;
 pub mod ops;
 pub mod parse;
+pub mod pull_all;
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;

@@ -12,6 +12,7 @@ mod menu_bar;
 pub mod menus;
 pub mod operations;
 mod platform;
+mod pull_all;
 pub mod repo_view;
 mod settings_view;
 pub mod sidebar;
@@ -83,6 +84,7 @@ icon_assets!(
         FolderOutput,
         FileDiff,
         FolderGit2,
+        Layers,
         X,
     ]
 );

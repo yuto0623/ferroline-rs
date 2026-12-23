@@ -499,6 +499,7 @@ impl RepoView {
     // ---- リモート ----
 
     pub fn fetch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_pull_report(cx);
         self.quick_op(text::FETCH, window, cx, |r| r.fetch(true).map(drop));
     }
 
@@ -517,6 +518,7 @@ impl RepoView {
             .open(window, cx, move |window, cx| {
                 let rebase = rb.get();
                 run(window, cx, &|this, window, cx| {
+                    this.clear_pull_report(cx);
                     this.quick_op(text::PULL, window, cx, move |r| r.pull(rebase).map(drop));
                 });
                 true

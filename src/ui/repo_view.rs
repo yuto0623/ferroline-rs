@@ -3,6 +3,7 @@
 //! 描画は `commit_list` / `sidebar` / `details` / `diff_view` に分けている。
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, TextareaState};
@@ -10,6 +11,7 @@ use gpui_kit::*;
 
 use crate::git::conflict::parse_conflicts;
 use crate::git::ops::{DiffTarget, InProgress, Order};
+use crate::git::pull_all::PullAllReport;
 use crate::git::{
     Commit, CommitDetail, ConflictFile, ConflictKind, FileChange, FileDiff, GitError, GitResult,
     Pick, Refs, Repo, Status,
@@ -158,6 +160,11 @@ pub struct RepoView {
     pub label_popup: Option<String>,
     /// 外側のクリックでポップアップを閉じた位置。同じクリックが「+N」なら開き直さない
     pub label_popup_closed_at: Option<Point<Pixels>>,
+    /// 「すべてのブランチをプル」の結果。次のリモートの操作か、× を押すまで札に出す
+    pub pull_report: Option<Rc<PullAllReport>>,
+    pub pull_report_open: bool,
+    /// 一覧にまだ読み込んでいないコミットへ飛ぶとき、読み込めたら選ぶもの
+    pending_reveal: Option<String>,
 
     // ステージング
     pub commit_message: Entity<TextareaState>,
@@ -235,6 +242,9 @@ impl RepoView {
             resizing: None,
             label_popup: None,
             label_popup_closed_at: None,
+            pull_report: None,
+            pull_report_open: false,
+            pending_reveal: None,
             commit_message,
             amend: false,
             busy: None,
@@ -262,7 +272,7 @@ impl RepoView {
             .labels
             .iter()
             .find(|l| l.kind == crate::git::RefKind::Branch && Some(l.name.as_str()) == current)
-            .map_or((0, 0), |l| crate::ui::sidebar::ahead_behind(&l.track))
+            .map_or((0, 0), |l| crate::git::parse::ahead_behind(&l.track))
     }
 
     // ---------------------------------------------------------------
@@ -428,6 +438,9 @@ impl RepoView {
             }
         }
         self.reload_open_diff(cx);
+        if let Some(hash) = self.pending_reveal.take() {
+            self.reveal_commit(&hash, cx);
+        }
     }
 
     /// 一覧の行とグラフを作り直す。
@@ -572,6 +585,32 @@ impl RepoView {
             self.list_scroll.scroll_to_item(row, ScrollStrategy::Center);
         }
         cx.notify();
+    }
+
+    /// 手元のブランチの先頭のコミットへ飛ぶ。
+    pub fn show_branch(&mut self, name: &str, cx: &mut Context<Self>) {
+        let hash = self
+            .refs
+            .find(&format!("refs/heads/{name}"))
+            .map(|l| l.target.clone());
+        if let Some(hash) = hash {
+            self.reveal_commit(&hash, cx);
+        }
+    }
+
+    /// コミットを選んで、一覧の見える所へ出す。まだ読み込んでいなければ、見つかるまで続きを読む。
+    fn reveal_commit(&mut self, hash: &str, cx: &mut Context<Self>) {
+        if !self.index_of.contains_key(hash) && self.has_more {
+            self.pending_reveal = Some(hash.to_string());
+            self.limit *= 2;
+            self.reload(cx);
+            return;
+        }
+        self.select_commit_hash(hash, cx);
+        // すでに選んでいるコミットでも、見えない所にあれば見せる
+        if let Some(row) = self.row_index_of_selection() {
+            self.list_scroll.scroll_to_item(row, ScrollStrategy::Center);
+        }
     }
 
     fn load_detail(&mut self, hash: String, from: Option<String>, cx: &mut Context<Self>) {

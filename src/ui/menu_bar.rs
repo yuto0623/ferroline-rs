@@ -7,8 +7,8 @@ use gpui_kit::*;
 
 use super::app::{
     About, CloseTab, CreateBranch, FetchRemote, FocusSearch, MoveTabLeft, MoveTabRight, NextTab,
-    OpenRepository, OpenSettings, PrevTab, PullRemote, PushRemote, Reload, StashChanges,
-    ToggleDetail, ToggleSidebar,
+    OpenRepository, OpenSettings, PrevTab, PullAllBranches, PullRemote, PushRemote, Reload,
+    StashChanges, ToggleDetail, ToggleSidebar,
 };
 use crate::text;
 
@@ -102,6 +102,7 @@ fn menus() -> Vec<Menu> {
         Menu::new(text::MENU_REPOSITORY).items([
             MenuItem::action(text::FETCH, FetchRemote),
             MenuItem::action(text::PULL, PullRemote),
+            MenuItem::action(text::PULL_ALL, PullAllBranches),
             MenuItem::action(text::PUSH, PushRemote),
             sep(),
             MenuItem::action(text::NEW_BRANCH, CreateBranch),
