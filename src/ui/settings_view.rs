@@ -164,8 +164,8 @@ fn hint(s: impl Into<SharedString>) -> Div {
 }
 
 /// 項目の右に置くボタン。`pressable` と同じわけで、Enter を先に受け取る。
-fn action_button(
-    id: &'static str,
+pub(super) fn action_button(
+    id: impl Into<ElementId>,
     label: &'static str,
     enabled: bool,
     f: impl Fn(&mut Window, &mut App) + 'static,

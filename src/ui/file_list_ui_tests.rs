@@ -20,6 +20,7 @@ use crate::settings::{FileView, Settings};
 use crate::ui::auto_fetch_ui_tests::*;
 use crate::ui::avatars::AvatarStore;
 use crate::ui::filter_ui_tests::*;
+use crate::ui::new_repo_ui_tests::*;
 use crate::ui::repo_view::{RepoView, Selection};
 use crate::ui::search_ui_tests::*;
 use crate::ui::{AppAssets, SettingsGlobal};
@@ -649,6 +650,9 @@ fn views_in_a_real_window() {
                 filter_is_remembered_per_repository,
                 auto_fetch_marks_other_tabs,
                 auto_fetch_waits_for_other_work,
+                cloning_runs_in_its_own_tab,
+                failed_clones_can_be_retried,
+                clone_and_create_forms,
             );
             *out.lock().unwrap() = errors;
             cx.update(|cx| cx.quit());

@@ -6,9 +6,9 @@ use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::*;
 
 use super::app::{
-    About, CloseTab, CreateBranch, FetchRemote, FocusSearch, MoveTabLeft, MoveTabRight, NextTab,
-    OpenRepository, OpenSettings, PrevTab, PullAllBranches, PullRemote, PushRemote, Reload,
-    StashChanges, ToggleDetail, ToggleSidebar,
+    About, CloneRepository, CloseTab, CreateBranch, CreateRepository, FetchRemote, FocusSearch,
+    MoveTabLeft, MoveTabRight, NextTab, OpenRepository, OpenSettings, PrevTab, PullAllBranches,
+    PullRemote, PushRemote, Reload, StashChanges, ToggleDetail, ToggleSidebar,
 };
 use crate::text;
 
@@ -77,6 +77,8 @@ fn menus() -> Vec<Menu> {
         ]),
         Menu::new(text::MENU_FILE).items([
             MenuItem::action(text::MENU_OPEN, OpenRepository),
+            MenuItem::action(text::CLONE_DOTS, CloneRepository),
+            MenuItem::action(text::CREATE_DOTS, CreateRepository),
             sep(),
             MenuItem::action(text::CLOSE_TAB, CloseTab),
         ]),

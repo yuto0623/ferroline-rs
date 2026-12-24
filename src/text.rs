@@ -8,6 +8,7 @@ use std::path::Path;
 
 use chrono::{Local, TimeZone};
 
+use crate::git::create::{Place, Progress, Stage};
 use crate::git::pull_all::{Hold, Outcome, PullAllReport, Skip};
 use crate::git::remote::{RemoteProblem, RemoteRemoval};
 use crate::settings::{Unreadable, UnreadableReason};
@@ -251,7 +252,8 @@ pub const MENU_PREV_TAB: &str = "前のタブ";
 
 pub const RECENT_REPOS: &str = "最近のリポジトリ";
 pub const NO_REPO_TITLE: &str = "リポジトリが開かれていません";
-pub const NO_REPO_HINT: &str = "フォルダを選んで、Git のリポジトリを追加してください。";
+pub const NO_REPO_HINT: &str =
+    "手元のフォルダを開くか、リモートからクローンするか、新しく作ってください。";
 pub const REMOVE_FROM_RECENT: &str = "一覧から外す";
 
 // ---- サイドバー ----
@@ -329,6 +331,166 @@ pub fn remote_problem(problem: RemoteProblem) -> &'static str {
         RemoteProblem::NameTaken => "同じ名前のリモートがあります",
         RemoteProblem::UrlEmpty => "URL を入れてください",
         RemoteProblem::UrlInvalid => "その URL は使えません",
+    }
+}
+
+// ---- クローン・新規作成 ----
+pub const ADD_TAB: &str = "開く・クローン・新しく作る";
+pub const OPEN_FOLDER_DOTS: &str = "フォルダを開く…";
+pub const CLONE_DOTS: &str = "クローン…";
+pub const CREATE_DOTS: &str = "新しく作る…";
+pub const TITLE_CLONE: &str = "クローン";
+pub const CLONE: &str = "クローン";
+pub const TITLE_INIT: &str = "新しいリポジトリの作成";
+pub const TITLE_INIT_DIALOG: &str = "新しいリポジトリを作る";
+pub const CREATE: &str = "作る";
+pub const PARENT_FIELD: &str = "置き場所";
+pub const FOLDER_NAME_FIELD: &str = "フォルダの名前";
+pub const PLACE_FIELD: &str = "場所";
+pub const FIRST_BRANCH_FIELD: &str = "最初のブランチの名前";
+pub const CHOOSE: &str = "選ぶ…";
+pub const CHOOSE_FOLDER: &str = "このフォルダにする";
+pub const WITH_SUBMODULES: &str = "サブモジュールも取得する";
+pub const CLONE_TARGET: &str = "できる場所：";
+pub const CLONE_LOGIN_NOTE: &str = "ログインが要るときは、プッシュと同じ Git のログイン画面が出ます。ferroline はパスワードを保存しません。";
+pub const CLONE_URL_HAS_LOGIN: &str = "URL にログイン情報が入っています。このままクローンすると、Git の設定（.git/config）に残ります。";
+pub const FOLDER_NAME_INVALID: &str = "そのフォルダの名前は使えません";
+pub const FOLDER_EXISTS: &str = "同じ名前のフォルダがすでにあります。別の名前にしてください。";
+pub const PARENT_MISSING: &str = "置き場所のフォルダが見つかりません";
+pub const PLACE_INCOMPLETE: &str = "作るフォルダの場所を、名前まで入れてください";
+pub const PLACE_IS_A_FILE: &str = "そこにはファイルがあります";
+pub const ALREADY_A_REPOSITORY: &str = "そのフォルダは、すでにリポジトリです";
+pub const BRANCH_NAME_INVALID: &str = "そのブランチの名前は使えません";
+pub const CLEANING_UP: &str = "やめて、片づけています";
+pub const STOP: &str = "やめる";
+pub const STOP_CLONE_NOTE: &str = "やめると、途中まで作ったフォルダは消します。";
+pub const CLONE_FAILED: &str = "クローンに失敗しました";
+pub const CLONE_INCOMPLETE: &str = "履歴は受け取りましたが、最後まで終わりませんでした";
+pub const POSSIBLE_CAUSES: &str = "考えられること";
+pub const NO_FOLDER_LEFT: &str = "途中のフォルダは残っていません。";
+pub const BACK_TO_INPUT: &str = "入力に戻る";
+pub const TRY_AGAIN: &str = "もう一度";
+pub const TITLE_CLOSE_WHILE_CLONING: &str = "クローンの途中です";
+pub const CLOSE_WHILE_CLONING: &str = "やめて閉じると、途中まで作ったフォルダは消します。";
+pub const STOP_AND_CLOSE: &str = "やめて閉じる";
+
+/// 新しく作る場所のファイルを数える上限。
+pub const MANY_FILES: usize = 10_000;
+
+pub fn cloning(name: &str) -> String {
+    format!("{name} をクローンしています")
+}
+pub fn cloned(name: &str) -> String {
+    format!("{name} をクローンしました")
+}
+pub fn folder_left(path: &Path) -> String {
+    format!(
+        "途中のフォルダを消せませんでした。要らなければ手で消してください: {}",
+        path.display()
+    )
+}
+pub fn clone_stage(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Connecting => "つないでいます",
+        Stage::Preparing => "相手が準備しています",
+        Stage::Receiving => "ファイルの中身を受け取っています",
+        Stage::Resolving => "受け取ったものを組み立てています",
+        Stage::Writing => "ファイルを書き出しています",
+        Stage::Submodules => "サブモジュールを取得しています",
+    }
+}
+/// 件数と、受け取った量（例: `1,846 / 2,977 個　18.40 MiB（3.10 MiB/s）`）。
+pub fn clone_amount(p: &Progress) -> String {
+    let count = |n: u64| thousands(n as usize);
+    let mut parts = Vec::new();
+    if let Some((n, all)) = p.count {
+        parts.push(format!("{} / {} 個", count(n), count(all)));
+    }
+    match &p.received {
+        Some((size, Some(speed))) => parts.push(format!("{size}（{speed}）")),
+        Some((size, None)) => parts.push(size.clone()),
+        None => {}
+    }
+    parts.join("　")
+}
+/// 失敗した理由として考えられること。git の文から分かるときだけ。
+pub fn clone_hints(message: &str) -> &'static [&'static str] {
+    let m = message.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| m.contains(w));
+    if has(&["host key verification failed"]) {
+        &["つなぎ先を、SSH でまだ確かめていない（一度ターミナルからつなぐと登録できます）"]
+    } else if has(&["could not resolve"]) {
+        &[
+            "ネットワークにつながっていない",
+            "URL のホスト名が間違っている",
+        ]
+    } else if has(&["no space left", "not enough space"]) {
+        &["ディスクの空きが足りない"]
+    } else if has(&["filename too long"]) {
+        &["置き場所のパスが長すぎる"]
+    } else if has(&[
+        "authentication failed",
+        "could not read username",
+        "could not read password",
+        "permission denied (",
+        "error: 403",
+        "error: 401",
+    ]) {
+        &[
+            "ログインできていない",
+            "見る権限のないアカウントでログインしている",
+        ]
+    } else if has(&[
+        "not found",
+        "does not exist",
+        "not appear to be a git repository",
+    ]) {
+        &[
+            "URL が間違っている",
+            "見る権限のないアカウントでログインしている",
+        ]
+    } else if has(&[
+        "failed to connect",
+        "couldn't connect",
+        "could not connect",
+        "timed out",
+        "connection",
+    ]) {
+        &[
+            "ネットワークにつながっていない",
+            "相手のサーバーが止まっている",
+        ]
+    } else {
+        &[]
+    }
+}
+/// 新しく作る場所の説明。`None` はまだ調べていないとき。
+pub fn init_note(place: Option<&Place>) -> String {
+    let (what, inside) = match place {
+        None => return "場所を名前まで入れるか、すでにあるフォルダを選んでください。".into(),
+        Some(Place::NoParent) => return format!("{PARENT_MISSING}。"),
+        Some(Place::File) => return format!("{PLACE_IS_A_FILE}。"),
+        Some(Place::Repository) => return format!("{ALREADY_A_REPOSITORY}。"),
+        Some(Place::New { inside }) => ("新しいフォルダを作ります。".to_string(), inside),
+        Some(Place::Folder { files: 0, inside }) => (
+            "このフォルダは空です。ここで Git の管理を始めます。".into(),
+            inside,
+        ),
+        Some(Place::Folder { files, inside }) => {
+            let more = if *files >= MANY_FILES { "以上" } else { "" };
+            let n = thousands(*files);
+            let what = format!(
+                "このフォルダには {n} 個{more}のファイルがあります。ファイルは変えずに、Git の管理だけを始めます。中のファイルは「未コミットの変更」に出ます。"
+            );
+            (what, inside)
+        }
+    };
+    match inside {
+        Some(outer) => format!(
+            "{what}\n別のリポジトリ（{}）の中です。中に作ると、外側からは 1 つのフォルダとしてしか見えなくなります。",
+            outer.display()
+        ),
+        None => what,
     }
 }
 

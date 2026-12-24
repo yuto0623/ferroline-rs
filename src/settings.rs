@@ -533,6 +533,8 @@ pub struct AppState {
     pub detail_hidden: bool,
     /// リポジトリごとの、表示するブランチの絞り込み（絞り込んでいるものだけ）
     pub branch_filters: BTreeMap<PathBuf, BranchFilter>,
+    /// 最後にクローンした置き場所
+    pub clone_parent: Option<PathBuf>,
 }
 
 impl AppState {

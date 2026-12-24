@@ -17,6 +17,9 @@ mod filter_ui_tests;
 pub mod layout;
 mod menu_bar;
 pub mod menus;
+mod new_repo;
+#[cfg(all(test, windows))]
+mod new_repo_ui_tests;
 pub mod operations;
 mod platform;
 mod pull_all;
@@ -96,6 +99,7 @@ icon_assets!(
         FolderOutput,
         FileDiff,
         FolderGit2,
+        FolderPlus,
         Funnel,
         Layers,
         X,

@@ -6,7 +6,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -17,6 +17,7 @@ use crate::settings::{AppState, ThemeSetting};
 use crate::text;
 use crate::ui::SettingsGlobal;
 use crate::ui::dialogs::{self, icon_button};
+use crate::ui::new_repo::CloneTab;
 use crate::ui::pull_all;
 use crate::ui::repo_view::{RepoView, RepoViewEvent};
 use crate::ui::search_bar::{self, SearchBar};
@@ -31,6 +32,8 @@ gpui_kit::actions!(
         SelectNext,
         Dismiss,
         OpenRepository,
+        CloneRepository,
+        CreateRepository,
         CloseTab,
         NextTab,
         PrevTab,
@@ -136,7 +139,15 @@ fn move_item<T>(items: &mut Vec<T>, from: usize, slot: usize) -> usize {
 
 pub struct FerrolineApp {
     pub(super) tabs: Vec<Entity<RepoView>>,
-    active: usize,
+    /// クローン中か、失敗したクローン。タブ列では `tabs` の後ろに並べる
+    pub(super) clones: Vec<CloneTab>,
+    pub(super) next_clone: usize,
+    /// クローンの片づけが終わったら窓を閉じる
+    pub(super) closing: bool,
+    /// 閉じてよいかを確かめている
+    pub(super) asking_to_close: bool,
+    /// 見ているタブ。`tabs` の数以上なら、`clones` のほう
+    pub(super) active: usize,
     /// タブのドラッグ中に、落とすと入る位置（そのタブの前。末尾ならタブの数）
     tab_drop_slot: Option<usize>,
     /// タブ列の横スクロール
@@ -147,7 +158,7 @@ pub struct FerrolineApp {
     starting: bool,
     /// 表示中のタブを読み終えたら、ほかのタブを読み込む
     load_others_pending: bool,
-    state: AppState,
+    pub(super) state: AppState,
     pub(super) search: Entity<InputState>,
     pub(super) search_bar: SearchBar,
     focus: FocusHandle,
@@ -183,9 +194,18 @@ impl FerrolineApp {
                 InputEvent::Focus | InputEvent::Blur => cx.notify(),
             },
         );
+        let me = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            me.update(cx, |app, cx| app.may_close(window, cx))
+                .unwrap_or(true)
+        });
         let state = AppState::load();
         let mut app = FerrolineApp {
             tabs: Vec::new(),
+            clones: Vec::new(),
+            next_clone: 0,
+            closing: false,
+            asking_to_close: false,
             tab_drop_slot: None,
             tabs_scroll: ScrollHandle::new(),
             tabs_scrollbar_drag: None,
@@ -233,6 +253,17 @@ impl FerrolineApp {
 
     pub(super) fn active_tab(&self) -> Option<&Entity<RepoView>> {
         self.tabs.get(self.active)
+    }
+
+    /// クローンのタブも入れた、タブの数。
+    pub(super) fn tab_count(&self) -> usize {
+        self.tabs.len() + self.clones.len()
+    }
+
+    /// 見ているクローンの番号。
+    fn active_clone(&self) -> Option<usize> {
+        let at = self.active.checked_sub(self.tabs.len())?;
+        (at < self.clones.len()).then_some(at)
     }
 
     /// git の有無と版を確かめる。git の起動を待つと画面が出るのが遅れるので、裏で調べる。
@@ -293,18 +324,33 @@ impl FerrolineApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(i) = self.add_tab(path, save, window, cx) {
+            self.activate(i, window, cx);
+            if save {
+                self.save_state(cx);
+            }
+        }
+    }
+
+    /// タブに加え、その番号を返す（すでに開いていれば、そのタブの番号）。見ているタブは変えない。
+    pub(super) fn add_tab(
+        &mut self,
+        path: &Path,
+        tell: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
         let repo = match Repo::open(path) {
             Ok(r) => r,
             Err(e) => {
-                if save {
+                if tell {
                     dialogs::show_git_error(window, cx, text::OPEN_REPO_FAILED, &e);
                 }
-                return;
+                return None;
             }
         };
         if let Some(i) = self.tabs.iter().position(|t| t.read(cx).repo == repo) {
-            self.activate(i, window, cx);
-            return;
+            return Some(i);
         }
         let root = repo.root().to_path_buf();
         let filter = self.state.branch_filters.get(&root).cloned();
@@ -326,17 +372,17 @@ impl FerrolineApp {
                 this.keep_active_tab_visible();
                 cx.notify()
             }));
+        // 後ろに並ぶクローンのタブは、1 つ右へずれる
+        if self.active_clone().is_some() {
+            self.active += 1;
+        }
         self.tabs.push(view);
         self.state.touch_recent(&root);
-        let last = self.tabs.len() - 1;
-        self.activate(last, window, cx);
-        if save {
-            self.save_state(cx);
-        }
+        Some(self.tabs.len() - 1)
     }
 
-    fn activate(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if i >= self.tabs.len() {
+    pub(super) fn activate(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if i >= self.tab_count() {
             return;
         }
         // 青い点は、見ていないタブだけに付ける
@@ -349,11 +395,15 @@ impl FerrolineApp {
         // 選んだタブがタブ列からはみ出していたら、見える位置までずらす
         self.tabs_scroll.scroll_to_item(i);
         // 検索欄はタブごとの検索語に合わせる
-        let q = self.tabs[i].read(cx).search.clone();
-        self.search.update(cx, |s, cx| s.set_value(q, window, cx));
+        let tab = self.tabs.get(i).cloned();
+        let q = tab.as_ref().map(|t| t.read(cx).search.clone());
+        self.search
+            .update(cx, |s, cx| s.set_value(q.unwrap_or_default(), window, cx));
         self.apply_panel_state(cx);
         if !self.starting {
-            self.tabs[i].update(cx, |t, cx| t.ensure_loaded(cx));
+            if let Some(t) = tab {
+                t.update(cx, |t, cx| t.ensure_loaded(cx));
+            }
             self.save_state(cx);
         }
         cx.notify();
@@ -361,18 +411,27 @@ impl FerrolineApp {
 
     fn close_tab(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         if i >= self.tabs.len() {
+            self.close_clone(i - self.tabs.len(), window, cx);
             return;
         }
         let t = self.tabs.remove(i);
         let root = t.read(cx).repo.root().to_path_buf();
         self.state.touch_recent(&root);
+        self.after_tab_removed(i, window, cx);
+    }
+
+    /// `i` 番目のタブを取り除いたあと、見ているタブを合わせる。
+    pub(super) fn after_tab_removed(
+        &mut self,
+        i: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // 閉じたタブが左にあるか、右端のタブを閉じたときは 1 つ左へ
-        if (i < self.active || self.active >= self.tabs.len()) && self.active > 0 {
+        if (i < self.active || self.active >= self.tab_count()) && self.active > 0 {
             self.active -= 1;
         }
-        if !self.tabs.is_empty() {
-            self.activate(self.active, window, cx);
-        }
+        self.activate(self.active, window, cx);
         self.save_state(cx);
         cx.notify();
     }
@@ -418,10 +477,12 @@ impl FerrolineApp {
         }
         self.state.touch_recent(kept.read(cx).repo.root());
         self.tabs = vec![kept];
+        // クローン中のものは、途中でやめさせない
+        self.clones.retain(CloneTab::is_running);
         self.activate(0, window, cx);
     }
 
-    fn save_state(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_state(&mut self, cx: &mut Context<Self>) {
         self.state.open_tabs = self
             .tabs
             .iter()
@@ -441,7 +502,7 @@ impl FerrolineApp {
     }
 
     /// サイドバー・右パネルの幅と表示を、どのタブでも同じにする。
-    fn apply_panel_state(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn apply_panel_state(&mut self, cx: &mut Context<Self>) {
         let s = self.state.clone();
         for t in &self.tabs {
             t.update(cx, |t, cx| {
@@ -558,7 +619,7 @@ impl FerrolineApp {
     /// - `FERROLINE_DEBUG_COMPARE` 選んだ行からこの行までを選び、両端を比べる
     /// - `FERROLINE_DEBUG_FILE`   開く変更ファイルの番号
     /// - `FERROLINE_DEBUG_SEARCH` 検索語
-    /// - `FERROLINE_DEBUG_DIALOG` 開くダイアログ（`settings` / `branch` / `push` / `discard` / `error` / `history` / `author`）
+    /// - `FERROLINE_DEBUG_DIALOG` 開くダイアログ（`settings` / `branch` / `push` / `discard` / `error` / `history` / `author` / `clone` / `init`）
     /// - `FERROLINE_DEBUG_BUSY`   処理中の表示に出す操作名（例: `フェッチ`）。表示だけで、操作は実行しない
     fn schedule_debug_hooks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if debug_env("FERROLINE_DEBUG_OPEN").is_none() {
@@ -604,6 +665,8 @@ impl FerrolineApp {
                 }
                 match debug_env("FERROLINE_DEBUG_DIALOG").as_deref() {
                     Some("settings") => this.open_settings(window, cx),
+                    Some("clone") => this.ask_clone(window, cx),
+                    Some("init") => this.ask_init(window, cx),
                     Some("branch") => this.with_active_window(window, cx, |t, w, cx| {
                         t.ask_create_branch("HEAD".into(), w, cx)
                     }),
@@ -738,13 +801,19 @@ impl Render for FerrolineApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = match self.active_tab() {
             Some(t) => format!("{} — {}", t.read(cx).repo.name(), text::APP_TITLE),
-            None => text::APP_TITLE.to_string(),
+            None => match self.active_clone() {
+                Some(i) => format!("{} — {}", self.clones[i].request.name, text::APP_TITLE),
+                None => text::APP_TITLE.to_string(),
+            },
         };
         window.set_window_title(&title);
 
         let body = match self.active_tab() {
             Some(t) => div().flex_1().min_h_0().child(t.clone()).into_any_element(),
-            None => self.render_welcome(cx).into_any_element(),
+            None => match self.active_clone() {
+                Some(i) => self.render_clone(i, cx),
+                None => self.render_welcome(cx).into_any_element(),
+            },
         };
 
         div()
@@ -775,21 +844,29 @@ impl Render for FerrolineApp {
             .on_action(
                 cx.listener(|this, _: &OpenRepository, window, cx| this.prompt_open(window, cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &CloneRepository, window, cx| this.ask_clone(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &CreateRepository, window, cx| this.ask_init(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 let i = this.active;
                 this.close_tab(i, window, cx)
             }))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| {
-                if !this.tabs.is_empty() {
-                    let i = (this.active + 1) % this.tabs.len();
+                let n = this.tab_count();
+                if n > 0 {
+                    let i = (this.active + 1) % n;
                     this.activate(i, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| this.move_active_tab(false, cx)))
             .on_action(cx.listener(|this, _: &MoveTabRight, _, cx| this.move_active_tab(true, cx)))
             .on_action(cx.listener(|this, _: &PrevTab, window, cx| {
-                if !this.tabs.is_empty() {
-                    let i = (this.active + this.tabs.len() - 1) % this.tabs.len();
+                let n = this.tab_count();
+                if n > 0 {
+                    let i = (this.active + n - 1) % n;
                     this.activate(i, window, cx);
                 }
             }))
@@ -1217,6 +1294,9 @@ impl FerrolineApp {
                     }),
             );
         }
+        for (at, c) in self.clones.iter().enumerate() {
+            row = row.child(self.render_clone_tab(count + at, c, cx));
+        }
         // はみ出しの影とスクロールバーは、スクロールする列の上に重ねる
         let drawn = tab_scrollbar(&self.tabs_scroll);
         let scroll = self.tabs_scroll.clone();
@@ -1308,6 +1388,7 @@ impl FerrolineApp {
                 );
         }
         let me = cx.entity().downgrade();
+        let me3 = me.clone();
         div()
             .flex()
             .flex_row()
@@ -1343,8 +1424,9 @@ impl FerrolineApp {
                                 let Some(app) = me.upgrade() else { return menu };
                                 let (names, active) = {
                                     let a = app.read(cx);
-                                    let names: Vec<String> =
-                                        a.tabs.iter().map(|t| t.read(cx).repo.name()).collect();
+                                    let tabs = a.tabs.iter().map(|t| t.read(cx).repo.name());
+                                    let clones = a.clones.iter().map(|c| c.request.name.clone());
+                                    let names: Vec<String> = tabs.chain(clones).collect();
                                     (names, a.active)
                                 };
                                 for (i, name) in names.into_iter().enumerate() {
@@ -1364,9 +1446,10 @@ impl FerrolineApp {
                             }),
                     )
                     .child(
-                        icon_button("add-tab", IconName::Plus, text::OPEN_REPO).on_click(
-                            cx.listener(|this, _, window, cx| this.prompt_open(window, cx)),
-                        ),
+                        icon_button("add-tab", IconName::Plus, text::ADD_TAB)
+                            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                                add_menu(menu, &me3)
+                            }),
                     ),
             )
             // 空いている所をつかんでウィンドウを動かす。
@@ -1375,6 +1458,48 @@ impl FerrolineApp {
             .when(!cfg!(target_os = "macos"), |d| {
                 d.child(window_controls(window))
             })
+    }
+
+    /// クローンのタブ。並べ替えと右クリックのメニューは、リポジトリになってから使える。
+    fn render_clone_tab(&self, i: usize, c: &CloneTab, cx: &mut Context<Self>) -> Stateful<Div> {
+        let active = i == self.active;
+        let (icon, color) = if !c.is_running() {
+            (IconName::CircleAlert, Palette::DANGER)
+        } else if active {
+            (IconName::CloudDownload, Palette::ACCENT)
+        } else {
+            (IconName::CloudDownload, Palette::TEXT_DIM)
+        };
+        let name = c.request.name.clone();
+        div()
+            .id(("clone-tab", i))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .h(px(34.))
+            .flex_shrink_0()
+            .pl_3()
+            .pr_1()
+            .rounded_t(px(8.))
+            .text_size(px(13.))
+            .cursor_pointer()
+            .when(active, |d| d.bg(chrome()))
+            .when(!active, |d| {
+                d.text_color(hex(Palette::TEXT_DIM))
+                    .hover(|s| s.bg(shade(0.04)))
+            })
+            .on_click(cx.listener(move |this, _, window, cx| this.activate(i, window, cx)))
+            .child(div().text_color(hex(color)).child(icon))
+            .child(div().max_w(px(220.)).truncate().child(name))
+            .child(
+                icon_button(("close-clone", i), IconName::X, text::CLOSE_TAB)
+                    .xsmall()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.close_tab(i, window, cx)
+                    })),
+            )
     }
 
     fn render_welcome(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1490,13 +1615,33 @@ impl FerrolineApp {
                     .child(text::NO_REPO_HINT),
             )
             .child(
-                div().mt_4().child(
-                    Button::new("open-repo")
-                        .icon(IconName::FolderOpen)
-                        .label(text::OPEN_REPO)
-                        .primary()
-                        .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
-                ),
+                div()
+                    .mt_4()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        Button::new("open-repo")
+                            .icon(IconName::FolderOpen)
+                            .label(text::OPEN_FOLDER_DOTS)
+                            .primary()
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.prompt_open(window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("clone-repo")
+                            .icon(IconName::CloudDownload)
+                            .label(text::CLONE_DOTS)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.ask_clone(window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("create-repo")
+                            .icon(IconName::FolderPlus)
+                            .label(text::CREATE_DOTS)
+                            .on_click(cx.listener(|this, _, window, cx| this.ask_init(window, cx))),
+                    ),
             )
             .child(recent)
     }
@@ -1553,6 +1698,35 @@ impl RepoView {
             }
         }
     }
+}
+
+/// 「＋」のメニュー。
+fn add_menu(menu: PopupMenu, app: &WeakEntity<FerrolineApp>) -> PopupMenu {
+    type Run = fn(&mut FerrolineApp, &mut Window, &mut Context<FerrolineApp>);
+    let item = |label, icon, run: Run| {
+        let app = app.clone();
+        PopupMenuItem::new(label)
+            .icon(icon)
+            .on_click(move |_, window, cx| {
+                app.update(cx, |app, cx| run(app, window, cx)).ok();
+            })
+    };
+    menu.min_w(px(230.))
+        .item(
+            // 割り当てたキーも右に出す
+            item(text::OPEN_FOLDER_DOTS, IconName::FolderOpen, |a, w, cx| {
+                a.prompt_open(w, cx)
+            })
+            .action(Box::new(OpenRepository)),
+        )
+        .item(item(
+            text::CLONE_DOTS,
+            IconName::CloudDownload,
+            |a, w, cx| a.ask_clone(w, cx),
+        ))
+        .item(item(text::CREATE_DOTS, IconName::FolderPlus, |a, w, cx| {
+            a.ask_init(w, cx)
+        }))
 }
 
 /// ツールバーの区切りの縦線。

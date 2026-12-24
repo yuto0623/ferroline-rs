@@ -18,6 +18,7 @@ use gpui_kit::*;
 use crate::git::GitError;
 use crate::settings::Unreadable;
 use crate::text;
+use crate::ui::settings_view::action_button;
 use crate::ui::theme::{Palette, dialog_bg, hex};
 
 pub fn notify_error(window: &mut Window, cx: &mut App, message: &str) {
@@ -121,13 +122,30 @@ impl Opt {
 pub struct Field {
     pub label: &'static str,
     pub state: Entity<InputState>,
+    /// 欄の右に置くボタン
+    button: Option<(&'static str, Action)>,
 }
+
+type Action = Rc<dyn Fn(&mut Window, &mut App)>;
+type Live = Box<dyn Fn(&App) -> AnyElement>;
 
 impl Field {
     pub fn new(label: &'static str, initial: &str, window: &mut Window, cx: &mut App) -> Field {
         let initial = initial.to_string();
         let state = cx.new(|cx| InputState::new(window, cx).default_value(initial));
-        Field { label, state }
+        Field {
+            label,
+            state,
+            button: None,
+        }
+    }
+    pub fn button(
+        mut self,
+        label: &'static str,
+        f: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Field {
+        self.button = Some((label, Rc::new(f)));
+        self
     }
     pub fn value(&self, cx: &App) -> String {
         self.state.read(cx).value().trim().to_string()
@@ -162,6 +180,8 @@ pub struct Confirm {
     pub target: Option<String>,
     pub fields: Vec<Field>,
     pub choice: Option<Choice>,
+    /// 入力に合わせて変わる補足。欄のすぐ下に出す
+    live: Option<Live>,
     pub options: Vec<Opt>,
     /// 選択肢の下に出す補足
     pub note: Option<String>,
@@ -181,6 +201,7 @@ impl Confirm {
             target: None,
             fields: Vec::new(),
             choice: None,
+            live: None,
             options: Vec::new(),
             note: None,
             details: Vec::new(),
@@ -199,6 +220,10 @@ impl Confirm {
     }
     pub fn choice(mut self, c: Choice) -> Self {
         self.choice = Some(c);
+        self
+    }
+    pub fn live(mut self, f: impl Fn(&App) -> AnyElement + 'static) -> Self {
+        self.live = Some(Box::new(f));
         self
     }
     pub fn option(mut self, o: Opt) -> Self {
@@ -274,7 +299,8 @@ impl Confirm {
                         .child(t.clone()),
                 );
             }
-            for f in &this.fields {
+            for (i, f) in this.fields.iter().enumerate() {
+                let input = div().flex_1().min_w_0().child(Input::new(&f.state));
                 body = body.child(
                     v_flex_gap()
                         .gap_1()
@@ -284,7 +310,13 @@ impl Confirm {
                                 .text_color(hex(Palette::TEXT_DIM))
                                 .child(f.label),
                         )
-                        .child(Input::new(&f.state)),
+                        .child(div().flex().items_center().gap_2().child(input).children(
+                            f.button.clone().map(|(label, f)| {
+                                action_button(("field-button", i), label, true, move |w, cx| {
+                                    f(w, cx)
+                                })
+                            }),
+                        )),
                 );
             }
             if let Some(c) = &this.choice {
@@ -325,6 +357,17 @@ impl Confirm {
                     );
                 }
                 body = body.child(col);
+            }
+            if let Some(live) = &this.live {
+                body = body.child(
+                    div()
+                        .p_3()
+                        .rounded_md()
+                        .bg(hex(Palette::SUBTLE))
+                        .text_xs()
+                        .text_color(hex(Palette::TEXT_DIM))
+                        .child(live(cx)),
+                );
             }
             for (i, o) in this.options.iter().enumerate() {
                 let v = o.value.clone();

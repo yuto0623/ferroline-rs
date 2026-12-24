@@ -4,6 +4,7 @@
 //! 出力の解析は `parse` モジュールにまとめ、ここではコマンドの組み立てと実行だけを行う。
 
 pub mod conflict;
+pub mod create;
 pub mod diff;
 pub mod ops;
 pub mod parse;
