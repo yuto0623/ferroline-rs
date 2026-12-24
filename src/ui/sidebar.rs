@@ -3,7 +3,6 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -159,7 +158,7 @@ impl RepoView {
                     header.into_any_element()
                 }
             }
-            Item::Remote(r) => self.remote_row(r, view).into_any_element(),
+            Item::Remote(r) => self.remote_row(r, view, cx).into_any_element(),
             Item::Ref { label, depth } => self
                 .ref_row(
                     ("ref", label),
@@ -195,10 +194,14 @@ impl RepoView {
         }
     }
 
-    /// リモート名の行。乗せると URL を出す。
-    fn remote_row(&self, r: usize, view: &WeakEntity<RepoView>) -> impl IntoElement {
+    /// リモート名の行。乗せると URL と、自動フェッチの結果を出す。
+    fn remote_row(
+        &self,
+        r: usize,
+        view: &WeakEntity<RepoView>,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
         let name = self.refs.remotes[r].clone();
-        let url: SharedString = self.shown_url(&name).into();
         let v = view.clone();
         div()
             .id(("remote", r))
@@ -216,9 +219,8 @@ impl RepoView {
             .hover(|s| s.bg(shade(0.05)))
             .child(IconName::Cloud)
             .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-            .when(!url.is_empty(), |d| {
-                d.tooltip(move |window, cx| Tooltip::new(url.clone()).build(window, cx))
-            })
+            .children(self.remote_check(&name, cx))
+            .tooltip(self.remote_tooltip(&name, cx))
             .context_menu(move |m, _w, _cx| menus::remote_menu(m, &v, &name))
     }
 

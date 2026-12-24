@@ -7,6 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -134,7 +135,7 @@ fn move_item<T>(items: &mut Vec<T>, from: usize, slot: usize) -> usize {
 }
 
 pub struct FerrolineApp {
-    tabs: Vec<Entity<RepoView>>,
+    pub(super) tabs: Vec<Entity<RepoView>>,
     active: usize,
     /// タブのドラッグ中に、落とすと入る位置（そのタブの前。末尾ならタブの数）
     tab_drop_slot: Option<usize>,
@@ -338,6 +339,12 @@ impl FerrolineApp {
         if i >= self.tabs.len() {
             return;
         }
+        // 青い点は、見ていないタブだけに付ける
+        for seen in [self.active, i] {
+            if let Some(t) = self.tabs.get(seen) {
+                t.update(cx, |t, _| t.unseen = false);
+            }
+        }
         self.active = i;
         // 選んだタブがタブ列からはみ出していたら、見える位置までずらす
         self.tabs_scroll.scroll_to_item(i);
@@ -514,6 +521,17 @@ impl FerrolineApp {
     }
 
     // ---- 設定画面 ----
+
+    /// 開いているタブのリモート（リポジトリの名前・リモートの名前・見せてよい URL）。
+    pub(super) fn open_remotes(&self, cx: &App) -> Vec<(String, String, String)> {
+        let mut all = Vec::new();
+        for t in self.tabs.iter().map(|t| t.read(cx)) {
+            for name in &t.refs.remotes {
+                all.push((t.repo.name(), name.clone(), t.shown_url(name)));
+            }
+        }
+        all
+    }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let app = cx.entity().downgrade();
@@ -1052,6 +1070,7 @@ impl FerrolineApp {
             let name = tr.repo.name();
             let path = tr.repo.root().to_path_buf();
             let dirty = !tr.status.is_clean();
+            let unseen = tr.unseen && !active;
             let me2 = me.clone();
             let dragged = DraggedTab {
                 index: i,
@@ -1125,6 +1144,19 @@ impl FerrolineApp {
                     .child(div().max_w(px(220.)).truncate().child(name))
                     .when(dirty, |d| {
                         d.child(div().size(px(6.)).rounded_full().bg(hex(Palette::WARNING)))
+                    })
+                    // 自動フェッチで、新しい変更が届いた
+                    .when(unseen, |d| {
+                        d.child(
+                            div()
+                                .id("unseen")
+                                .size(px(7.))
+                                .rounded_full()
+                                .bg(hex(Palette::ACCENT))
+                                .tooltip(|window, cx| {
+                                    Tooltip::new(text::NEW_CHANGES).build(window, cx)
+                                }),
+                        )
                     })
                     .child(
                         icon_button(("close-tab", i), IconName::X, text::CLOSE_TAB)

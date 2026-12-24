@@ -230,9 +230,8 @@ impl RepoView {
             let (remote, branch) = (remote.clone(), branch.clone());
             run(window, cx, &|this, window, cx| {
                 let (remote, branch) = (remote.clone(), branch.clone());
-                this.quick_op(text::TITLE_DELETE_BRANCH, window, cx, move |r| {
-                    r.delete_remote_branch(&remote, &branch)
-                });
+                let op = this.after_auto_fetch(move |r| r.delete_remote_branch(&remote, &branch));
+                this.quick_op(text::TITLE_DELETE_BRANCH, window, cx, op);
             });
             true
         });
@@ -507,7 +506,10 @@ impl RepoView {
 
     pub fn fetch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_pull_report(cx);
-        self.quick_op(text::FETCH, window, cx, |r| r.fetch(true).map(drop));
+        let op = self.after_auto_fetch(|r| r.fetch(true));
+        self.run_op(text::FETCH, window, cx, op, |this, _, _, _| {
+            this.note_fetched(&this.refs.remotes.clone())
+        });
     }
 
     pub fn ask_pull(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -526,7 +528,8 @@ impl RepoView {
                 let rebase = rb.get();
                 run(window, cx, &|this, window, cx| {
                     this.clear_pull_report(cx);
-                    this.quick_op(text::PULL, window, cx, move |r| r.pull(rebase).map(drop));
+                    let op = this.after_auto_fetch(move |r| r.pull(rebase).map(drop));
+                    this.quick_op(text::PULL, window, cx, op);
                 });
                 true
             });
@@ -606,14 +609,15 @@ impl RepoView {
                                 let opts = opts.clone();
                                 run2(window, cx, &|this, window, cx| {
                                     let opts = opts.clone();
-                                    this.quick_op(text::PUSH, window, cx, move |r| {
-                                        r.push(&opts).map(drop)
-                                    });
+                                    let op =
+                                        this.after_auto_fetch(move |r| r.push(&opts).map(drop));
+                                    this.quick_op(text::PUSH, window, cx, op);
                                 });
                                 true
                             });
                     } else {
-                        this.quick_op(text::PUSH, window, cx, move |r| r.push(&opts).map(drop));
+                        let op = this.after_auto_fetch(move |r| r.push(&opts).map(drop));
+                        this.quick_op(text::PUSH, window, cx, op);
                     }
                 });
                 true
@@ -720,9 +724,8 @@ impl RepoView {
             let (name, remote) = (name.clone(), remote.clone());
             run(window, cx, &|this, window, cx| {
                 let (name, remote) = (name.clone(), remote.clone());
-                this.quick_op(text::PUSH_TAG, window, cx, move |r| {
-                    r.push_tag(&remote, &name).map(drop)
-                });
+                let op = this.after_auto_fetch(move |r| r.push_tag(&remote, &name).map(drop));
+                this.quick_op(text::PUSH_TAG, window, cx, op);
             });
             true
         });

@@ -1,6 +1,9 @@
 //! GPUI の画面。
 
 pub mod app;
+mod auto_fetch;
+#[cfg(all(test, windows))]
+mod auto_fetch_ui_tests;
 pub mod avatars;
 mod band;
 pub mod commit_list;

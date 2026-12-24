@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::*;
 
+use crate::auto_fetch::AutoFetch;
 use crate::filter::BranchFilter;
 use crate::git::conflict::parse_conflicts;
 use crate::git::ops::{DiffTarget, InProgress, Order};
@@ -199,6 +200,10 @@ pub struct RepoView {
     /// 実行中の git 操作（その間はほかの操作を受け付けない）
     pub busy: Option<SharedString>,
 
+    pub(super) auto_fetch: AutoFetch,
+    /// 裏で届いて、まだこのタブを開いて見ていない変更がある
+    pub(super) unseen: bool,
+
     watcher: Option<RepoWatcher>,
     _poll: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -288,6 +293,8 @@ impl RepoView {
             commit_message,
             amend: false,
             busy: None,
+            auto_fetch: AutoFetch::default(),
+            unseen: false,
             watcher,
             _poll: None,
             _subscriptions: vec![sub],
@@ -327,6 +334,7 @@ impl RepoView {
                     .timer(Duration::from_millis(500))
                     .await;
                 let Ok(()) = this.update(cx, |this, cx| {
+                    this.auto_fetch_tick(cx);
                     if this.busy.is_some() || this.loading || !this.load_started {
                         return;
                     }

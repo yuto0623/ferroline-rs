@@ -356,6 +356,29 @@ fn set_avatars(on: bool, window: &mut Window, cx: &mut App) {
         });
 }
 
+/// 自動フェッチの間隔（分）の選択肢。0 は「しない」。
+const AUTO_FETCH: [u32; 4] = [0, 5, 15, 60];
+
+/// 自動フェッチの間隔を変える。オンにするときは、つなぐ先と送る内容を見せて確かめる。
+fn set_auto_fetch(app: &WeakEntity<FerrolineApp>, minutes: u32, window: &mut Window, cx: &mut App) {
+    let on = cx.global::<SettingsGlobal>().0.remote.auto_fetch_minutes > 0;
+    if on || minutes == 0 {
+        change(cx, |s| s.remote.auto_fetch_minutes = minutes);
+        return;
+    }
+    let remotes = app
+        .read_with(cx, |app, cx| app.open_remotes(cx))
+        .unwrap_or_default();
+    Confirm::new(text::SETTING_AUTO_FETCH, text::confirm_auto_fetch(minutes))
+        .details(text::auto_fetch_details(&remotes))
+        .promise(text::AUTO_FETCH_PROMISE)
+        .ok(text::TURN_ON)
+        .open(window, cx, move |_, cx| {
+            change(cx, |s| s.remote.auto_fetch_minutes = minutes);
+            true
+        });
+}
+
 /// コミットを読み直す設定（並べ方・リモートブランチ）を変える。同じ値なら読み直さない。
 fn change_and_reload(app: &WeakEntity<FerrolineApp>, cx: &mut App, f: impl FnOnce(&mut Settings)) {
     let before = cx.global::<SettingsGlobal>().0.graph.clone();
@@ -709,6 +732,30 @@ impl SettingsView {
             .child(group(rows))
     }
 
+    fn remote(&mut self, s: &Settings, cx: &mut Context<Self>) -> Div {
+        let app = self.app.clone();
+        let now = s.remote.auto_fetch_minutes;
+        let interval = self.segments(
+            "auto-fetch",
+            text::SETTING_AUTO_FETCH,
+            AUTO_FETCH
+                .map(|m| text::auto_fetch_every(m).into())
+                .to_vec(),
+            AUTO_FETCH.iter().position(|m| *m == now),
+            cx,
+            move |i, window, cx| set_auto_fetch(&app, AUTO_FETCH[i], window, cx),
+        );
+        let row = self.row(
+            "auto-fetch",
+            text::SETTING_AUTO_FETCH,
+            Some(hint(text::SETTING_AUTO_FETCH_HINT)),
+            true,
+            interval,
+            cx,
+        );
+        div().child(section(text::REMOTE)).child(group(vec![row]))
+    }
+
     fn author(&mut self, s: &Settings, cx: &mut Context<Self>) -> Div {
         let avatars = switch(
             "avatars",
@@ -821,6 +868,7 @@ impl Render for SettingsView {
         let s = cx.global::<SettingsGlobal>().0.clone();
         let appearance = self.appearance(&s, cx);
         let commit_list = self.commit_list(&s, cx);
+        let remote = self.remote(&s, cx);
         let author = self.author(&s, cx);
         let this_app = self.this_app(cx);
         let body = if is_wide(window) {
@@ -830,11 +878,12 @@ impl Render for SettingsView {
                 .items_start()
                 .gap(px(18.))
                 .child(column().child(appearance).child(this_app))
-                .child(column().child(commit_list).child(author))
+                .child(column().child(commit_list).child(remote).child(author))
         } else {
             div()
                 .child(appearance)
                 .child(commit_list)
+                .child(remote)
                 .child(author)
                 .child(this_app)
         };

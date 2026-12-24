@@ -32,7 +32,16 @@ pub struct Settings {
     pub diff: DiffSettings,
     pub files: FileSettings,
     pub avatars: AvatarSettings,
+    pub remote: RemoteSettings,
     pub appearance: AppearanceSettings,
+}
+
+/// リモートとのやりとり。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RemoteSettings {
+    /// 自動でフェッチする間隔（分）。0 なら、しない
+    pub auto_fetch_minutes: u32,
 }
 
 /// 見た目。
@@ -686,6 +695,10 @@ mod tests {
         assert_eq!(s.graph.order, CommitOrder::Topo);
         assert_eq!(s.commit_list.page_size, 1000);
         assert!(!s.avatars.enabled, "アイコンの取得は初期値でオフ");
+        assert_eq!(
+            s.remote.auto_fetch_minutes, 0,
+            "自動フェッチは初期値でしない"
+        );
         assert!(s.appearance.translucent);
     }
 

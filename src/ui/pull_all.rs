@@ -29,17 +29,12 @@ impl RepoView {
         if self.busy.is_none() {
             self.clear_pull_report(cx);
         }
-        self.run_op(
-            text::PULL_ALL_OP,
-            window,
-            cx,
-            |r| r.pull_all_branches(),
-            |this, report, _, _| {
-                // フェッチの失敗は見落とすと「最新になった」と思い込むので、すぐに理由を見せる
-                this.pull_report_open = !report.fetch_failures.is_empty();
-                this.pull_report = Some(Rc::new(report));
-            },
-        );
+        let op = self.after_auto_fetch(|r| r.pull_all_branches());
+        self.run_op(text::PULL_ALL_OP, window, cx, op, |this, report, _, _| {
+            // フェッチの失敗は見落とすと「最新になった」と思い込むので、すぐに理由を見せる
+            this.pull_report_open = !report.fetch_failures.is_empty();
+            this.pull_report = Some(Rc::new(report));
+        });
     }
 
     pub fn clear_pull_report(&mut self, cx: &mut Context<Self>) {

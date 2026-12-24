@@ -9,6 +9,7 @@ pub mod ops;
 pub mod parse;
 pub mod pull_all;
 pub mod remote;
+pub mod watched;
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;

@@ -39,10 +39,12 @@ src/
     ops.rs        読み取り・書き込みの操作すべて（log, refs, status, diff, merge, rebase, stash, コンフリクト解決…）
     parse.rs      git の出力の解析（status, refs, log, HEAD ファイル, remote 設定…）
     remote.rs     リモートの追加・変更・削除と、URL に入ったログイン情報を隠す処理（`redact`）
+    watched.rs    git を見張りながら動かす（進み具合・中止・時間切れ）と、裏の静かなフェッチ
     pull_all.rs   全ブランチのプル（進めてよいかの判断と、安全な進め方）
     diff.rs       差分の解析と hunk 単位のパッチ
     conflict.rs   コンフリクトの印（<<<<<<< 等）の解析と、選んだ側での書き直し
   graph.rs        コミットグラフのレーン計算（仕様書 7 章）
+  auto_fetch.rs   自動フェッチの予定・結果・順番待ち（UI に依存しない）
   filter.rs       表示するブランチの絞り込み（UI に依存しない）
   search.rs       検索と、「履歴の帯」の時期ごとの集計（UI に依存しない）
   settings.rs     settings.json / state.json。列の幅・表示もここ
@@ -137,6 +139,7 @@ Start-Process $dst -WorkingDirectory (Split-Path $dst)
 
 | コミット | 内容 | 決めたこと・理由 |
 |---|---|---|
+| 2026-12-24 | 自動フェッチ | 裏の git には `GCM_INTERACTIVE=never`・空の `GIT_ASKPASS`・ssh の BatchMode を渡し、入力を求めさせない（`Repo::fetch_quietly`）。**リモートを使う操作を足すときは `after_auto_fetch` で包む**（同じ参照の取り合いで失敗しないように）。`--no-write-fetch-head` なので、変化がなければ画面の読み直しも起きない |
 | 2026-12-24 | リモートの管理 | git のコマンドとエラーの文は `git/mod.rs` の `describe`・`pick_message` でまとめて `remote::redact` を通す。**URL を画面に出すときは必ず `redact` を通す**。変更の画面で隠した `***` は、つなぎ先が同じときだけ元に戻して保存する（`unredact`） |
 | 2026-12-24 | 表示するブランチの絞り込み | 絞り込み中だけ、参照を読んでから `git log --stdin` に起点を渡す（ふだんの読み込みの速さは変えない）。起点が 1 つもないと git は HEAD から読むので、呼ばずに空にする。帯（`ui/band.rs`）はコミットの整理・不具合探しでも使う予定 |
 | 2026-12-23 | 変更ファイルの一覧を、見える行だけ作るようにした | 未追跡 754 件で 1 回の描画が約 100 ms かかっていた。右パネル全体で 1 つのスクロールのままにするため `uniform_list` は使わず、全部の高さを取った `canvas` の中で見える行だけを作る（`ui/file_list.rs`）。**行の ID はパスで決める**（番号だと、押している間の読み直しで別のファイルに効く）。フォーカスのある行と Tab の移り先は、見えなくても作る |

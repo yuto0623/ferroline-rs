@@ -52,11 +52,12 @@ impl RepoView {
                 run(window, cx, &|this, window, cx| {
                     let (name, url) = (name.clone(), url.clone());
                     let added = name.clone();
+                    let op = this.after_auto_fetch(move |r| r.add_remote(&name, &url));
                     this.run_op(
                         text::TITLE_ADD_REMOTE,
                         window,
                         cx,
-                        move |r| r.add_remote(&name, &url),
+                        op,
                         // 追加とフェッチを分け、つながらなくても追加は残ると分かるようにする
                         move |this, _, window, cx| {
                             if fetch {
@@ -126,9 +127,9 @@ impl RepoView {
                 }
                 run(window, cx, &|this, window, cx| {
                     let (old, new, url) = (old.clone(), new.clone(), url.clone());
-                    this.quick_op(text::TITLE_EDIT_REMOTE, window, cx, move |r| {
-                        r.edit_remote(&old, &new, url.as_deref())
-                    });
+                    let op =
+                        this.after_auto_fetch(move |r| r.edit_remote(&old, &new, url.as_deref()));
+                    this.quick_op(text::TITLE_EDIT_REMOTE, window, cx, op);
                 });
                 true
             });
@@ -156,9 +157,8 @@ impl RepoView {
         .open(window, cx, move |window, cx| {
             run(window, cx, &|this, window, cx| {
                 let name = name.clone();
-                this.quick_op(text::TITLE_REMOVE_REMOTE, window, cx, move |r| {
-                    r.remove_remote(&name)
-                });
+                let op = this.after_auto_fetch(move |r| r.remove_remote(&name));
+                this.quick_op(text::TITLE_REMOVE_REMOTE, window, cx, op);
             });
             true
         });
@@ -167,7 +167,11 @@ impl RepoView {
     pub fn fetch_remote(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_pull_report(cx);
         let what = text::fetch_from(&name);
-        self.quick_op(&what, window, cx, move |r| r.fetch_remote(&name, true));
+        let fetched = [name.clone()];
+        let op = self.after_auto_fetch(move |r| r.fetch_remote(&name, true));
+        self.run_op(&what, window, cx, op, move |this, _, _, _| {
+            this.note_fetched(&fetched)
+        });
     }
 
     /// URL をコピーする。人に渡すことがあるので、ログイン情報は除く。

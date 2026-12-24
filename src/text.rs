@@ -332,6 +332,83 @@ pub fn remote_problem(problem: RemoteProblem) -> &'static str {
     }
 }
 
+// ---- 自動フェッチ ----
+pub const SETTING_AUTO_FETCH: &str = "自動でフェッチする";
+pub const SETTING_AUTO_FETCH_HINT: &str =
+    "新しい変更があるかを確かめるだけです。取り込み（プル）はしません";
+pub const AUTO_FETCH_PROMISE: &str = "手元のブランチとファイルは変えません（プルはしません）";
+pub const CHECK_FAILED: &str = "確認できません";
+pub const NEW_CHANGES: &str = "リモートに新しい変更があります";
+
+/// 間隔の書き方。0 は「しない」。
+pub fn auto_fetch_every(minutes: u32) -> String {
+    match minutes {
+        0 => "しない".into(),
+        m if m % 60 == 0 => format!("{} 時間ごと", m / 60),
+        m => format!("{m} 分ごと"),
+    }
+}
+pub fn confirm_auto_fetch(minutes: u32) -> String {
+    let every = auto_fetch_every(minutes);
+    format!("{every}に、リモートに新しい変更があるかを確かめますか？")
+}
+/// オンにする前に見せる内容。`remotes` は（リポジトリ・リモート・URL）。
+pub fn auto_fetch_details(remotes: &[(String, String, String)]) -> Vec<(&'static str, String)> {
+    const SHOWN: usize = 6;
+    let mut to = String::from("開いているタブの、すべてのリモート");
+    for (repo, name, url) in remotes.iter().take(SHOWN) {
+        to.push_str(&format!("\n{repo} の {name}  {url}"));
+    }
+    if remotes.len() > SHOWN {
+        to.push_str(&format!("\nほか {} か所", remotes.len() - SHOWN));
+    }
+    vec![
+        ("つなぐ先", to),
+        (
+            "送る内容",
+            "「フェッチ」ボタンを押したときと同じです。それ以外の場所には何も送りません。".into(),
+        ),
+        (
+            "ログイン",
+            "Git に保存してあるものを使います。切れていても、ログインの窓は勝手に出しません。"
+                .into(),
+        ),
+    ]
+}
+/// 今日なら時刻だけ、ほかの日なら日付も付ける。
+fn clock(unix: i64, now: i64) -> String {
+    let at = |t| Local.timestamp_opt(t, 0).single();
+    let (Some(t), Some(now)) = (at(unix), at(now)) else {
+        return String::new();
+    };
+    let format = if t.date_naive() == now.date_naive() {
+        "%H:%M"
+    } else {
+        "%m/%d %H:%M"
+    };
+    t.format(format).to_string()
+}
+pub fn checked_at(at: i64, now: i64) -> String {
+    format!("{} に確認", clock(at, now))
+}
+pub fn check_failed_at(at: i64, now: i64) -> String {
+    format!("{} に確かめられませんでした", clock(at, now))
+}
+pub fn next_check(next: i64, minutes: u32, now: i64) -> String {
+    format!(
+        "次は {} ごろ。{}に確かめています",
+        clock(next, now),
+        auto_fetch_every(minutes)
+    )
+}
+pub fn check_again(last: Option<i64>, next: i64, now: i64) -> String {
+    let again = format!("{} ごろにまた試します。", clock(next, now));
+    match last {
+        Some(last) => format!("最後にできたのは {} です。{again}", clock(last, now)),
+        None => again,
+    }
+}
+
 // ---- 表示するブランチの絞り込み ----
 pub const SHOW_ALL_BRANCHES: &str = "すべて表示";
 pub const SHOW_ONLY_BRANCH: &str = "このブランチだけを表示";

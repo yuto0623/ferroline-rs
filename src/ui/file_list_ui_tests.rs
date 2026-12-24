@@ -17,6 +17,7 @@ use super::FileGroup;
 use crate::git::Repo;
 use crate::git::ops::DiffTarget;
 use crate::settings::{FileView, Settings};
+use crate::ui::auto_fetch_ui_tests::*;
 use crate::ui::avatars::AvatarStore;
 use crate::ui::filter_ui_tests::*;
 use crate::ui::repo_view::{RepoView, Selection};
@@ -646,6 +647,8 @@ fn views_in_a_real_window() {
                 filter_follows_vanished_and_renamed_branches,
                 search_skips_hidden_branches,
                 filter_is_remembered_per_repository,
+                auto_fetch_marks_other_tabs,
+                auto_fetch_waits_for_other_work,
             );
             *out.lock().unwrap() = errors;
             cx.update(|cx| cx.quit());

@@ -6,11 +6,12 @@ use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{Sizable as _, WindowExt as _};
+use gpui_kit::component::{Icon, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -164,6 +165,10 @@ pub struct Confirm {
     pub options: Vec<Opt>,
     /// 選択肢の下に出す補足
     pub note: Option<String>,
+    /// 補足を、見出しの付いた段落で並べるとき
+    pub details: Vec<(&'static str, String)>,
+    /// 「これはしません」と約束すること
+    pub promise: Option<&'static str>,
     pub ok_label: &'static str,
     pub danger: bool,
 }
@@ -178,6 +183,8 @@ impl Confirm {
             choice: None,
             options: Vec::new(),
             note: None,
+            details: Vec::new(),
+            promise: None,
             ok_label: text::OK,
             danger: false,
         }
@@ -200,6 +207,14 @@ impl Confirm {
     }
     pub fn note(mut self, n: impl Into<String>) -> Self {
         self.note = Some(n.into());
+        self
+    }
+    pub fn details(mut self, details: Vec<(&'static str, String)>) -> Self {
+        self.details = details;
+        self
+    }
+    pub fn promise(mut self, promise: &'static str) -> Self {
+        self.promise = Some(promise);
         self
     }
     pub fn ok(mut self, label: &'static str) -> Self {
@@ -332,6 +347,36 @@ impl Confirm {
                         .text_xs()
                         .text_color(hex(Palette::TEXT_DIM))
                         .child(n.clone()),
+                );
+            }
+            if !this.details.is_empty() {
+                body = body.child(
+                    v_flex_gap()
+                        .gap_3()
+                        .p_3()
+                        .rounded_md()
+                        .bg(hex(Palette::SUBTLE))
+                        .text_xs()
+                        .children(this.details.iter().map(|(title, text)| {
+                            div()
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(*title))
+                                .child(div().text_color(hex(Palette::TEXT_DIM)).child(text.clone()))
+                        })),
+                );
+            }
+            if let Some(promise) = this.promise {
+                body = body.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_sm()
+                        .child(
+                            div()
+                                .text_color(hex(Palette::ACCENT))
+                                .child(Icon::new(IconName::Check).small()),
+                        )
+                        .child(promise),
                 );
             }
             let ok = on_ok.clone();
