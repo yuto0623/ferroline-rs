@@ -19,6 +19,7 @@ use crate::git::ops::DiffTarget;
 use crate::settings::{FileView, Settings};
 use crate::ui::avatars::AvatarStore;
 use crate::ui::repo_view::{RepoView, Selection};
+use crate::ui::search_ui_tests::*;
 use crate::ui::{AppAssets, SettingsGlobal};
 
 const UNSTAGED: FileGroup = FileGroup::Unstaged;
@@ -571,10 +572,37 @@ async fn conflict_buttons_hit_their_file(cx: &AsyncApp) -> Result<()> {
     Ok(())
 }
 
+/// 速さを測る。`PERF=1` のときだけ動かし、数を出す。
+async fn file_list_speed(cx: &AsyncApp) -> Result<()> {
+    if std::env::var_os("PERF").is_none() {
+        return Ok(());
+    }
+    let files = names(5000);
+    let mut ui = Ui::open(cx, FileView::List, &files).await?;
+    let at = ui.at(UNSTAGED, &files[3], At::Name)?;
+    let mut times: Vec<f64> = (0..100)
+        .map(|_| {
+            let t = std::time::Instant::now();
+            ui.wheel(at, -300.);
+            t.elapsed().as_secs_f64() * 1000.
+        })
+        .collect();
+    times.sort_by(f64::total_cmp);
+    println!(
+        "変更ファイル 5,000 件を流して描く: 中央 {:.2} ms / 最大 {:.2} ms",
+        times[50], times[99]
+    );
+    Ok(())
+}
+
 /// GPUI のアプリは 1 つのプロセスで 1 つなので、まとめて 1 つのテストにする。
 // `gpui_kit::*` の `test` マクロではなく、標準のもの
 #[core::prelude::v1::test]
-fn file_list_in_a_real_window() {
+fn views_in_a_real_window() {
+    // 検索のテストはアプリ全体を開くので、使っている人の設定とタブに触らないようにする
+    let config = tempfile::tempdir().unwrap();
+    // SAFETY: Windows では、ほかのスレッドが環境変数を読んでいても安全に変えられる
+    unsafe { std::env::set_var("FERROLINE_CONFIG_DIR", config.path()) };
     let failed = Arc::new(Mutex::new(vec!["最後まで動かなかった".to_string()]));
     let out = failed.clone();
     gpui_kit::application().with_assets(AppAssets).run(|cx| {
@@ -601,6 +629,15 @@ fn file_list_in_a_real_window() {
                 rows_open_files_and_folders_fold,
                 staged_and_commit_lists_are_short_too,
                 conflict_buttons_hit_their_file,
+                file_list_speed,
+                search_keys_move_between_hits,
+                search_ignores_keys_while_composing,
+                search_survives_reloads,
+                search_is_kept_per_tab,
+                band_bars_lead_to_their_commits,
+                search_never_loads_the_whole_history,
+                search_field_opens_and_closes,
+                search_speed,
             );
             *out.lock().unwrap() = errors;
             cx.update(|cx| cx.quit());

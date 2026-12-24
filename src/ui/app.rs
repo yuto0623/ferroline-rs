@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
@@ -18,6 +18,7 @@ use crate::ui::SettingsGlobal;
 use crate::ui::dialogs::{self, icon_button};
 use crate::ui::pull_all;
 use crate::ui::repo_view::{RepoView, RepoViewEvent};
+use crate::ui::search_bar::{self, SearchBar};
 use crate::ui::theme::{Palette, chrome, hex, hexa, root_bg, shade, ui_font};
 
 gpui_kit::actions!(
@@ -146,14 +147,15 @@ pub struct FerrolineApp {
     /// 表示中のタブを読み終えたら、ほかのタブを読み込む
     load_others_pending: bool,
     state: AppState,
-    search: Entity<InputState>,
+    pub(super) search: Entity<InputState>,
+    pub(super) search_bar: SearchBar,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
 impl FerrolineApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(text::SEARCH_PLACEHOLDER));
+        let search = search_bar::new_input(window, cx);
         // 起動中に OS の明るさが変わったら、「OS に合わせる」のときだけ付いていく
         let theme_sub = cx.observe_window_appearance(window, |_, _, cx| {
             let appearance = cx.global::<SettingsGlobal>().0.appearance.clone();
@@ -165,7 +167,7 @@ impl FerrolineApp {
         let sub = cx.subscribe_in(
             &search,
             window,
-            |this, state, ev: &InputEvent, window, cx| match ev {
+            |this, state, ev: &InputEvent, _, cx| match ev {
                 InputEvent::Change => {
                     let q = state.read(cx).value().to_string();
                     if let Some(t) = this.active_tab() {
@@ -174,12 +176,10 @@ impl FerrolineApp {
                 }
                 InputEvent::PressEnter { shift, .. } => {
                     let forward = !*shift;
-                    if let Some(t) = this.active_tab() {
-                        t.update(cx, |t, cx| t.next_match(forward, cx));
-                    }
-                    let _ = window;
+                    this.with_active(cx, |t, cx| t.enter_search(forward, cx));
                 }
-                _ => {}
+                // 欄を伸ばす・縮める
+                InputEvent::Focus | InputEvent::Blur => cx.notify(),
             },
         );
         let state = AppState::load();
@@ -193,6 +193,7 @@ impl FerrolineApp {
             active: 0,
             state,
             search,
+            search_bar: SearchBar::default(),
             focus: cx.focus_handle(),
             _subscriptions: vec![sub, theme_sub],
         };
@@ -229,7 +230,7 @@ impl FerrolineApp {
         app
     }
 
-    fn active_tab(&self) -> Option<&Entity<RepoView>> {
+    pub(super) fn active_tab(&self) -> Option<&Entity<RepoView>> {
         self.tabs.get(self.active)
     }
 
@@ -456,7 +457,7 @@ impl FerrolineApp {
         .detach();
     }
 
-    fn with_active(
+    pub(super) fn with_active(
         &self,
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut RepoView, &mut Context<RepoView>),
@@ -475,6 +476,18 @@ impl FerrolineApp {
         if let Some(t) = self.active_tab().cloned() {
             t.update(cx, |t, cx| f(t, window, cx));
         }
+    }
+
+    /// ↑↓。検索欄で打っている間は当たりの前後へ、ほかでは 1 行ずつ動く。
+    fn move_in_list(&mut self, down: bool, window: &Window, cx: &mut Context<Self>) {
+        let searching = self.search_focused(window, cx);
+        self.with_active(cx, |t, cx| {
+            if searching && !t.hits.is_empty() {
+                t.next_match(down, cx)
+            } else {
+                t.move_selection(if down { 1 } else { -1 }, cx)
+            }
+        });
     }
 
     fn toggle_panel(&mut self, sidebar: bool, cx: &mut Context<Self>) {
@@ -713,17 +726,17 @@ impl Render for FerrolineApp {
             .on_action(
                 cx.listener(|this, _: &Reload, _, cx| this.with_active(cx, |t, cx| t.reload(cx))),
             )
-            .on_action(cx.listener(|this, _: &SelectPrev, _, cx| {
-                this.with_active(cx, |t, cx| t.move_selection(-1, cx))
-            }))
-            .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
-                this.with_active(cx, |t, cx| t.move_selection(1, cx))
-            }))
+            .on_action(
+                cx.listener(|this, _: &SelectPrev, window, cx| {
+                    this.move_in_list(false, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &SelectNext, window, cx| this.move_in_list(true, window, cx)),
+            )
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                let searching = this.search.read(cx).focus_handle(cx).is_focused(window);
-                if searching {
-                    this.search.update(cx, |s, cx| s.set_value("", window, cx));
-                    this.with_active(cx, |t, cx| t.set_search(String::new(), cx));
+                if this.search_focused(window, cx) {
+                    this.clear_search(window, cx);
                     this.focus.focus(window, cx);
                 } else {
                     this.with_active(cx, |t, cx| t.dismiss(cx));
@@ -806,6 +819,7 @@ impl Render for FerrolineApp {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, _| this.tabs_scrollbar_drag = None),
             )
+            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -815,6 +829,7 @@ impl Render for FerrolineApp {
             .child(self.render_tabs(window, cx))
             .child(self.render_toolbar(window, cx))
             .child(body)
+            .children(self.render_search(window, cx))
     }
 }
 
@@ -836,14 +851,6 @@ impl FerrolineApp {
             None => (None, false, 0, 0),
         };
         let has_repo = self.active_tab().is_some();
-        let matches = self
-            .active_tab()
-            .map(|t| {
-                let t = t.read(cx);
-                (!t.search.trim().is_empty()).then_some(t.matches.len())
-            })
-            .unwrap_or(None);
-
         let enabled = has_repo && !busy;
         let tool = |id: &'static str, icon: IconName, label: &'static str| {
             let icon = Icon::new(icon);
@@ -933,42 +940,7 @@ impl FerrolineApp {
                 self.active_tab()
                     .and_then(|t| pull_all::render_result(t, window, cx)),
             )
-            .child(div().flex_1())
-            .child(
-                // Mac では「⌘F」を右に出す分だけ広くする
-                div()
-                    .w(px(if cfg!(target_os = "macos") {
-                        335.
-                    } else {
-                        300.
-                    }))
-                    .min_w(px(110.))
-                    .flex_shrink(1.)
-                    .child(
-                        Input::new(&self.search)
-                            .prefix(IconName::Search)
-                            .cleanable(true)
-                            .when(cfg!(target_os = "macos"), |i| {
-                                i.suffix(
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_xs()
-                                        .text_color(hex(Palette::TEXT_FAINT))
-                                        .child("⌘F"),
-                                )
-                            }),
-                    ),
-            )
-            .when_some(matches, |d, n| {
-                d.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_xs()
-                        .text_color(hex(Palette::TEXT_DIM))
-                        .min_w(px(40.))
-                        .child(format!("{n} 件")),
-                )
-            })
+            .child(self.search_slot(cx))
             .child(
                 icon_button("reload", IconName::RefreshCw, text::RELOAD)
                     .disabled(!has_repo)

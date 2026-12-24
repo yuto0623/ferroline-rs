@@ -79,6 +79,11 @@ impl Palette {
     pub const ACCENT_ACTIVE: Tone = STYLE.accent_active;
     pub const DANGER: Tone = tone(0xb3261e, 0xf5968c);
     pub const WARNING: Tone = tone(0x8a5300, 0xdfae66);
+    /// 検索で当たった言葉に付ける印。上の文字は TEXT
+    pub const MARK: Tone = tone(0xffe08a, 0x7a5a17);
+    /// 縮めた検索欄の面と、マウスを乗せたときの面
+    pub const QUIET: Tone = tone(0xe9edf2, 0x2e3136);
+    pub const QUIET_HOVER: Tone = tone(0xdfe5ec, 0x363a40);
     pub const ADDED: Tone = tone(0x0f6b2f, 0x86d49d);
     pub const REMOVED: Tone = tone(0xb3261e, 0xf5968c);
     pub const ADDED_BG: Tone = tone(0xe4f4e8, 0x20392a);
@@ -260,6 +265,9 @@ mod tests {
             ok(Palette::TEXT, Palette::ADDED_WORD);
             ok(Palette::TEXT, Palette::REMOVED_WORD);
             ok(Palette::TEXT, Palette::TOGGLE_ON);
+            ok(Palette::TEXT, Palette::MARK);
+            ok(Palette::TEXT_FAINT, Palette::QUIET);
+            ok(Palette::TEXT_FAINT, Palette::QUIET_HOVER);
             for os in [WINDOWS, MAC] {
                 for fill in [os.accent, os.accent_hover, os.accent_active] {
                     ok(os.on_accent, fill);

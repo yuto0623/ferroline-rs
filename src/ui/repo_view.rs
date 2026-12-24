@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::*;
@@ -17,6 +17,7 @@ use crate::git::{
     Pick, Refs, Repo, Status,
 };
 use crate::graph::{self, Graph};
+use crate::search::{Hits, SearchIndex};
 use crate::settings::{CommitOrder, Settings};
 use crate::text;
 use crate::ui::SettingsGlobal;
@@ -152,7 +153,14 @@ pub struct RepoView {
 
     // 検索
     pub search: String,
-    pub matches: Vec<usize>,
+    pub(super) search_index: SearchIndex,
+    pub(super) hits: Hits,
+    /// 今いる当たりのコミット。読み直しで行がずれても変わらないよう、ハッシュで覚える
+    pub(super) current_hit: Option<String>,
+    /// 当たりを数え直すたびに増やす（帯の棒を動かすきっかけにする）
+    pub(super) hits_version: u64,
+    /// 当たりでない行を薄くし始めたとき
+    pub(super) dimmed_at: Option<Instant>,
 
     // 表示
     pub list_scroll: UniformListScrollHandle,
@@ -194,6 +202,7 @@ pub struct RepoView {
 /// 背景で読み込む結果。
 struct Loaded {
     commits: Vec<Commit>,
+    search_index: SearchIndex,
     refs: Refs,
     status: Status,
     in_progress: Option<InProgress>,
@@ -244,7 +253,11 @@ impl RepoView {
             compare_with: None,
             comparison_base: None,
             search: String::new(),
-            matches: Vec::new(),
+            search_index: SearchIndex::default(),
+            hits: Hits::default(),
+            current_hit: None,
+            hits_version: 0,
+            dimmed_at: None,
             list_scroll: UniformListScrollHandle::new(),
             diff_scroll: UniformListScrollHandle::new(),
             collapsed_sections: HashSet::new(),
@@ -408,6 +421,7 @@ impl RepoView {
         self.load_error = None;
         self.has_more = l.commits.len() >= self.limit;
         self.commits = l.commits;
+        self.search_index = l.search_index;
         self.index_of = graph::index_by_hash(self.commits.iter().map(|c| c.hash.as_str()));
         self.refs = l.refs;
         self.status = l.status;
@@ -416,7 +430,12 @@ impl RepoView {
         self.github = l.github;
         self.close_stale_conflict();
         self.rebuild_rows();
-        self.update_matches();
+        let had_hits = !self.hits.is_empty();
+        self.update_hits();
+        // 読み込む前に打った言葉が、読み込んで初めて当たったとき
+        if !had_hits && self.current_hit.is_none() {
+            self.current_hit = self.hit_near_selection();
+        }
 
         // 選んでいたコミットが消えたら選択を外す
         match &mut self.selection {
@@ -502,12 +521,16 @@ impl RepoView {
     // 選択
     // ---------------------------------------------------------------
 
+    /// コミットの行。コミットの上にあるのは「未コミットの変更」の行だけ（`rebuild_rows`）。
+    fn row_of_commit(&self, commit: usize) -> usize {
+        self.rows.len() - self.commits.len() + commit
+    }
+
     pub fn row_index_of_selection(&self) -> Option<usize> {
         match self.selection.as_ref()? {
             Selection::Uncommitted => self.rows.iter().position(|r| *r == DisplayRow::Uncommitted),
             Selection::Commit(h) | Selection::Commits { anchor: h, .. } => {
-                let ci = *self.index_of.get(h)?;
-                self.rows.iter().position(|r| *r == DisplayRow::Commit(ci))
+                self.index_of.get(h).map(|i| self.row_of_commit(*i))
             }
         }
     }
@@ -557,6 +580,7 @@ impl RepoView {
             return;
         }
         self.selection = Some(Selection::Commits { hashes, anchor });
+        self.current_hit = None;
         self.compare_with = None;
         self.load_selection_comparison(cx);
         cx.notify();
@@ -574,6 +598,7 @@ impl RepoView {
     pub fn select_row(&mut self, row: usize, cx: &mut Context<Self>) {
         match self.rows.get(row).copied() {
             Some(DisplayRow::Uncommitted) => {
+                self.current_hit = None;
                 if self.selection != Some(Selection::Uncommitted) {
                     self.selection = Some(Selection::Uncommitted);
                     self.detail_gen += 1;
@@ -595,6 +620,7 @@ impl RepoView {
     }
 
     pub fn select_commit_hash(&mut self, hash: &str, cx: &mut Context<Self>) {
+        self.current_hit = self.hit_position(hash).map(|_| hash.to_string());
         if self.selection.as_ref() == Some(&Selection::Commit(hash.to_string()))
             && self.compare_with.is_none()
         {
@@ -927,62 +953,108 @@ impl RepoView {
     // 検索
     // ---------------------------------------------------------------
 
+    /// 検索する言葉を変える。選択（右の詳細）はそのままで、選択から下へ見て最初の当たりを
+    /// 一覧の見える所へ出す。
     pub fn set_search(&mut self, query: String, cx: &mut Context<Self>) {
+        let same = query.trim() == self.search.trim();
         self.search = query;
-        self.update_matches();
         cx.notify();
-    }
-
-    fn update_matches(&mut self) {
-        self.matches.clear();
-        let q = self.search.trim();
-        if q.is_empty() {
+        if same {
             return;
         }
-        let lower = q.to_lowercase();
-        let hit = |s: &str| s.to_lowercase().contains(&lower);
-        for (row, r) in self.rows.iter().enumerate() {
-            let DisplayRow::Commit(i) = r else { continue };
-            let c = &self.commits[*i];
-            let mut found = hit(&c.subject) || hit(&c.author_name) || hit(&c.author_email);
-            if !found {
-                found = c.hash.starts_with(&lower);
-            }
-            if !found {
-                found = self.refs.labels_for(&c.hash).any(|l| hit(&l.name));
-            }
-            if found {
-                self.matches.push(row);
-            }
+        // 読み込みを待っている移動があっても、あとから打った言葉のほうを優先する
+        self.pending_reveal = None;
+        self.update_hits();
+        self.current_hit = self.hit_near_selection();
+        if let Some(i) = self.current_hit_commit() {
+            let row = self.row_of_commit(i);
+            self.list_scroll.scroll_to_item(row, ScrollStrategy::Center);
         }
     }
 
-    /// 次（`forward` が false なら前）の一致へ移る。
-    pub fn next_match(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if self.matches.is_empty() {
-            return;
+    /// 当たりを数え直す。今いる当たりは、まだ当たりなら変えない。
+    fn update_hits(&mut self) {
+        self.hits = Hits::find(
+            &self.search,
+            &self.commits,
+            &self.search_index,
+            &self.refs,
+            &self.index_of,
+        );
+        self.hits_version += 1;
+        if self.current_hit_position().is_none() {
+            self.current_hit = None;
         }
-        let cur = self.row_index_of_selection();
-        let target = match cur {
-            None => self.matches[0],
-            Some(c) => {
-                if forward {
-                    *self
-                        .matches
-                        .iter()
-                        .find(|&&m| m > c)
-                        .unwrap_or(&self.matches[0])
-                } else {
-                    *self
-                        .matches
-                        .iter()
-                        .rev()
-                        .find(|&&m| m < c)
-                        .unwrap_or(self.matches.last().unwrap())
-                }
-            }
+        self.dimmed_at = match self.hits.is_empty() {
+            true => None,
+            false => self.dimmed_at.or_else(|| Some(Instant::now())),
         };
-        self.select_row(target, cx);
+    }
+
+    fn hit_position(&self, hash: &str) -> Option<usize> {
+        self.hits.position(*self.index_of.get(hash)?)
+    }
+
+    /// 今いる当たりが何番目か（0 から）。
+    pub(super) fn current_hit_position(&self) -> Option<usize> {
+        self.hit_position(self.current_hit.as_deref()?)
+    }
+
+    /// 今いる当たりのコミットの番号。
+    pub(super) fn current_hit_commit(&self) -> Option<usize> {
+        self.current_hit_position().map(|n| self.hits.commits[n])
+    }
+
+    /// 選んでいる行から下へ見て最初の当たり。下になければいちばん上の当たり。
+    fn hit_near_selection(&self) -> Option<String> {
+        let from = self.row_index_of_selection().unwrap_or(0);
+        let hits = &self.hits.commits;
+        let commit = hits
+            .iter()
+            .find(|i| self.row_of_commit(**i) >= from)
+            .or(hits.first())?;
+        Some(self.commits[*commit].hash.clone())
+    }
+
+    /// Enter。打っただけでまだ選んでいない当たりがあればそれを選び、選んでいれば次（前）へ移る。
+    pub fn enter_search(&mut self, forward: bool, cx: &mut Context<Self>) {
+        match self.current_hit_commit() {
+            Some(i) if self.selection != Some(Selection::Commit(self.commits[i].hash.clone())) => {
+                self.go_to_commit(i, cx)
+            }
+            _ => self.next_match(forward, cx),
+        }
+    }
+
+    /// 次（`forward` が false なら前）の当たりへ移る。端まで行ったら反対の端へ戻る。
+    pub fn next_match(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let hits = &self.hits.commits;
+        if hits.is_empty() {
+            return;
+        }
+        let last = hits.len() - 1;
+        let n = match (self.current_hit_position(), self.row_index_of_selection()) {
+            (Some(n), _) if forward => (n < last).then_some(n + 1),
+            (Some(n), _) => n.checked_sub(1),
+            (None, None) => Some(0),
+            // 当たりでない行を選んでいるときは、その行から見て次（前）
+            (None, Some(row)) if forward => hits.iter().position(|i| self.row_of_commit(*i) > row),
+            (None, Some(row)) => hits.iter().rposition(|i| self.row_of_commit(*i) < row),
+        };
+        let n = n.unwrap_or(if forward { 0 } else { last });
+        self.go_to_commit(hits[n], cx);
+    }
+
+    /// 帯の棒を押したとき。その時期の当たりのうち、一覧でいちばん上のものへ移る。
+    pub(super) fn go_to_bin(&mut self, bin: usize, cx: &mut Context<Self>) {
+        if let Some(i) = self.hits.first_in(bin) {
+            self.go_to_commit(i, cx);
+        }
+    }
+
+    fn go_to_commit(&mut self, commit: usize, cx: &mut Context<Self>) {
+        self.pending_reveal = None;
+        self.select_row(self.row_of_commit(commit), cx);
     }
 
     // ---------------------------------------------------------------
@@ -1182,8 +1254,10 @@ fn load_all(repo: &Repo, limit: usize, order: Order, remotes: bool) -> GitResult
     let github = urls.iter().find_map(|(_, url)| {
         crate::avatar::GitHubRepo::from_page_url(&crate::git::ops::github_repo_url(url)?)
     });
+    let search_index = SearchIndex::new(&commits);
     Ok(Loaded {
         commits,
+        search_index,
         refs,
         status,
         in_progress: repo.in_progress(),

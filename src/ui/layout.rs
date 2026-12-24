@@ -202,7 +202,7 @@ impl Render for RepoView {
                 card()
                     .flex_1()
                     .min_h_0()
-                    .child(self.render_commit_list(sizes.list, cx)),
+                    .child(self.render_commit_list(sizes.list, window, cx)),
             )
             .children(diff_below);
 

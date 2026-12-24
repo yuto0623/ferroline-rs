@@ -3,6 +3,7 @@
 pub mod avatar;
 pub mod git;
 pub mod graph;
+pub mod search;
 pub mod settings;
 pub mod text;
 pub mod ui;

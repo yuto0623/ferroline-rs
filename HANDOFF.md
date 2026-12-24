@@ -42,6 +42,7 @@ src/
     diff.rs       差分の解析と hunk 単位のパッチ
     conflict.rs   コンフリクトの印（<<<<<<< 等）の解析と、選んだ側での書き直し
   graph.rs        コミットグラフのレーン計算（仕様書 7 章）
+  search.rs       検索と、「履歴の帯」の時期ごとの集計（UI に依存しない）
   settings.rs     settings.json / state.json。列の幅・表示もここ
   text.rs         画面の文言（日本語）と日付の整形
   watch.rs        .git と作業ツリーの監視（notify）
@@ -50,7 +51,8 @@ src/
     app.rs        ウィンドウ全体: タブ（ウィンドウの最上段）、ツールバー（処理中の札もここ）、キー操作、確認用フック
     repo_view.rs  タブ 1 つ分の状態と読み込み・run_op（git 操作の実行）
     layout.rs     サイドバー｜一覧｜右パネル（詳細＋差分）の配置と、境目のドラッグ。差分を右と一覧の下のどちらに出すかもここ（`Sizes`）
-    commit_list.rs コミット一覧（見出し・列幅・列の表示・ラベル・グラフ）
+    commit_list.rs コミット一覧（見出し・列幅・列の表示・ラベル・グラフ・検索の印）
+    search_bar.rs 検索欄と履歴の帯。`search_ui_tests.rs` はアプリ全体を見えない窓で動かすテスト
     details.rs    右パネル（コミット詳細／ステージング／コンフリクトの区分）
     file_list.rs  右パネルの変更ファイルの一覧（見える行だけを作る）。`file_list_ui_tests.rs` は本物の窓で動かすテスト
     diff_view.rs  差分ビュー
@@ -77,6 +79,7 @@ scripts/          Windows インストーラー（Inno Setup）
 - **読み込みは並行**: `load_all` で refs / log / status を `std::thread::scope` で同時に読む。`Repo::refs` の中もさらに並行
 - **git の起動は `DETACHED_PROCESS`**（[src/git/mod.rs](src/git/mod.rs) `hide_console`）。`CREATE_NO_WINDOW` だと 1 回 25 ms ほど余計にかかった。git がさらに起動する ssh・フックにも窓が出ないことは確認済み
 - **起動時は git をなるべく呼ばない**。この PC では git 1 回が約 0.1 秒かかる。`Repo::open` はふつうのリポジトリなら `.git` フォルダを探して場所を決め（`Repo::find_plain`、`rev-parse` と同じ形にそろえる）、ワークツリーなどだけ git に聞く。起動時は表示中のタブだけ先に読み込み、読み終えてから残りのタブを読む（`load_others_if_ready`）。git の版の確認は画面を出したあと裏で行う
+- **検索**: 小文字にした文字列と時期の区切りは、読み込んだときに裏で 1 回だけ作る（`SearchIndex`）。当たりはコミットの番号、今いる当たりはハッシュで覚え、読み直しで行がずれても別のコミットへ移らないようにする。検索欄は一覧に重なるので窓全体の最後に描き、ツールバーには場所だけを空ける（`search_slot`）。変換中の Enter・Esc は `keep_composing` で止める
 - **設定は `SettingsGlobal`（gpui の Global）**。変えたら `ui::save_settings(cx)`（保存の失敗や、読めないファイルを残したことを知らせる）と `cx.refresh_windows()`
 - 取り返しのつかない操作（削除・hard reset・破棄・force push・版を選んでの解決）は確認ダイアログで対象名を見せる（仕様書 6 章）
 

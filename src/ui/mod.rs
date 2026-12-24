@@ -15,6 +15,9 @@ pub mod operations;
 mod platform;
 mod pull_all;
 pub mod repo_view;
+mod search_bar;
+#[cfg(all(test, windows))]
+mod search_ui_tests;
 mod settings_view;
 pub mod sidebar;
 pub mod theme;

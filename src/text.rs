@@ -19,7 +19,69 @@ pub const PULL: &str = "プル";
 pub const PUSH: &str = "プッシュ";
 pub const NEW_BRANCH: &str = "新規ブランチ";
 pub const STASH: &str = "スタッシュ";
-pub const SEARCH_PLACEHOLDER: &str = "検索（メッセージ・作者・ハッシュ・ブランチ名）";
+
+// ---- 検索 ----
+pub const SEARCH_PLACEHOLDER: &str = "コミットを検索";
+pub const SEARCH_TARGETS: &str = "メッセージ・作者・ハッシュ・ブランチ名・タグ名で探せます";
+pub const SEARCH_KEY: &str = if cfg!(target_os = "macos") {
+    "⌘F"
+} else {
+    "Ctrl+F"
+};
+pub const SEARCH_PREV: &str = "前の当たりへ（Shift+Enter）";
+pub const SEARCH_NEXT: &str = "次の当たりへ（Enter）";
+pub const SEARCH_CLEAR: &str = "消す";
+pub const SEARCH_NONE: &str = "0 件";
+
+pub fn search_not_found(query: &str) -> String {
+    format!("「{query}」は見つかりません")
+}
+
+/// 見つからないときに、どこまで探したかを伝える。`has_more` は、まだ読み込んでいないコミットがあるとき。
+pub fn search_scope(commits: usize, has_more: bool) -> String {
+    let n = thousands(commits);
+    if has_more {
+        format!("探したのは、読み込んだ新しい {n} 件だけです。もっと前のコミットは探していません。")
+    } else {
+        format!("{n} 件のコミットとブランチ名を、すべて探しました。")
+    }
+}
+
+/// 帯が全部の履歴ではないときの説明。
+pub fn search_band_partial(commits: usize) -> String {
+    let n = thousands(commits);
+    format!("帯に出ているのは、読み込んだ新しい {n} 件だけです")
+}
+
+/// 3 桁ごとに区切る。
+pub fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out
+}
+
+/// 帯の両端に出す年月（例: `25/10`）。
+pub fn format_month(unix: i64) -> String {
+    match Local.timestamp_opt(unix, 0).single() {
+        Some(t) => t.format("%y/%m").to_string(),
+        None => String::new(),
+    }
+}
+
+/// 吹き出しに出す日付（例: `2026/02/12`）。
+pub fn format_day(unix: i64) -> String {
+    match Local.timestamp_opt(unix, 0).single() {
+        Some(t) => t.format("%Y/%m/%d").to_string(),
+        None => String::new(),
+    }
+}
+
 pub const SETTINGS: &str = "設定";
 pub const RELOAD: &str = "再読み込み";
 pub const OPEN_REPO: &str = "リポジトリを開く";

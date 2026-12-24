@@ -3,6 +3,9 @@
 //! 1 行は「ラベル列 | グラフ | メッセージ | 作者 | 日時 | ハッシュ」。
 //! グラフは行ごとに canvas で線を描き、コミットの丸は div を重ねて描く。
 
+use std::ops::Range;
+use std::time::Instant;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -10,6 +13,7 @@ use gpui_kit::*;
 
 use crate::git::{RefKind, RefLabel};
 use crate::graph::Row as GraphRow;
+use crate::search::{find_ranges, fold};
 use crate::settings::{Boundary, Column, ColumnWidths, DateFormat, ShownColumns};
 use crate::text;
 use crate::ui::SettingsGlobal;
@@ -85,8 +89,21 @@ impl RepoView {
         GRAPH_PAD * 2.0 + lanes as f32 * LANE_W
     }
 
-    pub fn render_commit_list(&mut self, list_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_commit_list(
+        &mut self,
+        list_w: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let row_h = self.settings(cx).graph.row_height.clamp(20.0, 60.0);
+        let (dim, dimming) = dim_amount(self.dimmed_at, cx.reduce_motion());
+        if dimming {
+            window.request_animation_frame();
+        }
+        let marks = Marks {
+            query: fold(self.search.trim()),
+            dim,
+        };
         let count = self.rows.len();
         let graph_w = self.graph_width();
         let saved = self.settings(cx).commit_list.columns;
@@ -163,7 +180,9 @@ impl RepoView {
                 cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                     let end = range.end;
                     let items: Vec<AnyElement> = range
-                        .map(|ix| this.render_row(ix, row_h, graph_w, shown, cols, window, cx))
+                        .map(|ix| {
+                            this.render_row(ix, row_h, graph_w, shown, cols, &marks, window, cx)
+                        })
                         .collect();
                     if this.has_more {
                         cx.defer_in(window, move |this, _w, cx| this.maybe_load_more(end, cx));
@@ -192,6 +211,7 @@ impl RepoView {
         graph_w: f32,
         shown: ShownColumns,
         cols: ColumnWidths,
+        marks: &Marks,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -212,7 +232,11 @@ impl RepoView {
             (Some(h), DisplayRow::Commit(i)) => self.commits[i].hash == *h,
             _ => false,
         };
-        let is_match = !self.search.trim().is_empty() && self.matches.binary_search(&ix).is_ok();
+        let is_match = matches!(kind, DisplayRow::Commit(i) if self.hits.contains(i));
+        // 印を付ける言葉。当たりでない行には付けない
+        let query = if is_match { marks.query.as_str() } else { "" };
+        // 当たりがあるときは、ほかの行の文字を薄くする
+        let fade = if is_match { 1.0 } else { marks.dim };
         // 帯は選んだ行だけはっきり色を付け、ほかは一覧が色に染まらないよう薄くする
         let band_alpha = if selected || compared {
             0.28
@@ -289,6 +313,14 @@ impl RepoView {
                 )
             }
         };
+        let found = match kind {
+            DisplayRow::Commit(i) if is_match => {
+                let c = &self.commits[i];
+                let hidden_labels = !shown.labels;
+                Found::new(c, &labels, query, shown.author, shown.hash, hidden_labels)
+            }
+            _ => Found::default(),
+        };
         let is_head = matches!(kind, DisplayRow::Commit(i) if self.refs.head.as_deref() == Some(self.commits[i].hash.as_str()));
         let text_color = if uncommitted {
             hex(Palette::TEXT_DIM)
@@ -320,19 +352,43 @@ impl RepoView {
                     .text_sm()
                     .text_color(text_color)
                     .when(is_head, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .when(is_match, |d| {
-                        d.text_color(hex(Palette::WARNING))
-                            .font_weight(FontWeight::SEMIBOLD)
-                    })
                     .when(uncommitted, |d| d.italic())
-                    .child(message),
+                    .opacity(fade)
+                    .child(marked(message, found.message, selected)),
             )
-            .when(shown.author, |d| {
-                d.child(cell(cols.get(Column::Author), author))
+            // 当たった場所の列を出していないときは、その中身をここに出す
+            .when_some(found.unseen, |d, (what, ranges)| {
+                d.child(
+                    div()
+                        .flex_shrink(1.)
+                        .max_w(relative(0.45))
+                        .min_w_0()
+                        .mr_2()
+                        .px(px(5.))
+                        .rounded(px(4.))
+                        .bg(shade(0.05))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_xs()
+                        .text_color(hex(Palette::TEXT_DIM))
+                        .child(marked(what, ranges, selected)),
+                )
             })
-            .when(shown.date, |d| d.child(cell(cols.get(Column::Date), date)))
+            .when(shown.author, |d| {
+                let author = marked(author, found.author, selected);
+                d.child(cell(cols.get(Column::Author), author).opacity(fade))
+            })
+            .when(shown.date, |d| {
+                d.child(cell(cols.get(Column::Date), date.into_any_element()).opacity(fade))
+            })
             .when(shown.hash, |d| {
-                d.child(cell(cols.get(Column::Hash), hash).font_family(crate::ui::dialogs::MONO))
+                let hash = marked(hash, found.hash, selected);
+                d.child(
+                    cell(cols.get(Column::Hash), hash)
+                        .font_family(crate::ui::dialogs::MONO)
+                        .opacity(fade),
+                )
             });
 
         // ---- 行 ----
@@ -355,6 +411,7 @@ impl RepoView {
                     current.as_deref(),
                     color,
                     cols,
+                    query,
                     window,
                     cx,
                 ))
@@ -388,12 +445,14 @@ impl RepoView {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_label_cell(
         &self,
         labels: &[RefLabel],
         current: Option<&str>,
         color: usize,
         cols: ColumnWidths,
+        query: &str,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -475,10 +534,11 @@ impl RepoView {
             .flex_shrink_0()
             .gap(gap);
         for (k, label) in labels.iter().take(shown).enumerate() {
-            pills = pills.child(self.render_pill(label, current, color, k, Some(max_width), cx));
+            pills =
+                pills.child(self.render_pill(label, current, color, k, Some(max_width), query, cx));
         }
         if labels.len() > shown {
-            pills = pills.child(self.render_more_badge(labels, shown, current, color, cx));
+            pills = pills.child(self.render_more_badge(labels, shown, current, color, query, cx));
         }
         // 列幅はドラッグに追従させ、ラベルの組み合わせが変わったときの横位置を補間する。
         let spring = SpringAnimation::new(SpringConfig::new(1600., 80., 1.))
@@ -583,8 +643,13 @@ impl RepoView {
         shown: usize,
         current: Option<&str>,
         color: usize,
+        query: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // 当たったラベルが隠れているときは、「+N」に印を付ける
+        let found = labels[shown..]
+            .iter()
+            .any(|l| !find_ranges(&l.name, query).is_empty());
         let key = labels[0].target.clone();
         let open = self.label_popup.as_deref() == Some(key.as_str());
         let mut badge = div()
@@ -600,6 +665,11 @@ impl RepoView {
                         Palette::TEXT_DIM
                     }))
                     .hover(|s| s.text_color(hex(Palette::TEXT)))
+                    .when(found, |d| {
+                        d.bg(hex(Palette::MARK))
+                            .text_color(hex(Palette::TEXT))
+                            .border_color(hex(Palette::WARNING))
+                    })
                     .child(format!("+{}", labels.len() - shown)),
             )
             .on_mouse_down(
@@ -629,7 +699,7 @@ impl RepoView {
                         anchored()
                             .anchor(Anchor::TopRight)
                             .snap_to_window_with_margin(px(8.))
-                            .child(self.render_label_popup(labels, current, color, cx)),
+                            .child(self.render_label_popup(labels, current, color, query, cx)),
                     )
                     .with_priority(1),
                 ),
@@ -655,6 +725,7 @@ impl RepoView {
         labels: &[RefLabel],
         current: Option<&str>,
         color: usize,
+        query: &str,
         cx: &mut Context<Self>,
     ) -> Div {
         let view = cx.entity().downgrade();
@@ -670,7 +741,7 @@ impl RepoView {
             .max_h(px(360.))
             .overflow_y_scroll();
         for (k, label) in labels.iter().enumerate() {
-            let pill = self.render_pill(label, current, color, 1000 + k, None, cx);
+            let pill = self.render_pill(label, current, color, 1000 + k, None, query, cx);
             let (view, label) = (view.clone(), label.clone());
             let current = current.map(str::to_string);
             list = list.child(
@@ -700,6 +771,7 @@ impl RepoView {
             .child(list)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_pill(
         &self,
         l: &RefLabel,
@@ -707,6 +779,7 @@ impl RepoView {
         color: usize,
         k: usize,
         max_width: Option<Pixels>,
+        query: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_current = label_is_current(l, current);
@@ -731,7 +804,7 @@ impl RepoView {
                     .min_w_0()
                     .overflow_hidden()
                     .text_ellipsis()
-                    .child(name),
+                    .child(marked(name, find_ranges(&l.name, query), false)),
             );
         let id = SharedString::from(format!("pill-{}-{k}", l.full_name));
         // 長い名前は途中で切れるので、マウスを乗せると全部の名前を出す
@@ -789,7 +862,7 @@ fn is_merge_row(c: &crate::git::Commit) -> bool {
     c.parents.len() > 1
 }
 
-fn cell(w: f32, s: SharedString) -> Div {
+fn cell(w: f32, content: AnyElement) -> Div {
     div()
         .w(px(w))
         .flex_shrink_0()
@@ -799,7 +872,146 @@ fn cell(w: f32, s: SharedString) -> Div {
         .text_ellipsis()
         .text_xs()
         .text_color(hex(Palette::TEXT_DIM))
-        .child(s)
+        .child(content)
+}
+
+/// 一覧を描くときの、検索の印と薄さ。
+struct Marks {
+    /// 小文字にした検索語
+    query: String,
+    /// 当たりでない行の文字の濃さ（1 ならそのまま）
+    dim: f32,
+}
+
+/// 当たりでない行の文字の濃さと、まだ変わっている途中か。
+fn dim_amount(since: Option<Instant>, still: bool) -> (f32, bool) {
+    const DIMMED: f32 = 0.42;
+    const FADE: f32 = 0.16;
+    let Some(since) = since else {
+        return (1.0, false);
+    };
+    let t = if still {
+        1.0
+    } else {
+        (since.elapsed().as_secs_f32() / FADE).min(1.0)
+    };
+    (1.0 - (1.0 - DIMMED) * t, t < 1.0)
+}
+
+/// 当たった行の、どこに印を付けるか。
+#[derive(Default)]
+struct Found {
+    message: Vec<Range<usize>>,
+    author: Vec<Range<usize>>,
+    hash: Vec<Range<usize>>,
+    /// 印を付ける所がどこにも見えていないときに、代わりに出す文字と印
+    unseen: Option<(SharedString, Vec<Range<usize>>)>,
+}
+
+impl Found {
+    fn new(
+        c: &crate::git::Commit,
+        labels: &[RefLabel],
+        query: &str,
+        author_shown: bool,
+        hash_shown: bool,
+        labels_hidden: bool,
+    ) -> Found {
+        let message = find_ranges(&c.subject, query);
+        let mut author = find_ranges(&c.author_name, query);
+        if author.is_empty() && !find_ranges(&c.author_email, query).is_empty() {
+            // メールは一覧に出ないので、その人の名前全体に付ける
+            author.push(0..c.author_name.len());
+        }
+        let hash = if c.hash.starts_with(query) {
+            std::iter::once(0..query.len().min(c.short_hash().len())).collect()
+        } else {
+            Vec::new()
+        };
+        let label = labels.iter().find_map(|l| {
+            let ranges = find_ranges(&l.name, query);
+            (!ranges.is_empty()).then(|| (SharedString::from(l.name.clone()), ranges))
+        });
+        let seen = !message.is_empty()
+            || (author_shown && !author.is_empty())
+            || (hash_shown && !hash.is_empty())
+            || (!labels_hidden && label.is_some());
+        let unseen = if seen {
+            None
+        } else if !hash.is_empty() {
+            Some((c.short_hash().to_string().into(), hash.clone()))
+        } else if label.is_some() {
+            label
+        } else if !author.is_empty() {
+            Some((c.author_name.clone().into(), author.clone()))
+        } else {
+            None
+        };
+        Found {
+            message,
+            author,
+            hash,
+            unseen,
+        }
+    }
+}
+
+/// `ranges` の文字に、検索で当たった印を付ける。`outline` は選んでいる行の印を囲む。
+///
+/// 文字の後ろの色（`HighlightStyle::background_color`）は角を丸められず、囲めもしないので、
+/// 文字を並べ終えてから、その後ろに自分で描く。
+/// 印の所だけ文字の色を変えることもしない。色を分けると GPUI が文字の形を作り直し、
+/// 打つたびに見える行の多くを作り直すことになる。
+fn marked(text: SharedString, ranges: Vec<Range<usize>>, outline: bool) -> AnyElement {
+    if ranges.is_empty() {
+        return text.into_any_element();
+    }
+    let text = StyledText::new(text);
+    let layout = text.layout().clone();
+    let boxes = canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            let shown = layout.text().len();
+            for r in &ranges {
+                // 幅が足りずに省かれた分には付けない
+                let (Some(from), Some(to)) = (
+                    layout.position_for_index(r.start),
+                    layout.position_for_index(r.end.min(shown)),
+                ) else {
+                    continue;
+                };
+                if to.x <= from.x {
+                    continue;
+                }
+                let area = Bounds::from_corners(
+                    point(from.x - px(1.), from.y + px(1.)),
+                    point(to.x + px(1.), from.y + layout.line_height() - px(1.)),
+                );
+                let (width, line) = if outline {
+                    (px(1.5), hex(Palette::WARNING))
+                } else {
+                    (px(0.), transparent_black())
+                };
+                window.paint_quad(quad(
+                    area,
+                    px(3.),
+                    hex(Palette::MARK),
+                    width,
+                    line,
+                    BorderStyle::Solid,
+                ));
+            }
+        },
+    )
+    .absolute()
+    .size_full();
+    // 薄い色の列（作者やハッシュ）でも、印の上で読めるようにする
+    div()
+        .relative()
+        .text_color(hex(Palette::TEXT))
+        .child(boxes)
+        .child(text)
+        .into_any_element()
 }
 
 /// ラベルを並べる順番: チェックアウト中のブランチ → ローカル → リモート → タグ。
