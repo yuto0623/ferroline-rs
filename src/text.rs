@@ -9,6 +9,7 @@ use std::path::Path;
 use chrono::{Local, TimeZone};
 
 use crate::git::pull_all::{Hold, Outcome, PullAllReport, Skip};
+use crate::git::remote::{RemoteProblem, RemoteRemoval};
 use crate::settings::{Unreadable, UnreadableReason};
 
 pub const APP_NAME: &str = "Ferroline";
@@ -258,6 +259,78 @@ pub const LOCAL: &str = "ローカル";
 pub const REMOTE: &str = "リモート";
 pub const TAGS: &str = "タグ";
 pub const STASHES: &str = "スタッシュ";
+
+// ---- リモートの管理 ----
+pub const TITLE_ADD_REMOTE: &str = "リモートを追加";
+pub const TITLE_EDIT_REMOTE: &str = "リモートを変更";
+pub const TITLE_REMOVE_REMOTE: &str = "リモートを削除";
+pub const ADD_REMOTE: &str = "リモートを追加…";
+pub const FETCH_REMOTE: &str = "このリモートをフェッチ";
+pub const EDIT_REMOTE: &str = "名前と URL を変更…";
+pub const COPY_URL: &str = "URL をコピー";
+pub const REMOVE_REMOTE: &str = "リモートを削除…";
+pub const REMOTE_NAME_FIELD: &str = "名前";
+pub const URL_FIELD: &str = "URL";
+pub const FETCH_AFTER_ADD: &str = "追加したあとフェッチする";
+pub const ADD: &str = "追加";
+pub const DELETE: &str = "削除";
+pub const SAVE_CHANGES: &str = "変更";
+pub const ADD_REMOTE_NOTE: &str = "ログインが要るときは、フェッチのときに Git のログイン画面が出ます。URL にパスワードやトークンを入れないでください。";
+pub const URL_LOGIN_HIDDEN: &str =
+    "*** は、URL に入っているログイン情報を隠したものです。残しておけば、そのまま使います。";
+pub const URL_LOGIN_MOVED: &str = "隠しているログイン情報（***）は、別のつなぎ先には引き継げません。「***@」を消してから変更してください。";
+pub const COPIED_WITHOUT_LOGIN: &str = "ログイン情報を除いた URL をコピーしました";
+
+pub fn fetch_from(remote: &str) -> String {
+    format!("{remote} のフェッチ")
+}
+pub fn rename_remote_note(name: &str) -> String {
+    format!("名前を変えると、手元の「{name}/main」などの表示も新しい名前に変わります。")
+}
+pub fn push_url_note(url: &str) -> String {
+    format!("プッシュ先だけ、別の URL（{url}）に設定されています。ここでは変わりません。")
+}
+pub fn confirm_remove_remote(name: &str) -> String {
+    format!("リモート「{name}」を、このリポジトリの設定から外します。")
+}
+pub fn remove_remote_notes(name: &str, lost: &RemoteRemoval) -> Vec<String> {
+    let mut notes = vec![
+        if lost.tracking > 0 {
+            format!(
+                "手元の「{name}/…」の表示（{} 本）と、そこからしか辿れないコミットが一覧から消えます。",
+                lost.tracking
+            )
+        } else {
+            format!("「{name}/…」の表示はないので、一覧は変わりません。")
+        },
+        "リモートにあるリポジトリと、手元のブランチは消えません。".into(),
+    ];
+    if !lost.branches.is_empty() {
+        const SHOWN: usize = 5;
+        let mut names = lost.branches[..lost.branches.len().min(SHOWN)].join("、");
+        if lost.branches.len() > SHOWN {
+            names.push_str(&format!(" ほか {} 本", lost.branches.len() - SHOWN));
+        }
+        notes.push(format!("{names} は追跡先がなくなります。"));
+    }
+    notes
+}
+/// 補足を 1 行ずつ並べる。
+pub fn bullets(notes: &[String]) -> String {
+    let lines: Vec<String> = notes.iter().map(|n| format!("・{n}")).collect();
+    lines.join("\n")
+}
+pub fn remote_problem(problem: RemoteProblem) -> &'static str {
+    match problem {
+        RemoteProblem::NameEmpty => "リモートの名前を入れてください",
+        RemoteProblem::NameInvalid => {
+            "その名前は使えません。空白や記号（: * ? など）と、先頭の「-」は使えません。"
+        }
+        RemoteProblem::NameTaken => "同じ名前のリモートがあります",
+        RemoteProblem::UrlEmpty => "URL を入れてください",
+        RemoteProblem::UrlInvalid => "その URL は使えません",
+    }
+}
 
 // ---- 表示するブランチの絞り込み ----
 pub const SHOW_ALL_BRANCHES: &str = "すべて表示";

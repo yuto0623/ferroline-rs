@@ -238,6 +238,47 @@ pub fn ref_menu_items(
     menu
 }
 
+/// サイドバーの「リモート」の見出しのメニュー。
+pub fn remotes_menu(menu: PopupMenu, view: &WeakEntity<RepoView>) -> PopupMenu {
+    menu.item(
+        item(view, text::ADD_REMOTE, |this, w, cx| {
+            this.ask_add_remote(w, cx)
+        })
+        .icon(IconName::Plus),
+    )
+}
+
+/// サイドバーのリモート名のメニュー。
+pub fn remote_menu(menu: PopupMenu, view: &WeakEntity<RepoView>, name: &str) -> PopupMenu {
+    let [n1, n2, n3, n4] = [(); 4].map(|_| name.to_string());
+    menu.item(
+        item(view, text::FETCH_REMOTE, move |this, w, cx| {
+            this.fetch_remote(n1.clone(), w, cx)
+        })
+        .icon(IconName::CloudDownload),
+    )
+    .item(
+        item(view, text::EDIT_REMOTE, move |this, w, cx| {
+            this.ask_edit_remote(n2.clone(), w, cx)
+        })
+        .icon(IconName::Pencil),
+    )
+    .item(
+        item(view, text::COPY_URL, move |this, w, cx| {
+            this.copy_remote_url(&n3, w, cx)
+        })
+        .icon(IconName::Copy),
+    )
+    .separator()
+    .item(
+        item(view, text::REMOVE_REMOTE, move |this, w, cx| {
+            this.ask_remove_remote(n4.clone(), w, cx)
+        })
+        .icon(IconName::X)
+        .danger(),
+    )
+}
+
 pub fn stash_menu(menu: PopupMenu, view: &WeakEntity<RepoView>, stash: &StashEntry) -> PopupMenu {
     let s = stash.selector.clone();
     menu.item(item(view, text::STASH_APPLY, {

@@ -17,6 +17,7 @@ pub mod menus;
 pub mod operations;
 mod platform;
 mod pull_all;
+mod remotes;
 pub mod repo_view;
 mod search_bar;
 #[cfg(all(test, windows))]
@@ -84,6 +85,7 @@ icon_assets!(
         ArrowDownToLine,
         ArrowUpFromLine,
         Monitor,
+        Pencil,
         ListTree,
         List,
         ChevronsDown,

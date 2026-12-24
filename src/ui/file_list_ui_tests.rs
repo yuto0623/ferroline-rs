@@ -277,8 +277,10 @@ impl Ui {
     }
 
     /// 未ステージの最後の行のボタンにフォーカスを置く。
-    /// 最初の Tab は、いちばん下の見出しのボタンに入る（2 つの見出しのボタンの ID が同じため）。
+    /// 最初の Tab はサイドバーの「リモートを追加」に、次の Tab はいちばん下の見出しのボタンに入る
+    /// （2 つの見出しのボタンの ID が同じため）。
     fn focus_last_row(&mut self) {
+        self.press("tab");
         self.press("tab");
         self.press("shift-tab");
     }

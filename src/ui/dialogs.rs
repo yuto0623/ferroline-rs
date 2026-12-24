@@ -231,12 +231,15 @@ impl Confirm {
             {
                 f.state.update(cx, |s, cx| s.focus(window, cx));
             }
-            let mut body = v_flex_gap().track_focus(&in_body).gap_3().child(
-                div()
-                    .text_sm()
-                    .text_color(hex(Palette::TEXT))
-                    .child(this.message.clone()),
-            );
+            let mut body = v_flex_gap().track_focus(&in_body).gap_3();
+            if !this.message.is_empty() {
+                body = body.child(
+                    div()
+                        .text_sm()
+                        .text_color(hex(Palette::TEXT))
+                        .child(this.message.clone()),
+                );
+            }
             if let Some(t) = &this.target {
                 body = body.child(
                     div()

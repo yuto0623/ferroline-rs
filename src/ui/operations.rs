@@ -9,10 +9,10 @@ use crate::ui::dialogs::{self, Choice, Confirm, Field, Opt};
 use crate::ui::repo_view::{OpenFile, RepoView};
 
 /// 確認ダイアログの OK から、この画面の操作を呼ぶための関数。
-type ViewFn<'a> = &'a dyn Fn(&mut RepoView, &mut Window, &mut Context<RepoView>);
+pub(super) type ViewFn<'a> = &'a dyn Fn(&mut RepoView, &mut Window, &mut Context<RepoView>);
 
 impl RepoView {
-    fn with_self(
+    pub(super) fn with_self(
         cx: &mut Context<Self>,
     ) -> impl Fn(&mut Window, &mut App, ViewFn<'_>) + Clone + 'static {
         let view = cx.entity().downgrade();

@@ -8,6 +8,7 @@ pub mod diff;
 pub mod ops;
 pub mod parse;
 pub mod pull_all;
+pub mod remote;
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -240,7 +241,7 @@ impl Repo {
         if !out.status.success() {
             return Err(GitError {
                 command: describe(&args),
-                message: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+                message: remote::redact(String::from_utf8_lossy(&out.stderr).trim()),
             });
         }
         Ok(out.stdout)
@@ -257,14 +258,15 @@ impl Repo {
     }
 }
 
+/// 失敗を伝える文。git は URL をそのまま出すので、ログイン情報を隠す。
 fn pick_message(out: &Output) -> String {
     let err = out.stderr.trim();
     if !err.is_empty() {
-        return err.to_string();
+        return remote::redact(err);
     }
     let o = out.stdout.trim();
     if !o.is_empty() {
-        return o.to_string();
+        return remote::redact(o);
     }
     format!("exit code {}", out.status)
 }
@@ -273,7 +275,7 @@ fn describe(args: &[std::ffi::OsString]) -> String {
     let mut s = String::from("git");
     for a in args {
         s.push(' ');
-        s.push_str(&a.to_string_lossy());
+        s.push_str(&remote::redact(&a.to_string_lossy()));
     }
     s
 }

@@ -3,6 +3,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -148,22 +149,17 @@ impl RepoView {
                     Section::Tags => (text::TAGS, IconName::Tag),
                     Section::Stashes => (text::STASHES, IconName::Archive),
                 };
-                self.section_header(section, title, icon, count, cx)
-                    .into_any_element()
+                let header = self.section_header(section, title, icon, count, cx);
+                if section == Section::Remote {
+                    let v = view.clone();
+                    header
+                        .context_menu(move |m, _w, _cx| menus::remotes_menu(m, &v))
+                        .into_any_element()
+                } else {
+                    header.into_any_element()
+                }
             }
-            Item::Remote(r) => div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(8.))
-                .w_full()
-                .h(px(ROW_H))
-                .pl(px(12.))
-                .text_xs()
-                .text_color(hex(Palette::TEXT_DIM))
-                .child(IconName::Cloud)
-                .child(self.refs.remotes[r].clone())
-                .into_any_element(),
+            Item::Remote(r) => self.remote_row(r, view).into_any_element(),
             Item::Ref { label, depth } => self
                 .ref_row(
                     ("ref", label),
@@ -199,6 +195,33 @@ impl RepoView {
         }
     }
 
+    /// リモート名の行。乗せると URL を出す。
+    fn remote_row(&self, r: usize, view: &WeakEntity<RepoView>) -> impl IntoElement {
+        let name = self.refs.remotes[r].clone();
+        let url: SharedString = self.shown_url(&name).into();
+        let v = view.clone();
+        div()
+            .id(("remote", r))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.))
+            .w_full()
+            .h(px(ROW_H))
+            .pl(px(12.))
+            .pr_2()
+            .rounded(px(STYLE.row_radius))
+            .text_xs()
+            .text_color(hex(Palette::TEXT_DIM))
+            .hover(|s| s.bg(shade(0.05)))
+            .child(IconName::Cloud)
+            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+            .when(!url.is_empty(), |d| {
+                d.tooltip(move |window, cx| Tooltip::new(url.clone()).build(window, cx))
+            })
+            .context_menu(move |m, _w, _cx| menus::remote_menu(m, &v, &name))
+    }
+
     fn section_header(
         &self,
         section: Section,
@@ -206,7 +229,7 @@ impl RepoView {
         icon: IconName,
         count: usize,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Stateful<Div> {
         let collapsed = self.collapsed_sections.contains(&section);
         div()
             .id(SharedString::from(format!("section-{title}")))
@@ -234,6 +257,25 @@ impl RepoView {
             .child(div().text_color(hex(Palette::TEXT_DIM)).child(icon))
             .child(title)
             .child(div().flex_1())
+            .when(section == Section::Remote, |d| {
+                // ふだんは見出しに乗せたときだけ出す。1 つもなければ、入口が分かるように出し続ける
+                let add = icon_button("add-remote", IconName::Plus, text::TITLE_ADD_REMOTE)
+                    .xsmall()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        // 見出しのクリック（畳む）には渡さない
+                        cx.stop_propagation();
+                        this.ask_add_remote(window, cx);
+                    }));
+                d.group(ROW_GROUP).child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(hex(Palette::ACCENT))
+                        .when(!self.refs.remotes.is_empty(), |d| {
+                            d.invisible().group_hover(ROW_GROUP, |s| s.visible())
+                        })
+                        .child(add),
+                )
+            })
             .child(
                 div()
                     .text_xs()

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use super::ops::InProgress;
 use super::parse::{RefKind, RefLabel, ahead_behind, is_gone};
-use super::{GitError, GitResult, Repo, Status};
+use super::{GitResult, Repo, Status};
 
 /// 遅れているのに触らなかった理由。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,7 +167,7 @@ impl Repo {
         }
         let mut fetch_failures = Vec::new();
         for remote in remotes {
-            if let Err(e) = self.fetch_tracking(&remote) {
+            if let Err(e) = self.fetch_remote(&remote, true) {
                 fetch_failures.push(FetchFailure {
                     remote,
                     message: e.message.trim().to_string(),
@@ -211,19 +211,6 @@ impl Repo {
     fn read_branch_states(&self, pattern: &str) -> GitResult<Vec<BranchState>> {
         let out = self.run(["for-each-ref", BRANCH_FORMAT, pattern])?;
         Ok(out.lines().filter_map(parse_state).collect())
-    }
-
-    fn fetch_tracking(&self, remote: &str) -> GitResult<()> {
-        // ミラーの設定（`+refs/heads/*:refs/heads/*` など）では、フェッチが手元のブランチを
-        // 直接書き換えてしまう。強制更新になりうるので行わない
-        let specs = self.run_raw(["config", "--get-all", &format!("remote.{remote}.fetch")])?;
-        if specs.stdout.lines().any(writes_local_branches) {
-            return Err(GitError {
-                command: format!("git fetch {remote}"),
-                message: "このリモートのフェッチは、手元のブランチを直接書き換える設定です".into(),
-            });
-        }
-        self.run(["fetch", "--prune", "--", remote]).map(drop)
     }
 
     /// `b` を読んだときの状態から変わっていなければ、追跡先まで進める。
@@ -476,29 +463,4 @@ fn parse_state(line: &str) -> Option<BranchState> {
         checked_out: !worktree.is_empty(),
         is_alias: !symref.is_empty(),
     })
-}
-
-/// フェッチの設定 1 行が、手元のブランチ（`refs/heads/`）へ書き込むものか。
-fn writes_local_branches(spec: &str) -> bool {
-    let Some((_, dst)) = spec.split_once(':') else {
-        return false;
-    };
-    let dst = dst.trim();
-    dst.starts_with("refs/heads/") || dst.starts_with("heads/") || dst.starts_with("refs/*")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::writes_local_branches;
-
-    #[test]
-    fn mirror_refspecs_are_refused() {
-        assert!(writes_local_branches("+refs/heads/*:refs/heads/*"));
-        assert!(writes_local_branches("+refs/*:refs/*"));
-        assert!(!writes_local_branches(
-            "+refs/heads/*:refs/remotes/origin/*"
-        ));
-        assert!(!writes_local_branches("^refs/heads/wip"));
-        assert!(!writes_local_branches("refs/heads/main"));
-    }
 }
