@@ -9,12 +9,13 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::*;
 
+use crate::filter::BranchFilter;
 use crate::git::conflict::parse_conflicts;
 use crate::git::ops::{DiffTarget, InProgress, Order};
 use crate::git::pull_all::PullAllReport;
 use crate::git::{
     Commit, CommitDetail, ConflictFile, ConflictKind, FileChange, FileDiff, GitError, GitResult,
-    Pick, Refs, Repo, Status,
+    Pick, RefKind, RefLabel, Refs, Repo, Status,
 };
 use crate::graph::{self, Graph};
 use crate::search::{Hits, SearchIndex};
@@ -166,6 +167,10 @@ pub struct RepoView {
     pub list_scroll: UniformListScrollHandle,
     pub diff_scroll: UniformListScrollHandle,
     pub collapsed_sections: HashSet<Section>,
+    /// 表示するブランチの絞り込み。`set_filter` で変える
+    pub(super) filter: BranchFilter,
+    /// 絞り込みを変えた直後か。選んでいたコミットが隠れたら、見えているものを選び直す
+    filter_changed: bool,
     pub collapsed_dirs: HashSet<String>,
     /// 変更ファイルの一覧の行と、行のボタンのフォーカス
     pub(super) file_lists: FileLists,
@@ -201,6 +206,8 @@ pub struct RepoView {
 
 /// 背景で読み込む結果。
 struct Loaded {
+    /// もうないブランチを外したあとの絞り込み
+    filter: BranchFilter,
     commits: Vec<Commit>,
     search_index: SearchIndex,
     refs: Refs,
@@ -213,6 +220,8 @@ struct Loaded {
 pub enum RepoViewEvent {
     /// 状態が変わった（ツールバーの表示を更新するため）
     Changed,
+    /// 表示するブランチの絞り込みが変わった（覚えておくため）
+    FilterChanged,
 }
 
 impl EventEmitter<RepoViewEvent> for RepoView {}
@@ -261,6 +270,8 @@ impl RepoView {
             list_scroll: UniformListScrollHandle::new(),
             diff_scroll: UniformListScrollHandle::new(),
             collapsed_sections: HashSet::new(),
+            filter: BranchFilter::default(),
+            filter_changed: false,
             collapsed_dirs: HashSet::new(),
             file_lists: FileLists::default(),
             sidebar_width: 240.0,
@@ -352,6 +363,7 @@ impl RepoView {
             CommitOrder::Date => Order::Date,
         };
         let remotes = s.graph.show_remote_branches;
+        let filter = self.filter.clone();
         self.load_gen += 1;
         let generation = self.load_gen;
         self.loading = true;
@@ -359,7 +371,7 @@ impl RepoView {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { load_all(&repo, limit, order, remotes) })
+                .spawn(async move { load_all(&repo, limit, order, remotes, filter) })
                 .await;
             this.update(cx, |this, cx| {
                 if this.load_gen != generation {
@@ -424,6 +436,10 @@ impl RepoView {
         self.search_index = l.search_index;
         self.index_of = graph::index_by_hash(self.commits.iter().map(|c| c.hash.as_str()));
         self.refs = l.refs;
+        if self.filter != l.filter {
+            self.filter = l.filter;
+            cx.emit(RepoViewEvent::FilterChanged);
+        }
         self.status = l.status;
         self.in_progress = l.in_progress;
         self.pull_blockers = l.pull_blockers;
@@ -437,9 +453,14 @@ impl RepoView {
             self.current_hit = self.hit_near_selection();
         }
 
+        let filter_changed = std::mem::take(&mut self.filter_changed);
         // 選んでいたコミットが消えたら選択を外す
         match &mut self.selection {
-            Some(Selection::Commit(h)) if !self.index_of.contains_key(h) => {
+            Some(Selection::Commit(h))
+                if !self.index_of.contains_key(h)
+                    // 隠しているブランチや、まだ読み込んでいないブランチの先頭を見ているとき
+                    && (filter_changed || self.refs.labels_for(h).next().is_none()) =>
+            {
                 self.selection = None;
                 self.detail_gen += 1;
                 self.detail = None;
@@ -482,6 +503,9 @@ impl RepoView {
                 self.select_commit_hash(&h, cx);
             }
         }
+        if filter_changed && self.selection.is_none() {
+            self.select_visible_tip(cx);
+        }
         self.reload_open_diff(cx);
         if let Some(hash) = self.pending_reveal.take() {
             self.reveal_commit(&hash, cx);
@@ -496,7 +520,12 @@ impl RepoView {
             rows.push(DisplayRow::Uncommitted);
         }
         rows.extend((0..self.commits.len()).map(DisplayRow::Commit));
-        let head_parent: Vec<String> = self.refs.head.iter().cloned().collect();
+        // 今のブランチを隠しているときは、一覧にない HEAD へ向かう線を下まで引かない
+        let head = self.refs.head.iter();
+        let head_parent: Vec<String> = head
+            .filter(|h| !self.filter.is_active() || self.index_of.contains_key(*h))
+            .cloned()
+            .collect();
         let uncommitted_id = String::from("\0uncommitted");
         let iter = rows.iter().map(|r| match r {
             DisplayRow::Uncommitted => (uncommitted_id.as_str(), head_parent.as_slice()),
@@ -639,14 +668,74 @@ impl RepoView {
         cx.notify();
     }
 
-    /// 手元のブランチの先頭のコミットへ飛ぶ。
+    /// 手元のブランチの先頭のコミットへ飛ぶ。隠しているブランチなら、表示に戻してから飛ぶ。
     pub fn show_branch(&mut self, name: &str, cx: &mut Context<Self>) {
-        let hash = self
-            .refs
-            .find(&format!("refs/heads/{name}"))
-            .map(|l| l.target.clone());
-        if let Some(hash) = hash {
-            self.reveal_commit(&hash, cx);
+        let Some(label) = self.refs.find(&format!("refs/heads/{name}")).cloned() else {
+            return;
+        };
+        let mut filter = self.filter.clone();
+        if filter.reveal(&label, &self.refs) {
+            self.set_filter(filter, cx);
+            self.pending_reveal = Some(label.target);
+        } else {
+            self.reveal_commit(&label.target, cx);
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // 表示するブランチの絞り込み
+    // ---------------------------------------------------------------
+
+    /// 絞り込みを変えて、一覧を読み直す。ブランチそのものには何もしない。
+    pub(super) fn set_filter(&mut self, filter: BranchFilter, cx: &mut Context<Self>) {
+        if self.filter == filter {
+            return;
+        }
+        self.filter = filter;
+        self.filter_changed = true;
+        self.pending_reveal = None;
+        // 隠れるコミットのラベルを開いたままにしない
+        self.label_popup = None;
+        cx.emit(RepoViewEvent::FilterChanged);
+        if self.load_started {
+            self.reload(cx);
+        }
+    }
+
+    pub fn show_only_branch(&mut self, label: &RefLabel, cx: &mut Context<Self>) {
+        let mut filter = self.filter.clone();
+        filter.show_only(label);
+        self.set_filter(filter, cx);
+    }
+
+    pub fn toggle_branch(&mut self, label: &RefLabel, cx: &mut Context<Self>) {
+        let mut filter = self.filter.clone();
+        filter.toggle(label, &self.refs);
+        self.set_filter(filter, cx);
+    }
+
+    pub fn show_all_branches(&mut self, cx: &mut Context<Self>) {
+        self.set_filter(BranchFilter::default(), cx);
+    }
+
+    /// 選んでいたコミットが絞り込みで隠れたとき、1 本だけ表示しているブランチか今のブランチの
+    /// 先頭を選ぶ。どちらも見えなければ、いちばん上のコミットを選ぶ。
+    fn select_visible_tip(&mut self, cx: &mut Context<Self>) {
+        let of_only = self.filter.only().and_then(|only| {
+            let mut shown = self
+                .refs
+                .labels
+                .iter()
+                .filter(|l| !matches!(l.kind, RefKind::Tag { .. }) && !self.filter.hides(l));
+            let local = shown.clone().find(|l| l.name == only);
+            local.or_else(|| shown.next()).map(|l| l.target.clone())
+        });
+        let tip = of_only
+            .or_else(|| self.refs.head.clone())
+            .filter(|h| self.index_of.contains_key(h))
+            .or_else(|| self.commits.first().map(|c| c.hash.clone()));
+        if let Some(tip) = tip {
+            self.select_commit_hash(&tip, cx);
         }
     }
 
@@ -979,6 +1068,7 @@ impl RepoView {
             &self.commits,
             &self.search_index,
             &self.refs,
+            &self.filter,
             &self.index_of,
         );
         self.hits_version += 1;
@@ -1238,9 +1328,29 @@ fn current_pull_blockers(repo: &Repo, only_behind: bool) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn load_all(repo: &Repo, limit: usize, order: Order, remotes: bool) -> GitResult<Loaded> {
+fn load_all(
+    repo: &Repo,
+    limit: usize,
+    order: Order,
+    remotes: bool,
+    mut filter: BranchFilter,
+) -> GitResult<Loaded> {
     // git の起動は 1 回ごとに時間がかかるので、互いに関係のない読み込みは同時に走らせる
     let (refs, commits, status) = std::thread::scope(|s| {
+        // 絞り込んでいるときだけは、ブランチを読んでからコミットの起点を決める
+        if filter.is_active() {
+            let status = s.spawn(|| repo.status());
+            let refs = repo.refs();
+            let commits = refs.as_ref().map_err(GitError::clone).and_then(|refs| {
+                filter.prune(refs);
+                if filter.is_active() {
+                    repo.log_tips(limit, order, &filter.tips(refs, remotes))
+                } else {
+                    repo.log_with(limit, order, remotes)
+                }
+            });
+            return (refs, commits, join(status));
+        }
         let refs = s.spawn(|| repo.refs());
         let commits = s.spawn(|| repo.log_with(limit, order, remotes));
         let status = repo.status();
@@ -1256,6 +1366,7 @@ fn load_all(repo: &Repo, limit: usize, order: Order, remotes: bool) -> GitResult
     });
     let search_index = SearchIndex::new(&commits);
     Ok(Loaded {
+        filter,
         commits,
         search_index,
         refs,

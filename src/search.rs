@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use crate::filter::BranchFilter;
 use crate::git::{Commit, Refs};
 
 /// 帯の棒の数の上限。狭い窓でも 1 本ずつ見分けて押せる太さにする。
@@ -156,11 +157,13 @@ pub struct Hits {
 
 impl Hits {
     /// 件名・作者・メール・ブランチ名とタグ名は一部、ハッシュは先頭からの一致で探す。
+    /// 隠しているブランチの名前では当てない（一覧にそのラベルが出ないため）。
     pub fn find(
         query: &str,
         commits: &[Commit],
         index: &SearchIndex,
         refs: &Refs,
+        filter: &BranchFilter,
         index_of: &HashMap<String, usize>,
     ) -> Hits {
         let q = fold(query.trim());
@@ -176,7 +179,7 @@ impl Hits {
         found.extend(
             refs.labels
                 .iter()
-                .filter(|l| fold(&l.name).contains(&*q))
+                .filter(|l| !filter.hides(l) && fold(&l.name).contains(&*q))
                 .filter_map(|l| index_of.get(&l.target).copied()),
         );
         if found.len() > labelled {
@@ -238,7 +241,8 @@ mod tests {
     fn find(query: &str, commits: &[Commit]) -> Hits {
         let index = SearchIndex::new(commits);
         let index_of = crate::graph::index_by_hash(commits.iter().map(|c| c.hash.as_str()));
-        Hits::find(query, commits, &index, &Refs::default(), &index_of)
+        let (refs, filter) = (Refs::default(), BranchFilter::default());
+        Hits::find(query, commits, &index, &refs, &filter, &index_of)
     }
 
     #[test]
@@ -300,8 +304,13 @@ mod tests {
         };
         let index = SearchIndex::new(&commits);
         let index_of = crate::graph::index_by_hash(commits.iter().map(|c| c.hash.as_str()));
-        let hits = Hits::find("mail", &commits, &index, &refs, &index_of);
+        let mut filter = BranchFilter::default();
+        let hits = Hits::find("mail", &commits, &index, &refs, &filter, &index_of);
         assert_eq!(hits.commits, [1, 2]);
+        // 隠したブランチの名前では当たらない
+        filter.toggle(&refs.labels[0], &refs);
+        let shown = Hits::find("mail", &commits, &index, &refs, &filter, &index_of);
+        assert_eq!(shown.commits, [1]);
         assert_eq!((hits.position(2), hits.position(0)), (Some(1), None));
     }
 

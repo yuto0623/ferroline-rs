@@ -306,9 +306,21 @@ impl FerrolineApp {
             return;
         }
         let root = repo.root().to_path_buf();
-        let view = cx.new(|cx| RepoView::new(repo, window, cx));
+        let filter = self.state.branch_filters.get(&root).cloned();
+        let view = cx.new(|cx| {
+            let mut view = RepoView::new(repo, window, cx);
+            view.filter = filter.unwrap_or_default();
+            view
+        });
         self._subscriptions
-            .push(cx.subscribe(&view, |this, _, _e: &RepoViewEvent, cx| {
+            .push(cx.subscribe(&view, |this, tab, e: &RepoViewEvent, cx| {
+                if matches!(e, RepoViewEvent::FilterChanged) {
+                    let t = tab.read(cx);
+                    let (root, filter) = (t.repo.root().to_path_buf(), t.filter.clone());
+                    if this.state.set_branch_filter(&root, &filter) {
+                        this.save_state(cx);
+                    }
+                }
                 this.load_others_if_ready(cx);
                 this.keep_active_tab_visible();
                 cx.notify()

@@ -6,6 +6,7 @@ use super::conflict::{Side, has_markers};
 use super::diff::{FileDiff, parse_diff};
 use super::parse::{self, Commit, CommitDetail, FileChange, Head, Refs, Status};
 use super::{GitError, GitResult, Repo};
+use crate::filter::Tips;
 
 /// コミットの並べ方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -124,6 +125,44 @@ impl Repo {
         }
         args.push("--".into());
         args
+    }
+
+    /// 絞り込んだブランチから辿れるコミットを、最大 `limit` 件読む。
+    pub fn log_tips(&self, limit: usize, order: Order, tips: &Tips<'_>) -> GitResult<Vec<Commit>> {
+        let mut input: String = tips.shown.iter().map(|h| format!("{h}\n")).collect();
+        if tips.tags {
+            for tag in self.tags_outside(&tips.hidden)? {
+                input.push_str(&tag);
+                input.push('\n');
+            }
+        }
+        // 起点が 1 つもないと、git は HEAD から読んでしまう
+        if input.is_empty() {
+            return Ok(Vec::new());
+        }
+        // ブランチが多いとコマンドの長さの上限を超えるので、起点は標準入力で渡す
+        let mut args = self.log_args(limit, order, false, false);
+        args.retain(|a| !matches!(a.as_str(), "--branches" | "--tags" | "--"));
+        args.push("--stdin".into());
+        Ok(parse::parse_log(&self.run_with_input(&args, Some(&input))?))
+    }
+
+    /// `hidden` のどのコミットからも辿れないタグ。隠したブランチのコミットが、付いているタグの
+    /// せいで残らないようにする。
+    fn tags_outside(&self, hidden: &[&str]) -> GitResult<Vec<String>> {
+        let list = |hidden: &[&str]| -> GitResult<Vec<String>> {
+            let mut args = vec!["for-each-ref".to_string(), "--format=%(objectname)".into()];
+            args.extend(hidden.iter().map(|h| format!("--no-merged={h}")));
+            args.push("refs/tags/".into());
+            Ok(self.run(&args)?.lines().map(str::to_string).collect())
+        };
+        let mut hidden = hidden.chunks(200);
+        let mut tags = list(hidden.next().unwrap_or_default())?;
+        for more in hidden {
+            let kept: std::collections::HashSet<String> = list(more)?.into_iter().collect();
+            tags.retain(|t| kept.contains(t));
+        }
+        Ok(tags)
     }
 
     /// 特定のファイルを変えたコミットの一覧（名前変更をたどる）。

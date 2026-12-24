@@ -2,12 +2,15 @@
 
 pub mod app;
 pub mod avatars;
+mod band;
 pub mod commit_list;
 pub mod conflict_view;
 pub mod details;
 pub mod dialogs;
 pub mod diff_view;
 mod file_list;
+#[cfg(all(test, windows))]
+mod filter_ui_tests;
 pub mod layout;
 mod menu_bar;
 pub mod menus;
@@ -88,6 +91,7 @@ icon_assets!(
         FolderOutput,
         FileDiff,
         FolderGit2,
+        Funnel,
         Layers,
         X,
     ]

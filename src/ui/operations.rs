@@ -164,9 +164,16 @@ impl RepoView {
             let old = old.clone();
             run(window, cx, &|this, window, cx| {
                 let (old, new) = (old.clone(), new.clone());
-                this.quick_op(text::TITLE_RENAME_BRANCH, window, cx, move |r| {
-                    r.rename_branch(&old, &new)
-                });
+                let mut filter = this.filter.clone();
+                filter.rename(&old, &new);
+                this.run_op(
+                    text::TITLE_RENAME_BRANCH,
+                    window,
+                    cx,
+                    move |r| r.rename_branch(&old, &new),
+                    // 絞り込みを新しい名前に引き継ぐ
+                    move |this, _, _, cx| this.set_filter(filter.clone(), cx),
+                );
             });
             true
         });

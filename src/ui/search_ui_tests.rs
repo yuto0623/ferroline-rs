@@ -21,7 +21,7 @@ const START: i64 = 1_767_225_600;
 
 /// 作るコミット。古い順に並べる。
 #[derive(Clone)]
-struct New {
+pub(super) struct New {
     subject: String,
     author: &'static str,
     /// 作者の日時。一覧の順（コミットした順）とは別に決められる
@@ -30,7 +30,7 @@ struct New {
     merge: Option<usize>,
 }
 
-fn new(subject: impl Into<String>, day: i64) -> New {
+pub(super) fn new(subject: impl Into<String>, day: i64) -> New {
     New {
         subject: subject.into(),
         author: "青木 みなと",
@@ -39,7 +39,7 @@ fn new(subject: impl Into<String>, day: i64) -> New {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) {
+pub(super) fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
         .current_dir(dir)
         .args(args)
@@ -49,7 +49,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 /// コミットをまとめて作る。`git commit` を 1 回ずつ呼ぶと数万件は作れない。
-fn repo(commits: &[New]) -> tempfile::TempDir {
+pub(super) fn repo(commits: &[New]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     git(dir.path(), &["init", "-q", "-b", "main"]);
     for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
@@ -95,14 +95,18 @@ fn repo(commits: &[New]) -> tempfile::TempDir {
     dir
 }
 
-struct Ui {
+pub(super) struct Ui {
     window: AnyWindowHandle,
-    app: Entity<FerrolineApp>,
+    pub(super) app: Entity<FerrolineApp>,
     cx: AsyncApp,
 }
 
 impl Ui {
-    async fn open(cx: &AsyncApp, dirs: &[&tempfile::TempDir], page: usize) -> Result<Ui> {
+    pub(super) async fn open(
+        cx: &AsyncApp,
+        dirs: &[&tempfile::TempDir],
+        page: usize,
+    ) -> Result<Ui> {
         let cx = cx.clone();
         let (window, app) = cx.update(|cx| {
             let mut settings = Settings::default();
@@ -132,14 +136,14 @@ impl Ui {
         Ok(ui)
     }
 
-    fn with<R>(&mut self, f: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+    pub(super) fn with<R>(&mut self, f: impl FnOnce(&mut Window, &mut App) -> R) -> R {
         let window = self.window;
         self.cx
             .update_window(window, |_, w, cx| f(w, cx))
             .expect("窓が閉じている")
     }
 
-    fn app<R>(
+    pub(super) fn app<R>(
         &mut self,
         f: impl FnOnce(&mut FerrolineApp, &mut Window, &mut Context<FerrolineApp>) -> R,
     ) -> R {
@@ -147,18 +151,21 @@ impl Ui {
         self.with(|w, cx| app.update(cx, |app, cx| f(app, w, cx)))
     }
 
-    fn tab<R>(&mut self, f: impl FnOnce(&mut RepoView, &mut Context<RepoView>) -> R) -> R {
+    pub(super) fn tab<R>(
+        &mut self,
+        f: impl FnOnce(&mut RepoView, &mut Context<RepoView>) -> R,
+    ) -> R {
         self.app(|app, _, cx| app.active_tab().unwrap().clone().update(cx, f))
     }
 
-    fn draw(&mut self) {
+    pub(super) fn draw(&mut self) {
         self.with(|w, cx| {
             w.refresh();
             w.draw(cx).clear(cx);
         });
     }
 
-    async fn sleep(&mut self, ms: u64) {
+    pub(super) async fn sleep(&mut self, ms: u64) {
         let timer = self
             .cx
             .background_executor()
@@ -168,7 +175,7 @@ impl Ui {
     }
 
     /// 読み込みが終わるまで待つ。そのあとはファイルの監視で勝手に読み直さないようにする。
-    async fn settle(&mut self) -> Result<()> {
+    pub(super) async fn settle(&mut self) -> Result<()> {
         for _ in 0..2000 {
             self.sleep(10).await;
             if self.tab(|t, _| t.loaded_once && !t.loading) {
@@ -179,12 +186,12 @@ impl Ui {
         anyhow::bail!("読み込みが終わらない")
     }
 
-    async fn reload(&mut self) -> Result<()> {
+    pub(super) async fn reload(&mut self) -> Result<()> {
         self.tab(|t, cx| t.reload(cx));
         self.settle().await
     }
 
-    fn press(&mut self, key: &'static str) {
+    pub(super) fn press(&mut self, key: &'static str) {
         let keystroke = Keystroke::parse(key).unwrap();
         self.with(|w, cx| {
             let down = PlatformInput::KeyDown(KeyDownEvent {
@@ -197,7 +204,7 @@ impl Ui {
         self.draw();
     }
 
-    fn click(&mut self, position: Point<Pixels>) {
+    pub(super) fn click(&mut self, position: Point<Pixels>) {
         self.with(|w, cx| {
             let (button, modifiers) = (MouseButton::Left, Modifiers::default());
             let down = MouseDownEvent {
@@ -220,7 +227,7 @@ impl Ui {
     }
 
     /// OS から文字が届いたのと同じように入れる。
-    fn input(&mut self, text: &str, composing: bool) {
+    pub(super) fn input(&mut self, text: &str, composing: bool) {
         let input = self.app(|app, _, _| app.search.clone());
         self.with(|w, cx| {
             input.update(cx, |s, cx| match composing {
@@ -232,22 +239,22 @@ impl Ui {
     }
 
     /// 検索欄を開いて、`query` だけが入った状態にする。
-    fn search(&mut self, query: &str) {
+    pub(super) fn search(&mut self, query: &str) {
         self.press("ctrl-f");
         self.press("ctrl-a");
         self.input(query, false);
     }
 
-    fn value(&mut self) -> String {
+    pub(super) fn value(&mut self) -> String {
         self.app(|app, _, cx| app.search.read(cx).value().to_string())
     }
 
-    fn focused(&mut self) -> bool {
+    pub(super) fn focused(&mut self) -> bool {
         self.app(|app, window, cx| app.search_focused(window, cx))
     }
 
     /// 選んでいるコミットの件名。
-    fn selected(&mut self) -> Option<String> {
+    pub(super) fn selected(&mut self) -> Option<String> {
         self.tab(|t, _| match &t.selection {
             Some(Selection::Commit(h)) => Some(t.commits[t.index_of[h]].subject.clone()),
             _ => None,
@@ -255,7 +262,7 @@ impl Ui {
     }
 
     /// 今いる当たりの件名と、「6 / 12」の数。
-    fn current(&mut self) -> (Option<String>, Option<usize>, usize) {
+    pub(super) fn current(&mut self) -> (Option<String>, Option<usize>, usize) {
         self.tab(|t, _| {
             let subject = t.current_hit_commit().map(|i| t.commits[i].subject.clone());
             let n = t.current_hit_position().map(|n| n + 1);
@@ -263,7 +270,7 @@ impl Ui {
         })
     }
 
-    fn expect(&mut self, subject: &str, n: usize, all: usize) -> Result<()> {
+    pub(super) fn expect(&mut self, subject: &str, n: usize, all: usize) -> Result<()> {
         let now = (self.selected(), self.current());
         let subject = Some(subject.to_string());
         ensure!(
@@ -518,7 +525,7 @@ pub(super) async fn search_never_loads_the_whole_history(cx: &AsyncApp) -> Resul
     let state = ui.tab(|t, _| (t.commits.len(), t.has_more, t.loading));
     ensure!(state == (100, true, false), "{state:?}");
     ensure!(ui.current() == (None, None, 0));
-    ensure!(crate::text::search_scope(100, true).contains("読み込んだ"));
+    ensure!(crate::text::search_scope(100, true, false).contains("読み込んだ"));
     Ok(())
 }
 

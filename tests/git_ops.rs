@@ -674,3 +674,57 @@ fn refs_head_stash_and_remotes_without_extra_calls() {
     assert_eq!(refs.head_branch, None);
     assert_eq!(refs.head.as_deref(), Some(head.as_str()));
 }
+
+/// 絞り込んで読む。`edit` で絞り込みを決める。
+fn filtered(
+    repo: &Repo,
+    edit: impl Fn(&mut ferroline::filter::BranchFilter, &ferroline::git::Refs),
+) -> Vec<String> {
+    let refs = repo.refs().unwrap();
+    let mut filter = ferroline::filter::BranchFilter::default();
+    edit(&mut filter, &refs);
+    let tips = filter.tips(&refs, true);
+    let log = repo.log_tips(100, Order::Topo, &tips).unwrap();
+    let mut subjects: Vec<String> = log.into_iter().map(|c| c.subject).collect();
+    subjects.sort();
+    subjects
+}
+
+#[test]
+fn hidden_branches_leave_the_log() {
+    let root = tempfile::tempdir().unwrap();
+    let p = &root.path().join("予約 サイト");
+    fs::create_dir(p).unwrap();
+    git(p, &["init", "-q", "-b", "main"]);
+    git(p, &["config", "user.name", "Tester"]);
+    git(p, &["config", "user.email", "tester@example.invalid"]);
+    let repo = Repo::open(p).unwrap();
+    commit_file(p, "a.txt", "1\n", "base");
+    git(p, &["switch", "-q", "-c", "機能/予約"]);
+    commit_file(p, "b.txt", "1\n", "topic 1");
+    // 隠すブランチに付いたタグ（注釈付きと、コミット以外を指すもの）
+    git(p, &["tag", "-a", "v1", "-m", "v1"]);
+    git(p, &["tag", "tree-tag", "HEAD^{tree}"]);
+    commit_file(p, "b.txt", "2\n", "topic 2");
+    git(p, &["switch", "-q", "main"]);
+    commit_file(p, "a.txt", "2\n", "main 1");
+    // どのブランチにもつながらないタグ
+    git(p, &["switch", "-q", "--detach"]);
+    commit_file(p, "c.txt", "1\n", "released");
+    git(p, &["tag", "v0"]);
+    git(p, &["switch", "-q", "main"]);
+
+    let find = |refs: &ferroline::git::Refs, n: &str| {
+        refs.find(&format!("refs/heads/{n}")).unwrap().clone()
+    };
+    let topic_hidden = filtered(&repo, |f, r| f.toggle(&find(r, "機能/予約"), r));
+    assert_eq!(topic_hidden, ["base", "main 1", "released"]);
+    let only = filtered(&repo, |f, r| f.show_only(&find(r, "機能/予約")));
+    assert_eq!(only, ["base", "topic 1", "topic 2"]);
+    git(p, &["tag", "-d", "v0"]);
+    let none = filtered(&repo, |f, r| {
+        f.toggle(&find(r, "main"), r);
+        f.toggle(&find(r, "機能/予約"), r);
+    });
+    assert!(none.is_empty(), "HEAD から読んでしまった: {none:?}");
+}

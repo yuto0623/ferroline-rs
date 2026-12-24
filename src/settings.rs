@@ -2,9 +2,12 @@
 //!
 //! 保存先は `%APPDATA%\Ferroline\`（仕様書 3.1・8 章）。キーは独自に決めたもの。
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::filter::BranchFilter;
 
 /// 設定・データの保存フォルダ。環境変数 `FERROLINE_CONFIG_DIR` があればそちらを使う（テスト・確認用）。
 pub fn config_dir() -> PathBuf {
@@ -519,6 +522,8 @@ pub struct AppState {
     pub right_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub detail_hidden: bool,
+    /// リポジトリごとの、表示するブランチの絞り込み（絞り込んでいるものだけ）
+    pub branch_filters: BTreeMap<PathBuf, BranchFilter>,
 }
 
 impl AppState {
@@ -533,6 +538,21 @@ impl AppState {
         self.recent.retain(|p| p != path);
         self.recent.insert(0, path.to_path_buf());
         self.recent.truncate(20);
+    }
+
+    /// 絞り込みを覚える。変わったら true。
+    pub fn set_branch_filter(&mut self, root: &Path, filter: &BranchFilter) -> bool {
+        let before = self.branch_filters.get(root);
+        if before == filter.is_active().then_some(filter) {
+            return false;
+        }
+        if filter.is_active() {
+            self.branch_filters
+                .insert(root.to_path_buf(), filter.clone());
+        } else {
+            self.branch_filters.remove(root);
+        }
+        true
     }
 }
 
@@ -974,6 +994,30 @@ mod tests {
         assert_eq!(v["commitList"]["dateFormat"], "absolute");
         assert_eq!(v["diff"]["layout"], "sideBySide");
         assert_eq!(v["diff"]["panelLayout"], "inline");
+    }
+
+    #[test]
+    fn branch_filters_are_saved_per_repository() {
+        let refs = crate::git::Refs {
+            labels: crate::git::parse::parse_refs(
+                "1\x1frefs/heads/機能/予約\x1f\x1f\x1f\x1f\x1f",
+                &[],
+            ),
+            ..Default::default()
+        };
+        let mut filter = BranchFilter::default();
+        filter.toggle(&refs.labels[0], &refs);
+        let mut s = AppState::default();
+        let root = Path::new("C:/作業 場所/a");
+        assert!(s.set_branch_filter(root, &filter));
+        assert!(!s.set_branch_filter(root, &filter));
+        let saved = serde_json::to_string(&s).unwrap();
+        let mut s: AppState = serde_json::from_str(&saved).unwrap();
+        assert_eq!(s.branch_filters.get(root), Some(&filter));
+        assert_eq!(s.branch_filters.get(Path::new("C:/b")), None);
+        // すべて表示に戻したら、残さない
+        assert!(s.set_branch_filter(root, &BranchFilter::default()));
+        assert!(s.branch_filters.is_empty());
     }
 
     #[test]

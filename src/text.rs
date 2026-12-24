@@ -3,6 +3,7 @@
 //! git の用語はカタカナにし、ブランチ名・ファイル名などの git の中の名前は訳さない。
 //! git が返すエラー文は訳さずにそのまま見せ、ここでは見出しだけを用意する。
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use chrono::{Local, TimeZone};
@@ -37,9 +38,20 @@ pub fn search_not_found(query: &str) -> String {
     format!("「{query}」は見つかりません")
 }
 
-/// 見つからないときに、どこまで探したかを伝える。`has_more` は、まだ読み込んでいないコミットがあるとき。
-pub fn search_scope(commits: usize, has_more: bool) -> String {
+/// 見つからないときに、どこまで探したかを伝える。`has_more` は、まだ読み込んでいないコミットが
+/// あるとき、`filtered` は、隠しているブランチがあるとき。
+pub fn search_scope(commits: usize, has_more: bool, filtered: bool) -> String {
     let n = thousands(commits);
+    if filtered {
+        let part = if has_more {
+            "読み込んだ新しい "
+        } else {
+            ""
+        };
+        return format!(
+            "探したのは、表示中のブランチの{part}{n} 件だけです。隠しているブランチは探していません。"
+        );
+    }
     if has_more {
         format!("探したのは、読み込んだ新しい {n} 件だけです。もっと前のコミットは探していません。")
     } else {
@@ -246,6 +258,32 @@ pub const LOCAL: &str = "ローカル";
 pub const REMOTE: &str = "リモート";
 pub const TAGS: &str = "タグ";
 pub const STASHES: &str = "スタッシュ";
+
+// ---- 表示するブランチの絞り込み ----
+pub const SHOW_ALL_BRANCHES: &str = "すべて表示";
+pub const SHOW_ONLY_BRANCH: &str = "このブランチだけを表示";
+pub const HIDE_BRANCH: &str = "このブランチを隠す";
+pub const SHOW_HIDDEN_BRANCH: &str = "このブランチを表示する";
+pub const ALL_BRANCHES_HIDDEN: &str = "すべてのブランチを隠しています";
+
+pub fn branches_hidden(n: usize) -> String {
+    format!("{n} 本")
+}
+/// 帯に出す文。名前の並びは入りきらなければ後ろが省かれる。
+pub fn hiding(names: &BTreeSet<String>) -> String {
+    let list = names.iter().map(String::as_str).collect::<Vec<_>>();
+    format!(
+        "{}を隠しています（{}）",
+        branches_hidden(names.len()),
+        list.join("、")
+    )
+}
+pub fn showing_only(name: &str) -> String {
+    format!("{name} だけを表示しています")
+}
+pub fn current_is_hidden(name: &str) -> String {
+    format!("（今のブランチ {name} は隠れています）")
+}
 
 // ---- コミット一覧 ----
 pub const UNCOMMITTED: &str = "未コミットの変更";

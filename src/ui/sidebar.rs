@@ -1,6 +1,7 @@
 //! サイドバー: ローカル・リモート・タグ・スタッシュの一覧（仕様書 4 章）。
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -9,6 +10,7 @@ use crate::git::parse::{ahead_behind, is_gone};
 use crate::git::{RefKind, RefLabel};
 use crate::text;
 use crate::ui::commit_list::{DragPreview, DraggedBranch};
+use crate::ui::dialogs::icon_button;
 use crate::ui::menus;
 use crate::ui::platform::STYLE;
 use crate::ui::repo_view::{RepoView, Section};
@@ -277,7 +279,10 @@ impl RepoView {
         let v = view.clone();
         let current_s = current.map(str::to_string);
         let in_graph = self.index_of.contains_key(&l.target);
+        let hidden = self.filter.hides(l);
+        let eye = self.eye_button(id.1, l, hidden, cx);
         let mut row = sidebar_row(id, depth)
+            .group(ROW_GROUP)
             .when(is_current, |d| {
                 // 選択中の印は、Windows では行の左端の短い縦線、Mac では行を囲む角丸の面だけ
                 d.bg(shade(0.06))
@@ -295,7 +300,9 @@ impl RepoView {
                         )
                     })
             })
-            .when(!in_graph, |d| d.text_color(hex(Palette::TEXT_FAINT)))
+            .when(!in_graph || hidden, |d| {
+                d.text_color(hex(Palette::TEXT_FAINT))
+            })
             .child(
                 div()
                     .flex_shrink_0()
@@ -315,6 +322,7 @@ impl RepoView {
                     .text_ellipsis()
                     .child(name),
             )
+            .children(eye)
             .when_some(track, |d, t| {
                 d.child(div().text_xs().text_color(hex(Palette::TEXT_DIM)).child(t))
             })
@@ -346,11 +354,59 @@ impl RepoView {
                     this.ask_drop_branch(d.name.clone(), target_name.clone(), window, cx);
                 }));
         }
-        row.context_menu(move |m, _w, _cx| {
-            menus::ref_menu_items(m, &v, &label2, current_s.as_deref())
+        row.context_menu(move |m, _w, cx| {
+            menus::ref_menu_items(m, &v, &label2, current_s.as_deref(), cx)
         })
     }
 }
+
+impl RepoView {
+    /// 隠す・表示するを切り替える目の印。ふだんは行に乗せたときだけ出し、隠している間は
+    /// 斜線の付いた目を出し続ける。同じ名前のブランチが手元にあるリモートブランチは一緒に
+    /// 隠れるので、出し続けるのは手元の行だけにする。
+    fn eye_button(
+        &self,
+        id: usize,
+        l: &RefLabel,
+        hidden: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let stays = match &l.kind {
+            RefKind::Branch => hidden,
+            RefKind::Remote { .. } => {
+                let local = format!("refs/heads/{}", l.remote_branch_name()?);
+                hidden && self.refs.find(&local).is_none()
+            }
+            RefKind::Tag { .. } => return None,
+        };
+        let (icon, tip) = if hidden {
+            (IconName::EyeOff, text::SHOW_HIDDEN_BRANCH)
+        } else {
+            (IconName::Eye, text::HIDE_BRANCH)
+        };
+        let label = l.clone();
+        Some(
+            div()
+                .flex_shrink_0()
+                .text_color(hex(Palette::TEXT_DIM))
+                .when(!stays, |d| {
+                    d.invisible().group_hover(ROW_GROUP, |s| s.visible())
+                })
+                .child(
+                    icon_button(("eye", id), icon, tip)
+                        .xsmall()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            // 行のクリック（コミットの選択）には渡さない
+                            cx.stop_propagation();
+                            this.toggle_branch(&label, cx);
+                        })),
+                ),
+        )
+    }
+}
+
+/// 行に乗せたときに、行の中の印を出すための名前。
+const ROW_GROUP: &str = "sidebar-row";
 
 fn sidebar_row(id: (&'static str, usize), depth: usize) -> Stateful<Div> {
     div()

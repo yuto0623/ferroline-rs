@@ -1,5 +1,6 @@
 //! 右クリックメニュー（仕様書 6 章: 対象ごとに出し分ける）。
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
@@ -17,6 +18,40 @@ fn item(
     PopupMenuItem::new(label).on_click(move |_, window, cx| {
         view.update(cx, |this, cx| f(this, window, cx)).ok();
     })
+}
+
+/// 表示するブランチを絞り込む項目。
+fn filter_items(
+    menu: PopupMenu,
+    view: &WeakEntity<RepoView>,
+    label: &RefLabel,
+    cx: &App,
+) -> PopupMenu {
+    let Some(v) = view.upgrade() else { return menu };
+    let filter = &v.read(cx).filter;
+    let hidden = filter.hides(label);
+    let is_only = filter.only().is_some() && !hidden;
+    let only = if is_only {
+        item(view, text::SHOW_ALL_BRANCHES, |this, _, cx| {
+            this.show_all_branches(cx)
+        })
+        .icon(IconName::Eye)
+    } else {
+        let l = label.clone();
+        item(view, text::SHOW_ONLY_BRANCH, move |this, _, cx| {
+            this.show_only_branch(&l, cx)
+        })
+        .icon(IconName::Funnel)
+    };
+    let (title, icon) = if hidden {
+        (text::SHOW_HIDDEN_BRANCH, IconName::Eye)
+    } else {
+        (text::HIDE_BRANCH, IconName::EyeOff)
+    };
+    let l = label.clone();
+    menu.separator()
+        .item(only)
+        .item(item(view, title, move |this, _, cx| this.toggle_branch(&l, cx)).icon(icon))
 }
 
 fn copy_item(label: &'static str, value: String) -> PopupMenuItem {
@@ -90,8 +125,8 @@ pub fn commit_menu(
         let current = current.map(str::to_string);
         menu = menu
             .separator()
-            .submenu(title, window, cx, move |m, _w, _cx| {
-                ref_menu_items(m, &view, &label, current.as_deref())
+            .submenu(title, window, cx, move |m, _w, cx| {
+                ref_menu_items(m, &view, &label, current.as_deref(), cx)
             });
     }
     menu
@@ -103,6 +138,7 @@ pub fn ref_menu_items(
     view: &WeakEntity<RepoView>,
     label: &RefLabel,
     current: Option<&str>,
+    cx: &App,
 ) -> PopupMenu {
     let l = label.clone();
     match &label.kind {
@@ -135,12 +171,15 @@ pub fn ref_menu_items(
                 .item(item(view, text::OPEN_PR, {
                     let n = name.clone();
                     move |this, _w, cx| this.open_pull_request_page(n.clone(), cx)
-                }))
-                .separator()
-                .item(item(view, text::RENAME_BRANCH, {
+                }));
+            menu = filter_items(menu, view, label, cx).separator().item(item(
+                view,
+                text::RENAME_BRANCH,
+                {
                     let n = name.clone();
                     move |this, w, cx| this.ask_rename_branch(n.clone(), w, cx)
-                }));
+                },
+            ));
             if !is_current {
                 menu = menu.item(
                     item(view, text::DELETE_BRANCH, {
@@ -172,7 +211,7 @@ pub fn ref_menu_items(
                         move |this, w, cx| this.ask_rebase(c.clone(), n.clone(), w, cx)
                     }));
             }
-            menu = menu.separator().item(
+            menu = filter_items(menu, view, label, cx).separator().item(
                 item(view, text::DELETE_REMOTE_BRANCH, {
                     let l = l.clone();
                     move |this, w, cx| this.ask_delete_remote_branch(&l, w, cx)

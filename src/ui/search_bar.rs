@@ -181,6 +181,7 @@ struct Shown {
     bins: Vec<usize>,
     commits: usize,
     has_more: bool,
+    filtered: bool,
     loaded: bool,
     ends: Option<(i64, i64)>,
 }
@@ -236,6 +237,7 @@ impl FerrolineApp {
             bins: counts.filter(|(_, n)| **n > 0).map(|(i, _)| i).collect(),
             commits: t.commits.len(),
             has_more: t.has_more,
+            filtered: t.filter.is_active(),
             loaded: t.loaded_once,
             ends: (!line.totals.is_empty()).then_some((line.start, line.end)),
         }
@@ -606,7 +608,11 @@ impl FerrolineApp {
                         .text_color(hex(Palette::TEXT))
                         .child(text::search_not_found(&shown.query)),
                 )
-                .child(text::search_scope(shown.commits, shown.has_more))
+                .child(text::search_scope(
+                    shown.commits,
+                    shown.has_more,
+                    shown.filtered,
+                ))
                 .with_animation("search-note-in", fade_in(), |d, t| d.opacity(t))
         });
 

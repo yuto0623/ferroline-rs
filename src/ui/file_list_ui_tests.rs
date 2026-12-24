@@ -18,6 +18,7 @@ use crate::git::Repo;
 use crate::git::ops::DiffTarget;
 use crate::settings::{FileView, Settings};
 use crate::ui::avatars::AvatarStore;
+use crate::ui::filter_ui_tests::*;
 use crate::ui::repo_view::{RepoView, Selection};
 use crate::ui::search_ui_tests::*;
 use crate::ui::{AppAssets, SettingsGlobal};
@@ -638,6 +639,11 @@ fn views_in_a_real_window() {
                 search_never_loads_the_whole_history,
                 search_field_opens_and_closes,
                 search_speed,
+                hiding_branches_changes_only_the_list,
+                hiding_the_current_branch_keeps_the_app_usable,
+                filter_follows_vanished_and_renamed_branches,
+                search_skips_hidden_branches,
+                filter_is_remembered_per_repository,
             );
             *out.lock().unwrap() = errors;
             cx.update(|cx| cx.quit());

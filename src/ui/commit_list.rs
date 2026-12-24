@@ -157,11 +157,15 @@ impl RepoView {
             // 見出しを右クリックすると、出す列を切り替えるメニューを出す
             .context_menu(move |menu, _w, _cx| menus::column_menu(menu, &view, setting));
 
+        let band = self.render_filter_band(cx);
         let body = if count == 0 {
             let msg = if self.loaded_once {
-                self.load_error
-                    .clone()
-                    .unwrap_or_else(|| text::NO_COMMITS.to_string())
+                let empty = if self.filter.is_active() && !self.refs.labels.is_empty() {
+                    text::ALL_BRANCHES_HIDDEN
+                } else {
+                    text::NO_COMMITS
+                };
+                self.load_error.clone().unwrap_or_else(|| empty.to_string())
             } else {
                 text::LOADING.to_string()
             };
@@ -199,6 +203,7 @@ impl RepoView {
             .flex()
             .flex_col()
             .size_full()
+            .children(band)
             .child(header)
             .child(body)
     }
@@ -748,8 +753,8 @@ impl RepoView {
                 div()
                     .id(SharedString::from(format!("label-popup-item-{k}")))
                     .child(pill)
-                    .context_menu(move |menu, _window, _cx| {
-                        menus::ref_menu_items(menu, &view, &label, current.as_deref())
+                    .context_menu(move |menu, _window, cx| {
+                        menus::ref_menu_items(menu, &view, &label, current.as_deref(), cx)
                     }),
             );
         }
@@ -1027,7 +1032,9 @@ fn label_line(l: &RefLabel) -> String {
 
 fn sorted_labels(view: &RepoView, hash: &str) -> Vec<RefLabel> {
     let current = view.current_branch();
-    let mut v: Vec<RefLabel> = view.refs.labels_for(hash).cloned().collect();
+    // 隠しているブランチは、ほかのブランチと共通のコミットにもラベルを出さない
+    let shown = view.refs.labels_for(hash).filter(|l| !view.filter.hides(l));
+    let mut v: Vec<RefLabel> = shown.cloned().collect();
     v.sort_by_key(|l| {
         let rank = match &l.kind {
             RefKind::Branch if Some(l.name.as_str()) == current => 0,
