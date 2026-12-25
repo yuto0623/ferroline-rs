@@ -1659,6 +1659,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "embed-resource",
+ "encoding_rs",
  "gpui-kit",
  "notify 8.2.2",
  "serde",

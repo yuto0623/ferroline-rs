@@ -6,6 +6,7 @@
 pub mod conflict;
 pub mod create;
 pub mod diff;
+pub mod encoding;
 #[cfg(windows)]
 mod job;
 pub mod lineage;
@@ -14,6 +15,7 @@ pub mod parse;
 pub mod pull_all;
 pub mod remote;
 pub mod squash;
+pub mod stage;
 pub mod tidy;
 pub mod undo;
 pub mod watched;
@@ -255,6 +257,30 @@ impl Repo {
         Ok(out.stdout)
     }
 
+    /// 入出力をバイト列のまま扱って git を実行し、終了コードと標準出力を返す。
+    /// 文字コードを変えずに、ファイルの中身を渡したり受け取ったりするとき用。
+    pub(super) fn run_exact<I, S>(
+        &self,
+        args: I,
+        input: Option<&[u8]>,
+        allowed: &[i32],
+    ) -> GitResult<Vec<u8>>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let args: Vec<_> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
+        let out = exec(&self.root, &args, input, &[])?;
+        let status = out.status.code().unwrap_or(-1);
+        if status == 0 || allowed.contains(&status) {
+            return Ok(out.stdout);
+        }
+        Err(GitError {
+            command: describe(&args),
+            message: pick_message(&to_text(out)),
+        })
+    }
+
     /// 終了コードを問わずに結果を返す。
     pub fn run_raw<I, S>(&self, args: I) -> GitResult<Output>
     where
@@ -307,10 +333,31 @@ where
     S: AsRef<OsStr>,
 {
     let args: Vec<_> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
+    exec(dir, &args, input.map(str::as_bytes), envs).map(to_text)
+}
+
+fn to_text(out: std::process::Output) -> Output {
+    Output {
+        status: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+fn exec(
+    dir: &Path,
+    args: &[OsString],
+    input: Option<&[u8]>,
+    envs: &[(&str, &str)],
+) -> GitResult<std::process::Output> {
+    let error = |e: std::io::Error| GitError {
+        command: describe(args),
+        message: e.to_string(),
+    };
     let mut cmd = git_command();
     cmd.current_dir(dir)
         .args(["-c", "core.quotepath=false", "-c", "color.ui=false"])
-        .args(&args)
+        .args(args)
         // 認証などで端末からの入力を待って止まらないようにする（資格情報マネージャーの画面は使える）
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -322,24 +369,13 @@ where
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| GitError {
-        command: describe(&args),
-        message: e.to_string(),
-    })?;
-    if let Some(text) = input
+    let mut child = cmd.spawn().map_err(error)?;
+    if let Some(bytes) = input
         && let Some(mut stdin) = child.stdin.take()
     {
-        let _ = stdin.write_all(text.as_bytes());
+        let _ = stdin.write_all(bytes);
     }
-    let out = child.wait_with_output().map_err(|e| GitError {
-        command: describe(&args),
-        message: e.to_string(),
-    })?;
-    Ok(Output {
-        status: out.status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-    })
+    child.wait_with_output().map_err(error)
 }
 
 /// git を起動するコマンド（コンソールの窓は出さない）。

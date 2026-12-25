@@ -2,11 +2,13 @@
 
 use gpui_kit::*;
 
-use crate::git::ops::{self as gitops, MergeOptions, PushOptions, ResetMode};
+use crate::git::ops::{self as gitops, DiffTarget, MergeOptions, PushOptions, ResetMode};
+use crate::git::stage::{LinesStaged, Picked, is_change};
 use crate::git::undo::Kind;
 use crate::git::{GitResult, RefLabel, Repo, Side, parse::short};
 use crate::text;
 use crate::ui::dialogs::{self, Choice, Confirm, Field, Opt};
+use crate::ui::diff_view::LinePicks;
 use crate::ui::repo_view::{OpenFile, RepoView};
 
 /// 確認ダイアログの OK から、この画面の操作を呼ぶための関数。
@@ -1064,21 +1066,67 @@ impl RepoView {
 
     /// 差分ビューの hunk をステージ（または取り消し）する。
     pub fn stage_hunk(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(diff), Some(OpenFile { target, .. })) = (&self.diff, &self.open_file) else {
+        let Some(hunk) = self.diff.as_ref().and_then(|d| d.hunks.get(index)) else {
             return;
         };
-        let reverse = matches!(target, crate::git::ops::DiffTarget::Staged);
-        let Some(patch) = diff.patch_for_hunk(index) else {
+        let lines = hunk.lines.iter().enumerate();
+        let picked = lines
+            .filter(|(_, l)| is_change(l.kind))
+            .map(|(i, _)| (index, i))
+            .collect();
+        let what = match self.staged_open() {
+            true => text::UNSTAGE_HUNK,
+            false => text::STAGE_HUNK,
+        };
+        self.stage_lines(what, picked, window, cx);
+    }
+
+    /// 選んだ行をステージ（または取り消し）する。
+    pub fn stage_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let what = match self.staged_open() {
+            true => text::UNSTAGE_LINES,
+            false => text::STAGE_LINES,
+        };
+        self.stage_lines(what, self.line_picks.lines.clone(), window, cx);
+    }
+
+    fn staged_open(&self) -> bool {
+        let file = self.open_file.as_ref();
+        file.is_some_and(|f| f.target == DiffTarget::Staged)
+    }
+
+    fn stage_lines(
+        &mut self,
+        what: &str,
+        picked: Picked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(diff), Some(file)) = (self.diff.clone(), self.open_file.clone()) else {
             return;
         };
-        let what = if reverse {
-            text::UNSTAGE_HUNK
-        } else {
-            text::STAGE_HUNK
-        };
-        self.quick_op(what, window, cx, move |r| {
-            r.apply_patch_cached(&patch, reverse)
-        });
+        let opened = file.clone();
+        // 差分は画面のものと同じ中身。別のスレッドに渡すので写す
+        let diff = (*diff).clone();
+        self.run_op(
+            what,
+            window,
+            cx,
+            move |r| {
+                let old = file.old_path.as_deref();
+                r.stage_lines(&file.target, &file.path, old, &diff, &picked)
+            },
+            move |this, end, window, cx| {
+                // 終わるまでに、ほかのファイルを開いていることがある
+                let still_open = this.open_file.as_ref() == Some(&opened);
+                if still_open {
+                    this.line_picks = LinePicks::none(end == LinesStaged::Stale);
+                }
+                if end == LinesStaged::Stale {
+                    dialogs::notify_error(window, cx, text::PICKS_LOST);
+                }
+            },
+        );
     }
 
     // ---- 書き出し ----

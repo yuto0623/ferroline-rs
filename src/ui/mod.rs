@@ -33,6 +33,8 @@ mod search_bar;
 mod search_ui_tests;
 mod settings_view;
 pub mod sidebar;
+#[cfg(all(test, windows))]
+mod stage_ui_tests;
 pub mod theme;
 mod tidy;
 mod undo;

@@ -125,8 +125,17 @@ fn hunk_staging() {
         .diff_file(&DiffTarget::Unstaged, "f.txt", None)
         .unwrap();
     assert_eq!(diff.hunks.len(), 2);
-    repo.apply_patch_cached(&diff.patch_for_hunk(1).unwrap(), false)
-        .unwrap();
+    let stage = |target, hunk: usize| {
+        let diff = repo.diff_file(&target, "f.txt", None).unwrap();
+        let lines = diff.hunks[hunk].lines.iter().enumerate();
+        let picked = lines
+            .filter(|(_, l)| matches!(l.kind, DiffLineKind::Added | DiffLineKind::Removed))
+            .map(|(i, _)| (hunk, i))
+            .collect();
+        repo.stage_lines(&target, "f.txt", None, &diff, &picked)
+            .unwrap();
+    };
+    stage(DiffTarget::Unstaged, 1);
     let staged = repo.diff_file(&DiffTarget::Staged, "f.txt", None).unwrap();
     assert_eq!(staged.hunks.len(), 1);
     assert!(
@@ -136,8 +145,7 @@ fn hunk_staging() {
             .any(|l| l.text == "line 28 changed")
     );
     // 取り消し
-    repo.apply_patch_cached(&staged.patch_for_hunk(0).unwrap(), true)
-        .unwrap();
+    stage(DiffTarget::Staged, 0);
     assert!(repo.status().unwrap().staged.is_empty());
 }
 

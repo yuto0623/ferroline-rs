@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::conflict::{Side, has_markers};
-use super::diff::{FileDiff, parse_diff};
+use super::diff::{FileDiff, parse_diff_bytes};
 use super::parse::{self, Commit, CommitDetail, FileChange, Head, Refs, Status};
 use super::{GitError, GitResult, Repo};
 use crate::filter::Tips;
@@ -335,14 +335,11 @@ impl Repo {
         path: &str,
         old_path: Option<&str>,
     ) -> GitResult<FileDiff> {
-        let mut paths: Vec<&str> = vec![path];
-        if let Some(o) = old_path {
-            paths.push(o);
-        }
-        let out = match target {
+        // `[1]` などの入った名前が、ほかのファイルにも当てはまらないようにする
+        let mut args = vec!["--literal-pathspecs", "diff", "-M", "--no-ext-diff"];
+        let empty;
+        match target {
             DiffTarget::Commit { hash, parent } => {
-                let mut args = vec!["diff", "-M", "--no-ext-diff"];
-                let empty;
                 match parent {
                     Some(p) => args.push(p),
                     None => {
@@ -351,43 +348,16 @@ impl Repo {
                     }
                 }
                 args.push(hash);
-                args.push("--");
-                args.extend(&paths);
-                self.run(args)?
             }
-            DiffTarget::Range { from, to } => {
-                let mut args = vec!["diff", "-M", "--no-ext-diff", from, to, "--"];
-                args.extend(&paths);
-                self.run(args)?
+            DiffTarget::Range { from, to } => args.extend([from.as_str(), to]),
+            DiffTarget::Conflict => {}
+            DiffTarget::Staged | DiffTarget::Unstaged | DiffTarget::Untracked => {
+                return self.diff_to_stage(target, path, old_path);
             }
-            DiffTarget::Staged => {
-                let mut args = vec!["diff", "-M", "--no-ext-diff", "--cached", "--"];
-                args.extend(&paths);
-                self.run(args)?
-            }
-            DiffTarget::Unstaged | DiffTarget::Conflict => {
-                self.run(["diff", "--no-ext-diff", "--", path])?
-            }
-            DiffTarget::Untracked => {
-                // 差分があると終了コード 1 になるので、結果を直接見る
-                let out = self.run_raw([
-                    "diff",
-                    "--no-ext-diff",
-                    "--no-index",
-                    "--",
-                    "/dev/null",
-                    path,
-                ])?;
-                if out.status > 1 {
-                    return Err(GitError {
-                        command: format!("git diff --no-index -- /dev/null {path}"),
-                        message: out.stderr,
-                    });
-                }
-                out.stdout
-            }
-        };
-        Ok(parse_diff(&out))
+        }
+        args.extend(["--", path]);
+        args.extend(old_path);
+        Ok(parse_diff_bytes(&self.run_exact(args, None, &[])?))
     }
 
     pub(super) fn empty_tree(&self) -> GitResult<String> {
@@ -506,16 +476,6 @@ impl Repo {
         } else {
             self.run(["rm", "--cached", "-r", "-q", "."]).map(drop)
         }
-    }
-
-    /// hunk 単位でステージする（`reverse` なら取り消し）。
-    pub fn apply_patch_cached(&self, patch: &str, reverse: bool) -> GitResult<()> {
-        let mut args = vec!["apply", "--cached", "--recount", "--whitespace=nowarn"];
-        if reverse {
-            args.push("--reverse");
-        }
-        args.push("-");
-        self.run_with_input(args, Some(patch)).map(drop)
     }
 
     /// 作業ツリーの変更を破棄する。`untracked` は未追跡ファイル（削除される）。

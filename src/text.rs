@@ -3,6 +3,7 @@
 //! git の用語はカタカナにし、ブランチ名・ファイル名などの git の中の名前は訳さない。
 //! git が返すエラー文は訳さずにそのまま見せ、ここでは見出しだけを用意する。
 
+use crate::git::diff::Locked;
 use crate::git::tidy::{Below, TidyRefusal};
 use crate::git::undo::{Kind, Place as Head, Plan, Refusal, Reset, Undone};
 use std::collections::BTreeSet;
@@ -761,6 +762,41 @@ pub const BINARY_FILE: &str = "バイナリファイルのため差分を表示�
 pub const NO_DIFF: &str = "差分はありません";
 pub const STAGE_HUNK: &str = "この部分をステージ";
 pub const UNSTAGE_HUNK: &str = "この部分を取り消し";
+pub const STAGE_LINES: &str = "選んだ行をステージ";
+pub const UNSTAGE_LINES: &str = "選んだ行を取り消し";
+pub const PICK_LINES_HINT: &str = "行の左の □ を押すと、その行だけを選べます。Shift で範囲";
+pub const PICKS_LOST: &str =
+    "ファイルかステージが変わったので読み直しました。行を選び直してください";
+pub const CLEAR_PICKS: &str = "選択を外す";
+
+/// 差分の見出しのボタン。
+pub fn stage_picked(n: usize, staged: bool) -> String {
+    let what = if staged {
+        "取り消し"
+    } else {
+        "ステージ"
+    };
+    format!("選んだ {n} 行を{what}")
+}
+
+pub fn picked_lines(n: usize) -> String {
+    format!("{n} 行を選んでいます")
+}
+
+/// 行を選んでステージできない理由。
+pub fn lines_locked(why: Locked) -> &'static str {
+    match why {
+        Locked::Symlink => "シンボリックリンクなので、行ごとにはステージできません",
+        Locked::Submodule => "サブモジュールなので、行ごとにはステージできません",
+        Locked::TypeChanged => "ファイルの種類が変わったので、行ごとにはステージできません",
+        Locked::Lfs => {
+            "Git LFS のファイルなので、行ごとにはステージできません（中身ではなく、置き場所の印です）"
+        }
+        Locked::Converted => {
+            "文字に直して見せているので、行ごとにはステージできません（もとはバイナリです）"
+        }
+    }
+}
 pub const CLOSE: &str = "閉じる";
 
 // ---- 進行中の操作 ----

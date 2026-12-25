@@ -19,8 +19,8 @@ use crate::git::squash::{PatchIds, Unmerged};
 use crate::git::tidy::TidyProgress;
 use crate::git::undo::{Kind, Log};
 use crate::git::{
-    Commit, CommitDetail, ConflictFile, ConflictKind, FileChange, FileDiff, GitError, GitResult,
-    Pick, RefKind, RefLabel, Refs, Repo, Status,
+    ChangeKind, Commit, CommitDetail, ConflictFile, ConflictKind, FileChange, FileDiff, GitError,
+    GitResult, Pick, RefKind, RefLabel, Refs, Repo, Status, StatusEntry,
 };
 use crate::graph::{self, Graph};
 use crate::related::Left;
@@ -29,6 +29,7 @@ use crate::settings::{CommitOrder, Settings};
 use crate::text;
 use crate::ui::SettingsGlobal;
 use crate::ui::dialogs;
+use crate::ui::diff_view::{DiffRows, LinePicks};
 use crate::ui::file_list::FileLists;
 use crate::ui::tidy::Tidy;
 use crate::watch::RepoWatcher;
@@ -57,6 +58,13 @@ pub struct OpenFile {
     pub target: DiffTarget,
     pub path: String,
     pub old_path: Option<String>,
+}
+
+impl OpenFile {
+    /// 作業中のファイルの中身を見せているか。
+    fn is_worktree(&self) -> bool {
+        matches!(self.target, DiffTarget::Unstaged | DiffTarget::Untracked)
+    }
 }
 
 /// 解決画面で開いているコンフリクトのファイル。
@@ -152,8 +160,12 @@ pub struct RepoView {
     pub detail: Option<CommitDetail>,
     detail_gen: u64,
     pub open_file: Option<OpenFile>,
-    pub diff: Option<FileDiff>,
+    pub diff: Option<Rc<FileDiff>>,
     diff_gen: u64,
+    /// 差分を画面の行に直したもの（描くたびに作り直さない）
+    pub(super) diff_rows: Option<Rc<DiffRows>>,
+    /// ステージするために選んでいる行
+    pub(super) line_picks: LinePicks,
     /// 解決画面（`open_file` の対象が `DiffTarget::Conflict` のとき）
     pub conflict: Option<ConflictState>,
     pub compare_with: Option<String>,
@@ -291,6 +303,8 @@ impl RepoView {
             open_file: None,
             diff: None,
             diff_gen: 0,
+            diff_rows: None,
+            line_picks: LinePicks::default(),
             conflict: None,
             compare_with: None,
             comparison_base: None,
@@ -468,10 +482,14 @@ impl RepoView {
                     this.tidy_progress = tidy;
                     this.close_stale_tidy();
                     this.close_stale_conflict();
+                    this.follow_open_file();
                     this.rebuild_rows();
                     this.reload_open_diff(cx);
                     cx.emit(RepoViewEvent::Changed);
                     cx.notify();
+                } else if this.open_file.as_ref().is_some_and(OpenFile::is_worktree) {
+                    // もう変わっているファイルが、さらに変わったとき
+                    this.reload_open_diff(cx);
                 }
             })
             .ok();
@@ -499,6 +517,7 @@ impl RepoView {
         self.tidy_progress = l.tidy_progress;
         self.close_stale_tidy();
         self.close_stale_conflict();
+        self.follow_open_file();
         self.rebuild_rows();
         let had_hits = !self.hits.is_empty();
         self.update_hits();
@@ -1001,6 +1020,8 @@ impl RepoView {
     pub fn open(&mut self, file: OpenFile, cx: &mut Context<Self>) {
         self.open_file = Some(file);
         self.diff = None;
+        self.diff_rows = None;
+        self.line_picks = LinePicks::default();
         self.diff_scroll = UniformListScrollHandle::new();
         self.reload_open_diff(cx);
         cx.notify();
@@ -1010,7 +1031,10 @@ impl RepoView {
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
         if self.label_popup.take().is_some() {
             cx.notify();
-        } else if !self.dismiss_tidy(cx) {
+        } else if self.dismiss_tidy(cx) {
+        } else if self.open_file.is_some() && !self.line_picks.lines.is_empty() {
+            self.clear_line_picks(cx);
+        } else {
             self.close_diff(cx);
         }
     }
@@ -1019,8 +1043,33 @@ impl RepoView {
         self.diff_gen += 1;
         self.open_file = None;
         self.diff = None;
+        self.diff_rows = None;
+        self.line_picks = LinePicks::default();
         self.conflict = None;
         cx.notify();
+    }
+
+    /// 開いているファイルが、追加されて（追加を取り消されて）区分が変わったら、そちらを見せる。
+    fn follow_open_file(&mut self) {
+        let Some(f) = &mut self.open_file else { return };
+        let untracked = |e: &StatusEntry| e.change.kind == ChangeKind::Untracked;
+        let entry = self
+            .status
+            .unstaged
+            .iter()
+            .find(|e| e.change.path == f.path);
+        match (&f.target, entry) {
+            (DiffTarget::Untracked, Some(e)) if !untracked(e) && e.conflict.is_none() => {
+                f.target = DiffTarget::Unstaged
+            }
+            (DiffTarget::Untracked, None)
+                if self.status.staged.iter().any(|e| e.change.path == f.path) =>
+            {
+                f.target = DiffTarget::Unstaged
+            }
+            (DiffTarget::Unstaged, Some(e)) if untracked(e) => f.target = DiffTarget::Untracked,
+            _ => {}
+        }
     }
 
     /// 解決画面で開いているファイルが、もうコンフリクトしていなければ閉じる。
@@ -1087,9 +1136,17 @@ impl RepoView {
                     return;
                 }
                 match result {
-                    Ok(d) => this.diff = Some(d),
+                    Ok(d) => {
+                        // 同じ差分なら、選んでいる行をそのままにする
+                        if this.diff.as_ref().is_some_and(|old| d.same_as(old)) {
+                            return;
+                        }
+                        this.lose_picks();
+                        this.diff = Some(Rc::new(d));
+                    }
                     Err(e) => {
-                        this.diff = Some(FileDiff::default());
+                        this.lose_picks();
+                        this.diff = Some(Rc::default());
                         this.load_error = Some(e.to_string());
                     }
                 }
