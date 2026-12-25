@@ -157,7 +157,9 @@ impl RepoView {
             // 見出しを右クリックすると、出す列を切り替えるメニューを出す
             .context_menu(move |menu, _w, _cx| menus::column_menu(menu, &view, setting));
 
-        let band = self.render_filter_band(cx);
+        let band = self
+            .render_undo_band(cx)
+            .or_else(|| self.render_filter_band(cx));
         let body = if count == 0 {
             let msg = if self.loaded_once {
                 let empty = if self.filter.is_active() && !self.refs.labels.is_empty() {

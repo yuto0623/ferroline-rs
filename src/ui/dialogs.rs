@@ -11,7 +11,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{Icon, Sizable as _, WindowExt as _};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -19,7 +19,7 @@ use crate::git::GitError;
 use crate::settings::Unreadable;
 use crate::text;
 use crate::ui::settings_view::action_button;
-use crate::ui::theme::{Palette, dialog_bg, hex};
+use crate::ui::theme::{Palette, Tone, dialog_bg, hex};
 
 pub fn notify_error(window: &mut Window, cx: &mut App, message: &str) {
     window.push_notification(Notification::error(message.to_string()), cx);
@@ -27,6 +27,11 @@ pub fn notify_error(window: &mut Window, cx: &mut App, message: &str) {
 
 pub fn notify_success(window: &mut Window, cx: &mut App, message: &str) {
     window.push_notification(Notification::success(message.to_string()), cx);
+}
+
+/// 見出しと説明のある、うまくいったことの知らせ。
+pub fn notify_done(window: &mut Window, cx: &mut App, title: String, detail: String) {
+    window.push_notification(Notification::success(detail).title(title), cx);
 }
 
 /// 設定ファイルについての通知。同じ種類は 1 つだけ出す（新しいものに置き換わる）。
@@ -191,6 +196,19 @@ pub struct Confirm {
     pub promise: Option<&'static str>,
     pub ok_label: &'static str,
     pub danger: bool,
+    width: f32,
+    /// 説明のすぐ下に出す、図など
+    figure: Option<Live>,
+    /// 起きること・起きないこと（チェックの印を付けて並べる）
+    facts: Vec<String>,
+    /// 気を付けること（注意の印を付けて出す）
+    warning: Option<String>,
+    /// これを選ぶまで「決定」を押せない
+    agree: Option<Opt>,
+    /// 「決定」がなく、閉じるだけ
+    only_close: bool,
+    /// 対象の枠だけを危険の色にする
+    danger_target: bool,
 }
 
 impl Confirm {
@@ -208,7 +226,42 @@ impl Confirm {
             promise: None,
             ok_label: text::OK,
             danger: false,
+            width: 480.,
+            figure: None,
+            facts: Vec::new(),
+            warning: None,
+            agree: None,
+            only_close: false,
+            danger_target: false,
         }
+    }
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+    pub fn figure(mut self, f: impl Fn(&App) -> AnyElement + 'static) -> Self {
+        self.figure = Some(Box::new(f));
+        self
+    }
+    pub fn facts(mut self, facts: Vec<String>) -> Self {
+        self.facts = facts;
+        self
+    }
+    pub fn warning(mut self, warning: impl Into<String>) -> Self {
+        self.warning = Some(warning.into());
+        self
+    }
+    pub fn agree(mut self, o: Opt) -> Self {
+        self.agree = Some(o);
+        self
+    }
+    pub fn danger_target(mut self) -> Self {
+        self.danger_target = true;
+        self
+    }
+    pub fn only_close(mut self) -> Self {
+        self.only_close = true;
+        self
     }
     pub fn target(mut self, t: impl Into<String>) -> Self {
         self.target = Some(t.into());
@@ -288,7 +341,7 @@ impl Confirm {
                         .rounded_md()
                         .bg(hex(Palette::SUBTLE))
                         .border_1()
-                        .border_color(hex(if this.danger {
+                        .border_color(hex(if this.danger || this.danger_target {
                             Palette::DANGER
                         } else {
                             Palette::BORDER
@@ -298,6 +351,25 @@ impl Confirm {
                         .font_weight(FontWeight::BOLD)
                         .child(t.clone()),
                 );
+            }
+            if let Some(figure) = &this.figure {
+                body = body.child(figure(cx));
+            }
+            if !this.facts.is_empty() {
+                body = body.child(
+                    v_flex_gap().gap_1().children(
+                        this.facts
+                            .iter()
+                            .map(|f| marked_line(IconName::Check, Palette::ADDED, f.clone())),
+                    ),
+                );
+            }
+            if let Some(w) = &this.warning {
+                body = body.child(marked_line(
+                    IconName::TriangleAlert,
+                    Palette::WARNING,
+                    w.clone(),
+                ));
             }
             for (i, f) in this.fields.iter().enumerate() {
                 let input = div().flex_1().min_w_0().child(Input::new(&f.state));
@@ -422,15 +494,28 @@ impl Confirm {
                         .child(promise),
                 );
             }
+            if let Some(o) = &this.agree {
+                let v = o.value.clone();
+                body = body.child(
+                    Checkbox::new("agree")
+                        .label(o.label)
+                        .checked(v.get())
+                        .on_click(move |checked, window, _| {
+                            v.set(*checked);
+                            window.refresh();
+                        }),
+                );
+            }
+            let agreed = this.agree.as_ref().is_none_or(Opt::get);
             let ok = on_ok.clone();
-            let ok_button =
-                Button::new("ok")
-                    .label(this.ok_label)
-                    .on_click(move |_, window, cx| {
-                        if ok(window, cx) {
-                            window.close_dialog(cx);
-                        }
-                    });
+            let ok_button = Button::new("ok")
+                .label(this.ok_label)
+                .disabled(!agreed)
+                .on_click(move |_, window, cx| {
+                    if ok(window, cx) {
+                        window.close_dialog(cx);
+                    }
+                });
             let ok_button = if this.danger {
                 ok_button.danger()
             } else {
@@ -438,29 +523,54 @@ impl Confirm {
             };
             let ok2 = on_ok.clone();
             let (in_body, in_ok2) = (in_body.clone(), in_ok.clone());
+            let only_close = this.only_close;
+            let cancel = Button::new("cancel")
+                .label(if only_close {
+                    text::CLOSE
+                } else {
+                    text::CANCEL
+                })
+                .on_click(|_, window, cx| window.close_dialog(cx));
+            let cancel = if only_close {
+                cancel.primary()
+            } else {
+                cancel.ghost()
+            };
             dialog
                 .title(this.title)
-                .w(px(480.))
+                .w(px(this.width))
                 .bg(dialog_bg())
                 .on_ok(move |_, window, cx| {
                     let confirms =
                         in_body.contains_focused(window, cx) || in_ok2.contains_focused(window, cx);
                     // true を返すと、何もせずに閉じる
-                    !confirms || ok2(window, cx)
+                    if only_close || !confirms {
+                        return true;
+                    }
+                    agreed && ok2(window, cx)
                 })
                 .child(body)
-                .footer(
-                    h_flex_end()
-                        .child(
-                            Button::new("cancel")
-                                .label(text::CANCEL)
-                                .ghost()
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        )
-                        .child(div().track_focus(&in_ok).child(ok_button)),
-                )
+                .footer(h_flex_end().child(cancel).when(!only_close, |d| {
+                    d.child(div().track_focus(&in_ok).child(ok_button))
+                }))
         });
     }
+}
+
+/// 印の付いた 1 行。長ければ折り返す。
+pub fn marked_line(icon: IconName, tone: Tone, text: String) -> Div {
+    div()
+        .flex()
+        .gap_2()
+        .text_sm()
+        .child(
+            div()
+                .flex_shrink_0()
+                .mt(px(3.))
+                .text_color(hex(tone))
+                .child(Icon::new(icon).small()),
+        )
+        .child(div().flex_1().min_w_0().child(text))
 }
 
 /// 小さなアイコン付きボタン。

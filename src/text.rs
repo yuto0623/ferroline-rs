@@ -3,6 +3,7 @@
 //! git の用語はカタカナにし、ブランチ名・ファイル名などの git の中の名前は訳さない。
 //! git が返すエラー文は訳さずにそのまま見せ、ここでは見出しだけを用意する。
 
+use crate::git::undo::{Kind, Place as Head, Plan, Refusal, Reset, Undone};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -1085,6 +1086,337 @@ pub fn avatars_note() -> String {
 ・それ以外は、リモートが GitHub のリポジトリに限り、リポジトリ名（owner/repo）とコミットのハッシュ（api.github.com へ）\n\
 取れた画像は {AVATARS_DIR} に保存し、次からは送りません。"
     )
+}
+
+// ---- 元に戻す ----
+
+pub const UNDO: &str = "元に戻す";
+pub const UNDO_HEADING: &str = "最近の操作（新しい順）";
+pub const UNDO_EMPTY: &str = "まだありません。ferroline で行った操作が、ここに並びます。";
+pub const UNDO_ONE_BY_ONE: &str = "上から 1 つずつ戻します";
+pub const UNDO_ASK: &str = "戻す…";
+pub const UNDO_LOCKED: &str = "戻せません";
+pub const UNDO_SENT: &str =
+    "リモートに送ったものは、ほかの人がもう受け取っているかもしれないので、ここからは戻せません。";
+pub const MAKE_REVERT: &str = "打ち消すコミットを作る（リバート）…";
+pub const TITLE_UNDO: &str = "直前の操作を元に戻す";
+pub const TITLE_CANNOT_UNDO: &str = "今は元に戻せません";
+pub const UNDO_CHECK: &str = "元に戻す前の確認";
+pub const UNDO_NOW: &str = "今";
+pub const UNDO_THEN: &str = "戻したあと";
+pub const NOTHING_CHANGED: &str = "まだ何も変えていません。";
+pub const STASH_THEN_UNDO: &str = "スタッシュしてから元に戻す";
+pub const STASH_BEFORE_UNDO: &str = "元に戻す前の変更";
+pub const UNDO_STASH_HINT: &str = "まだ何も変えていません。変更をスタッシュにしまえば、消さずに戻せます。\
+しまった変更は、あとでサイドバーの「スタッシュ」から取り出せます。";
+pub const UNDO_MOVE_FILES_HINT: &str = "まだ何も変えていません。\
+無視しているファイルなどが、戻すと現れるファイルと同じ場所にあります。\
+別の場所に移すか、要らなければ消してから、もう一度開いてください。";
+pub const UNDO_INTERRUPTED: &str = "「元に戻す」が途中で止まっています";
+pub const UNDO_FINISH: &str = "続ける";
+pub const UNDO_ROLLBACK: &str = "やめる";
+pub const UNDO_ROLLED_BACK: &str = "「元に戻す」をやめて、始める前の状態にしました";
+pub const UNDO_LEFT_AS_IS: &str =
+    "止まったあとに ferroline の外で動いていたので、今の状態のままにしました";
+
+/// 操作の名前。
+pub fn undo_name(k: &Kind) -> &'static str {
+    match k {
+        Kind::Commit { .. } => COMMIT,
+        Kind::Amend { .. } => "コミットの作り直し",
+        Kind::Merge { .. } => TITLE_MERGE,
+        Kind::Rebase { .. } => TITLE_REBASE,
+        Kind::Pull { .. } => TITLE_PULL,
+        Kind::PullAll => PULL_ALL_OP,
+        Kind::CherryPick { .. } => TITLE_CHERRY_PICK,
+        Kind::Revert { .. } => TITLE_REVERT,
+        Kind::Reset { .. } => TITLE_RESET,
+        Kind::Checkout { .. } => TITLE_CHECKOUT,
+        Kind::CreateBranch { .. } => TITLE_CREATE_BRANCH,
+        Kind::RenameBranch { .. } => TITLE_RENAME_BRANCH,
+        Kind::DeleteBranch { .. } => TITLE_DELETE_BRANCH,
+        Kind::CreateTag { .. } => TITLE_CREATE_TAG,
+        Kind::DeleteTag { .. } => TITLE_DELETE_TAG,
+        Kind::Stash { .. } => TITLE_STASH,
+        Kind::DropStash { .. } => TITLE_DROP_STASH,
+        Kind::Tidy { .. } => "コミットの整理",
+        Kind::ApplyStash { pop: true, .. } => "スタッシュの取り出し",
+        Kind::ApplyStash { .. } => "スタッシュの適用",
+        Kind::Discard { .. } => TITLE_DISCARD,
+        Kind::Push { .. } => TITLE_PUSH,
+        Kind::PushTag { .. } => "タグのプッシュ",
+        Kind::DeleteRemoteBranch { .. } => "リモートのブランチを削除",
+    }
+}
+
+/// 操作の対象。
+pub fn undo_detail(k: &Kind) -> String {
+    let unnamed = |s: &str| {
+        if s.is_empty() {
+            "（名前なし）".into()
+        } else {
+            s.to_string()
+        }
+    };
+    match k {
+        Kind::Commit { subject } | Kind::Amend { subject } => subject.clone(),
+        Kind::Merge {
+            source,
+            target,
+            squash,
+        } => {
+            let how = if *squash {
+                "（1 つにまとめて）"
+            } else {
+                ""
+            };
+            format!("{source} → {target}{how}")
+        }
+        Kind::Rebase { branch, onto } => format!("{branch} → {onto}"),
+        Kind::Pull { branch } => branch.clone(),
+        Kind::PullAll => "手元のブランチ".into(),
+        Kind::CherryPick { commit } | Kind::Revert { commit } => commit.clone(),
+        Kind::Reset { branch, to, mode } => {
+            let mode = match mode {
+                Reset::Soft => "soft",
+                Reset::Mixed => "mixed",
+                Reset::Hard => "hard",
+            };
+            format!("{branch} → {to}（{mode}）")
+        }
+        Kind::Checkout { to } => to.clone(),
+        Kind::RenameBranch { old, new } => format!("{old} → {new}"),
+        Kind::CreateBranch { name }
+        | Kind::DeleteBranch { name }
+        | Kind::CreateTag { name }
+        | Kind::DeleteTag { name }
+        | Kind::DeleteRemoteBranch { name } => name.clone(),
+        Kind::Stash { message }
+        | Kind::DropStash { message }
+        | Kind::ApplyStash { message, .. } => unnamed(message),
+        Kind::Tidy { branch, from, to } => format!("{branch} の {from} 件 → {to} 件"),
+        Kind::Discard { first, count: 1 } => first.clone(),
+        Kind::Discard { first, count } => format!("{first} ほか {} 件", count - 1),
+        Kind::Push { branch, remote } => format!("{branch} → {remote}"),
+        Kind::PushTag { name, remote } => format!("{name} → {remote}"),
+    }
+}
+
+/// 名前と対象を続けて書く（例: `マージ（a → b）`）。長い件名の付くコミットは名前だけにする。
+pub fn undo_label(k: &Kind) -> String {
+    match k {
+        Kind::Commit { .. } | Kind::Amend { .. } => undo_name(k).into(),
+        _ => format!("{}（{}）", undo_name(k), undo_detail(k)),
+    }
+}
+pub fn confirm_undo(k: &Kind) -> String {
+    format!("「{}」を元に戻します。", undo_name(k))
+}
+pub fn undo_op(k: &Kind) -> String {
+    format!("「{}」を元に戻す操作", undo_name(k))
+}
+pub fn undo_interrupted(k: &Kind) -> String {
+    format!("{UNDO_INTERRUPTED}（{}）", undo_label(k))
+}
+
+/// 戻す前に見せる、戻るものと残るもの。
+pub fn undo_facts(p: &Plan, draft: bool) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    let branch = |place: &Head| match &place.branch {
+        Some(b) => b.strip_prefix("refs/heads/").unwrap_or(b).to_string(),
+        None => "HEAD".into(),
+    };
+    let r = &p.record;
+    match &r.what {
+        Kind::Commit { .. } => {
+            v.push("コミットした内容は消えません。「ステージ済み」に戻ります".into())
+        }
+        Kind::Amend { .. } => {
+            v.push("作り直す前のコミットに戻ります".into());
+            if !p.staged.is_empty() {
+                v.push("あとから足した内容は消えません。「ステージ済み」に戻ります".into());
+            }
+        }
+        Kind::Merge { squash: true, .. } => {
+            v.push("マージでステージに入った内容を外します。元のブランチには残っています".into())
+        }
+        Kind::DeleteBranch { .. } | Kind::DeleteTag { .. } => {
+            v.push("消す前と同じコミットの位置に作り直します".into());
+            v.push("今いるブランチとファイルは変わりません".into());
+        }
+        Kind::CreateBranch { .. } | Kind::CreateTag { .. } => {
+            v.push("作ったものを消します。コミットは消えません".into())
+        }
+        Kind::RenameBranch { .. } => v.push("コミットとファイルは変わりません".into()),
+        Kind::Checkout { .. } => v.push(format!("「{}」を開いた状態に戻ります", branch(&r.before))),
+        Kind::Stash { .. } => v.push(
+            "しまった変更を、作業中のファイルとステージに戻します。スタッシュからは外れます".into(),
+        ),
+        Kind::DropStash { .. } => v.push("スタッシュの一覧の、元の順番に戻します".into()),
+        Kind::Reset {
+            mode: Reset::Hard, ..
+        } if r.before.tree != r.after.tree => {
+            v.push("ファイルとステージを、リセットする前に戻します".into())
+        }
+        Kind::Reset {
+            mode: Reset::Mixed, ..
+        } => v.push("ステージを、リセットする前に戻します。作業中のファイルは変わりません".into()),
+        Kind::Pull { .. } | Kind::PullAll => {
+            v.push("受け取ったものは手元に残るので、もう一度プルできます".into())
+        }
+        _ => {}
+    }
+    let moves = !matches!(
+        r.what,
+        Kind::Commit { .. } | Kind::Amend { .. } | Kind::Checkout { .. }
+    ) && !matches!(r.what, Kind::CreateBranch { .. });
+    if moves && (p.leaving > 0 || p.returning > 0) {
+        let branch = branch(&r.before);
+        v.push(match (p.leaving, p.returning) {
+            (l, 0) => format!("「{branch}」から {l} 件のコミットを外します"),
+            (0, r) => format!("「{branch}」に {r} 件のコミットが戻ります"),
+            (l, r) => {
+                format!("「{branch}」の新しい {l} 件を外し、前の {r} 件に戻します")
+            }
+        });
+    }
+    if p.uncommitted > 0 && !matches!(r.what, Kind::Merge { squash: true, .. }) {
+        v.push(format!(
+            "コミットしていない変更（{} 件）は、そのまま残ります",
+            p.uncommitted
+        ));
+    }
+    if draft {
+        v.push("入力欄に書きかけがあるので、コミットのメッセージは戻しません".into());
+    }
+    let commits = r
+        .refs
+        .iter()
+        .any(|m| m.after.is_some() && m.name.starts_with("refs/heads/"));
+    if p.unpublished && commits && p.leaving > 0 {
+        v.push("まだプッシュしていないので、ほかの人には影響しません".into());
+    }
+    v
+}
+pub fn does_not_exist(name: &str) -> String {
+    format!("{name} はありません")
+}
+pub fn in_stash(message: &str) -> String {
+    match message.is_empty() {
+        true => "変更はスタッシュにあります".into(),
+        false => format!("「{message}」はスタッシュにあります"),
+    }
+}
+pub fn not_in_stash(message: &str) -> String {
+    format!("「{message}」は消えています")
+}
+pub const BACK_IN_FILES: &str = "変更が、作業中のファイルに戻ります";
+pub const MERGED_STAGED: &str = "マージした内容（ステージ済み）";
+pub const AFTER_RESET: &str = "変更をリセットしたあと";
+pub fn staged_again(files: &[String]) -> String {
+    let name = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
+    match files {
+        [one] => format!("{}（ステージ済み）", name(one)),
+        [first, rest @ ..] => format!("{} ほか {} 件（ステージ済み）", name(first), rest.len()),
+        [] => String::new(),
+    }
+}
+pub fn and_more(n: usize) -> String {
+    format!("ほか {n} 本")
+}
+pub fn undo_lost(files: &[String]) -> String {
+    format!(
+        "リセットで消えた変更のうち、ステージしていなかったものは戻りません。\n{}",
+        some_files(files)
+    )
+}
+
+/// 元に戻せない理由と、次にどうすればよいか。
+pub fn undo_refused(k: &Kind, why: &Refusal) -> String {
+    let what = undo_label(k);
+    match why {
+        Refusal::NotFound => "この操作は、もう記録にありません。".into(),
+        Refusal::InProgress => {
+            "マージやリベースなどの途中です。終わらせるか、中止してから戻してください。".into()
+        }
+        Refusal::Conflicted => {
+            "コンフリクトが残っています。解決してから戻してください。".into()
+        }
+        Refusal::Moved(name) => format!(
+            "「{what}」のあと、ferroline の外で「{name}」が動いています。\
+古い記録のまま戻すと、そのあとの変更を失うおそれがあるので、止めました。"
+        ),
+        Refusal::Published(name) => format!(
+            "「{name}」のコミットは、もうリモートに送られています。\
+ほかの人が受け取っているかもしれないので、ここからは戻せません。"
+        ),
+        Refusal::OtherWorktree(name) => format!(
+            "「{name}」は、別の worktree で使っています。そちらを閉じるか、別のブランチに移してから戻してください。"
+        ),
+        Refusal::StashGone => {
+            "しまったスタッシュが、もうありません。取り出したか、消したあとのようです。".into()
+        }
+        Refusal::Incomplete => {
+            "コンフリクトの途中で行った操作なので、戻すための記録がありません。".into()
+        }
+        Refusal::WouldLose(_) => {
+            format!("「{what}」を元に戻すと、コミットしていない変更が失われます。")
+        }
+        Refusal::Undoing => {
+            "前の「元に戻す」が途中で止まっています。一覧の上の帯で、続けるか、やめるかを選んでください。".into()
+        }
+    }
+}
+
+/// 戻したあとの知らせ（見出しと説明）。
+pub fn undone(u: &Undone, message_back: bool) -> (String, String) {
+    let (title, mut detail) = match &u.what {
+        Kind::Commit { .. } => (
+            "コミットを元に戻しました".to_string(),
+            if message_back {
+                "内容はステージ済みに、メッセージは入力欄に戻しました".to_string()
+            } else {
+                "内容はステージ済みに戻しました".to_string()
+            },
+        ),
+        Kind::DeleteBranch { name } => ("ブランチを作り直しました".into(), name.clone()),
+        Kind::DeleteTag { name } => ("タグを作り直しました".into(), name.clone()),
+        Kind::Amend { .. } => (
+            "コミットの作り直しを元に戻しました".into(),
+            if message_back {
+                "作り直したメッセージは入力欄に戻しました".to_string()
+            } else {
+                String::new()
+            },
+        ),
+        k => (format!("{}を元に戻しました", undo_name(k)), undo_detail(k)),
+    };
+    if u.stashed {
+        if !detail.is_empty() {
+            detail.push('\n');
+        }
+        detail.push_str("コミットしていなかった変更は、スタッシュにあります");
+    }
+    (title, detail)
+}
+
+pub const GIT_STILL_RUNNING: &str =
+    "別の git が動いています。終わってから、もう一度押してください。";
+pub fn undo_unknown_files(files: &[String]) -> String {
+    format!(
+        "止まったあとに変わったファイルがあるので、上書きせずに止めました。\n\
+中身を確かめて、要らなければ破棄するか、別の場所に写してから、もう一度押してください。\n{}",
+        some_files(files)
+    )
+}
+/// ファイル名を並べる。多ければ、残りの数だけを出す。
+pub fn some_files(files: &[String]) -> String {
+    const MAX: usize = 8;
+    let mut s = files[..files.len().min(MAX)].join("\n");
+    if files.len() > MAX {
+        s.push_str(&format!("\n…ほか {} 件", files.len() - MAX));
+    }
+    s
 }
 
 // ---- 日時 ----

@@ -249,7 +249,7 @@ impl Repo {
     }
 
     /// スタッシュの一覧。スタッシュの記録がなければ git を呼ばない。
-    fn stashes(&self) -> GitResult<Vec<parse::StashEntry>> {
+    pub(super) fn stashes(&self) -> GitResult<Vec<parse::StashEntry>> {
         if !self.common_dir().join("logs/refs/stash").exists() {
             return Ok(Vec::new());
         }
@@ -258,7 +258,7 @@ impl Repo {
     }
 
     /// HEAD が指すもの。ふつうは `.git/HEAD` を直接読み、読めないときだけ git に聞く。
-    fn read_head(&self) -> GitResult<Head> {
+    pub(super) fn read_head(&self) -> GitResult<Head> {
         // reftable 形式のリポジトリでは HEAD ファイルに本当の値が入っていない
         if !self.git_dir().join("reftable").exists()
             && !self.common_dir().join("reftable").exists()
@@ -390,7 +390,7 @@ impl Repo {
         Ok(parse_diff(&out))
     }
 
-    fn empty_tree(&self) -> GitResult<String> {
+    pub(super) fn empty_tree(&self) -> GitResult<String> {
         Ok(self
             .run_with_input(["hash-object", "-t", "tree", "--stdin"], Some(""))?
             .trim()

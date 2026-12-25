@@ -16,6 +16,7 @@ use crate::git::conflict::parse_conflicts;
 use crate::git::ops::{DiffTarget, InProgress, Order};
 use crate::git::pull_all::PullAllReport;
 use crate::git::squash::{PatchIds, Unmerged};
+use crate::git::undo::{Kind, Log};
 use crate::git::{
     Commit, CommitDetail, ConflictFile, ConflictKind, FileChange, FileDiff, GitError, GitResult,
     Pick, RefKind, RefLabel, Refs, Repo, Status,
@@ -210,6 +211,10 @@ pub struct RepoView {
     pub commit_message: Entity<TextareaState>,
     pub amend: bool,
 
+    /// 元に戻せる操作の記録と、その一覧を開いているか
+    pub(super) undo_log: Rc<Log>,
+    pub(super) undo_open: bool,
+
     /// 実行中の git 操作（その間はほかの操作を受け付けない）
     pub busy: Option<SharedString>,
 
@@ -233,6 +238,7 @@ struct Loaded {
     in_progress: Option<InProgress>,
     pull_blockers: Vec<String>,
     github: Option<crate::avatar::GitHubRepo>,
+    undo_log: Log,
 }
 
 pub enum RepoViewEvent {
@@ -310,6 +316,8 @@ impl RepoView {
             pending_reveal: None,
             commit_message,
             amend: false,
+            undo_log: Rc::default(),
+            undo_open: false,
             busy: None,
             auto_fetch: AutoFetch::default(),
             unseen: false,
@@ -472,6 +480,7 @@ impl RepoView {
         self.in_progress = l.in_progress;
         self.pull_blockers = l.pull_blockers;
         self.github = l.github;
+        self.undo_log = Rc::new(l.undo_log);
         self.close_stale_conflict();
         self.rebuild_rows();
         let had_hits = !self.hits.is_empty();
@@ -1337,7 +1346,19 @@ impl RepoView {
             text::COMMIT,
             window,
             cx,
-            move |repo| repo.commit(&message, amend),
+            move |repo| {
+                let subject = message
+                    .trim()
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_string();
+                let what = match amend {
+                    true => Kind::Amend { subject },
+                    false => Kind::Commit { subject },
+                };
+                repo.recorded(what, |r| r.commit(&message, amend))
+            },
             |this, _, window, cx| {
                 this.amend = false;
                 this.commit_message
@@ -1486,6 +1507,7 @@ fn load_all(
         in_progress: repo.in_progress(),
         pull_blockers,
         github,
+        undo_log: repo.undo_log(),
     })
 }
 

@@ -13,6 +13,7 @@ use gpui_kit::*;
 
 use crate::git::parse::ahead_behind;
 use crate::git::pull_all::{Hold, PullAllReport, hold_reason};
+use crate::git::undo::Kind;
 use crate::text;
 use crate::ui::app::count_badge;
 use crate::ui::dialogs::icon_button;
@@ -29,7 +30,7 @@ impl RepoView {
         if self.busy.is_none() {
             self.clear_pull_report(cx);
         }
-        let op = self.after_auto_fetch(|r| r.pull_all_branches());
+        let op = self.after_auto_fetch(|r| r.recorded(Kind::PullAll, |r| r.pull_all_branches()));
         self.run_op(text::PULL_ALL_OP, window, cx, op, |this, report, _, _| {
             // フェッチの失敗は見落とすと「最新になった」と思い込むので、すぐに理由を見せる
             this.pull_report_open = !report.fetch_failures.is_empty();

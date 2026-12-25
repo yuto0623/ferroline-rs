@@ -24,6 +24,7 @@ use crate::ui::new_repo_ui_tests::*;
 use crate::ui::related_ui_tests::*;
 use crate::ui::repo_view::{RepoView, Selection};
 use crate::ui::search_ui_tests::*;
+use crate::ui::undo_ui_tests::*;
 use crate::ui::{AppAssets, SettingsGlobal};
 
 const UNSTAGED: FileGroup = FileGroup::Unstaged;
@@ -659,6 +660,8 @@ fn views_in_a_real_window() {
                 cloning_runs_in_its_own_tab,
                 failed_clones_can_be_retried,
                 clone_and_create_forms,
+                undo_takes_a_commit_back,
+                undo_stops_before_losing_changes,
             );
             *out.lock().unwrap() = errors;
             cx.update(|cx| cx.quit());

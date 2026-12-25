@@ -34,6 +34,9 @@ mod search_ui_tests;
 mod settings_view;
 pub mod sidebar;
 pub mod theme;
+mod undo;
+#[cfg(all(test, windows))]
+mod undo_ui_tests;
 
 use std::borrow::Cow;
 
@@ -103,6 +106,8 @@ icon_assets!(
         FileDiff,
         FolderGit2,
         FolderPlus,
+        GitMerge,
+        Lock,
         Funnel,
         Layers,
         X,

@@ -87,6 +87,10 @@ fn classify(path: &Path, root: &Path, git_dir: &Path) -> Option<Kind> {
         if name.ends_with(".lock") {
             return None;
         }
+        // ferroline が元に戻すために書くもの
+        if first == "ferroline" || rel.starts_with("refs/ferroline") {
+            return None;
+        }
         return match first.as_str() {
             // 中身のオブジェクトの追加だけでは表示は変わらない
             "objects" | "logs" | "hooks" | "lfs" | "fsmonitor--daemon" => None,
@@ -121,6 +125,9 @@ mod tests {
             None
         );
         assert_eq!(classify(Path::new("/r/.git/index.lock"), root, git), None);
+        for own in ["ferroline/undo.json", "refs/ferroline/undo/1/0"] {
+            assert_eq!(classify(&git.join(own), root, git), None);
+        }
         assert_eq!(
             classify(Path::new("/r/.git/index"), root, git),
             Some(Kind::Worktree)

@@ -380,7 +380,7 @@ impl Repo {
 
     /// どこかの作業ツリーでリベースや二分探索（bisect）の途中になっているブランチ。
     /// その間 HEAD はブランチを離れるので、開いているブランチとしては見えない。
-    fn busy_branches(&self) -> HashSet<String> {
+    pub(super) fn busy_branches(&self) -> HashSet<String> {
         let mut dirs: Vec<PathBuf> = vec![self.common_dir().to_path_buf()];
         if let Ok(entries) = std::fs::read_dir(self.common_dir().join("worktrees")) {
             dirs.extend(entries.flatten().map(|e| e.path()));

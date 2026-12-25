@@ -3,7 +3,8 @@
 use gpui_kit::*;
 
 use crate::git::ops::{self as gitops, MergeOptions, PushOptions, ResetMode};
-use crate::git::{RefLabel, Side, parse::short};
+use crate::git::undo::Kind;
+use crate::git::{GitResult, RefLabel, Repo, Side, parse::short};
 use crate::text;
 use crate::ui::dialogs::{self, Choice, Confirm, Field, Opt};
 use crate::ui::repo_view::{OpenFile, RepoView};
@@ -55,7 +56,8 @@ impl RepoView {
             run(window, cx, &|this, window, cx| {
                 let (name, start) = (name.clone(), start.clone());
                 this.quick_op(text::TITLE_CREATE_BRANCH, window, cx, move |r| {
-                    r.create_branch(&name, &start, checkout)
+                    let what = Kind::CreateBranch { name: name.clone() };
+                    r.recorded(what, |r| r.create_branch(&name, &start, checkout))
                 });
             });
             true
@@ -76,7 +78,8 @@ impl RepoView {
                         run(window, cx, &|this, window, cx| {
                             let name = name.clone();
                             this.quick_op(text::TITLE_CHECKOUT, window, cx, move |r| {
-                                r.checkout_branch(&name)
+                                let what = Kind::Checkout { to: name.clone() };
+                                r.recorded(what, |r| r.checkout_branch(&name))
                             });
                         });
                         true
@@ -100,7 +103,8 @@ impl RepoView {
                 run(window, cx, &|this, window, cx| {
                     let hash = hash.clone();
                     this.quick_op(text::TITLE_CHECKOUT, window, cx, move |r| {
-                        r.checkout_detached(&hash)
+                        let to = short(&hash).to_string();
+                        r.recorded(Kind::Checkout { to }, |r| r.checkout_detached(&hash))
                     });
                 });
                 true
@@ -138,7 +142,8 @@ impl RepoView {
             run(window, cx, &|this, window, cx| {
                 let (local, remote_ref) = (local.clone(), remote_ref.clone());
                 this.quick_op(text::TITLE_CHECKOUT, window, cx, move |r| {
-                    r.checkout_remote(&local, &remote_ref)
+                    let what = Kind::Checkout { to: local.clone() };
+                    r.recorded(what, |r| r.checkout_remote(&local, &remote_ref))
                 });
             });
             true
@@ -170,7 +175,13 @@ impl RepoView {
                     text::TITLE_RENAME_BRANCH,
                     window,
                     cx,
-                    move |r| r.rename_branch(&old, &new),
+                    move |r| {
+                        let what = Kind::RenameBranch {
+                            old: old.clone(),
+                            new: new.clone(),
+                        };
+                        r.recorded(what, |r| r.rename_branch(&old, &new))
+                    },
                     // 絞り込みを新しい名前に引き継ぐ
                     move |this, _, _, cx| this.set_filter(filter.clone(), cx),
                 );
@@ -196,7 +207,8 @@ impl RepoView {
             run(window, cx, &|this, window, cx| {
                 let name = name.clone();
                 this.quick_op(text::TITLE_DELETE_BRANCH, window, cx, move |r| {
-                    r.delete_branch(&name, force)
+                    let what = Kind::DeleteBranch { name: name.clone() };
+                    r.recorded(what, |r| r.delete_branch(&name, force))
                 });
             });
             true
@@ -230,7 +242,12 @@ impl RepoView {
             let (remote, branch) = (remote.clone(), branch.clone());
             run(window, cx, &|this, window, cx| {
                 let (remote, branch) = (remote.clone(), branch.clone());
-                let op = this.after_auto_fetch(move |r| r.delete_remote_branch(&remote, &branch));
+                let op = this.after_auto_fetch(move |r| {
+                    let name = format!("{remote}/{branch}");
+                    r.recorded(Kind::DeleteRemoteBranch { name }, |r| {
+                        r.delete_remote_branch(&remote, &branch)
+                    })
+                });
                 this.quick_op(text::TITLE_DELETE_BRANCH, window, cx, op);
             });
             true
@@ -274,10 +291,17 @@ impl RepoView {
                         window,
                         cx,
                         move |r| {
-                            if switch_first {
-                                r.checkout_branch(&target)?;
-                            }
-                            r.merge(&source, opts)
+                            let what = Kind::Merge {
+                                source: source.clone(),
+                                target: target.clone(),
+                                squash: opts.squash,
+                            };
+                            r.recorded(what, |r| {
+                                if switch_first {
+                                    r.checkout_branch(&target)?;
+                                }
+                                r.merge(&source, opts)
+                            })
                         },
                         |_, _, _, _| {},
                     );
@@ -308,10 +332,16 @@ impl RepoView {
                         window,
                         cx,
                         move |r| {
-                            if switch_first {
-                                r.checkout_branch(&branch)?;
-                            }
-                            r.rebase(&onto)
+                            let what = Kind::Rebase {
+                                branch: branch.clone(),
+                                onto: onto.clone(),
+                            };
+                            r.recorded(what, |r| {
+                                if switch_first {
+                                    r.checkout_branch(&branch)?;
+                                }
+                                r.rebase(&onto)
+                            })
                         },
                         |_, _, _, _| {},
                     );
@@ -371,7 +401,7 @@ impl RepoView {
             .danger()
             .open(window, cx, move |window, cx| {
                 run(window, cx, &|this, window, cx| {
-                    this.quick_op(text::ABORT, window, cx, move |r| r.abort_in_progress(ip));
+                    this.quick_op(text::ABORT, window, cx, move |r| r.recorded_abort(ip));
                 });
                 true
             });
@@ -380,7 +410,7 @@ impl RepoView {
     pub fn continue_in_progress(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ip) = self.in_progress else { return };
         self.quick_op(text::CONTINUE, window, cx, move |r| {
-            r.continue_in_progress(ip).map(drop)
+            r.recorded_resume(|r| r.continue_in_progress(ip).map(drop))
         });
     }
 
@@ -395,7 +425,7 @@ impl RepoView {
             .open(window, cx, move |window, cx| {
                 run(window, cx, &|this, window, cx| {
                     this.quick_op(text::SKIP_COMMIT, window, cx, move |r| {
-                        r.skip_in_progress(ip).map(drop)
+                        r.recorded_resume(|r| r.skip_in_progress(ip).map(drop))
                     });
                 });
                 true
@@ -521,14 +551,18 @@ impl RepoView {
         let rb = rebase.clone();
         let run = Self::with_self(cx);
         Confirm::new(text::TITLE_PULL, text::confirm_pull(&branch))
-            .target(branch)
+            .target(branch.clone())
             .option(rebase)
             .ok(text::PULL)
             .open(window, cx, move |window, cx| {
                 let rebase = rb.get();
                 run(window, cx, &|this, window, cx| {
                     this.clear_pull_report(cx);
-                    let op = this.after_auto_fetch(move |r| r.pull(rebase).map(drop));
+                    let what = Kind::Pull {
+                        branch: branch.clone(),
+                    };
+                    let op = this
+                        .after_auto_fetch(move |r| r.recorded(what, |r| r.pull(rebase).map(drop)));
                     this.quick_op(text::PULL, window, cx, op);
                 });
                 true
@@ -609,14 +643,13 @@ impl RepoView {
                                 let opts = opts.clone();
                                 run2(window, cx, &|this, window, cx| {
                                     let opts = opts.clone();
-                                    let op =
-                                        this.after_auto_fetch(move |r| r.push(&opts).map(drop));
+                                    let op = this.after_auto_fetch(move |r| push(r, &opts));
                                     this.quick_op(text::PUSH, window, cx, op);
                                 });
                                 true
                             });
                     } else {
-                        let op = this.after_auto_fetch(move |r| r.push(&opts).map(drop));
+                        let op = this.after_auto_fetch(move |r| push(r, &opts));
                         this.quick_op(text::PUSH, window, cx, op);
                     }
                 });
@@ -676,7 +709,9 @@ impl RepoView {
             run(window, cx, &|this, window, cx| {
                 let (name, msg, hash) = (name.clone(), msg.clone(), hash.clone());
                 this.quick_op(text::TITLE_CREATE_TAG, window, cx, move |r| {
-                    r.create_tag(&name, &hash, (!msg.is_empty()).then_some(msg.as_str()))
+                    let what = Kind::CreateTag { name: name.clone() };
+                    let msg = (!msg.is_empty()).then_some(msg.as_str());
+                    r.recorded(what, |r| r.create_tag(&name, &hash, msg))
                 });
             });
             true
@@ -694,7 +729,8 @@ impl RepoView {
                 run(window, cx, &|this, window, cx| {
                     let name = name.clone();
                     this.quick_op(text::TITLE_DELETE_TAG, window, cx, move |r| {
-                        r.delete_tag(&name)
+                        let what = Kind::DeleteTag { name: name.clone() };
+                        r.recorded(what, |r| r.delete_tag(&name))
                     });
                 });
                 true
@@ -724,7 +760,13 @@ impl RepoView {
             let (name, remote) = (name.clone(), remote.clone());
             run(window, cx, &|this, window, cx| {
                 let (name, remote) = (name.clone(), remote.clone());
-                let op = this.after_auto_fetch(move |r| r.push_tag(&remote, &name).map(drop));
+                let op = this.after_auto_fetch(move |r| {
+                    let what = Kind::PushTag {
+                        name: name.clone(),
+                        remote: remote.clone(),
+                    };
+                    r.recorded(what, |r| r.push_tag(&remote, &name).map(drop))
+                });
                 this.quick_op(text::PUSH_TAG, window, cx, op);
             });
             true
@@ -744,8 +786,10 @@ impl RepoView {
             let hash = hash.clone();
             run(window, cx, &|this, window, cx| {
                 let hash = hash.clone();
+                let commit = this.commit_title(&hash);
                 this.quick_op(text::TITLE_CHERRY_PICK, window, cx, move |r| {
-                    r.cherry_pick(&hash).map(drop)
+                    let what = Kind::CherryPick { commit };
+                    r.recorded(what, |r| r.cherry_pick(&hash).map(drop))
                 });
             });
             true
@@ -760,8 +804,9 @@ impl RepoView {
                 let hash = hash.clone();
                 run(window, cx, &|this, window, cx| {
                     let hash = hash.clone();
+                    let commit = this.commit_title(&hash);
                     this.quick_op(text::TITLE_REVERT, window, cx, move |r| {
-                        r.revert(&hash).map(drop)
+                        r.recorded(Kind::Revert { commit }, |r| r.revert(&hash).map(drop))
                     });
                 });
                 true
@@ -797,6 +842,7 @@ impl RepoView {
                 if mode == ResetMode::Hard {
                     // hard リセットは変更が消えるので、もう一度確認する
                     let run2 = Self::with_self(cx);
+                    let of = branch.clone();
                     Confirm::new(
                         text::TITLE_RESET,
                         format!(
@@ -809,24 +855,54 @@ impl RepoView {
                     .ok(text::TITLE_RESET)
                     .danger()
                     .open(window, cx, move |window, cx| {
-                        let hash = hash.clone();
+                        let (hash, branch) = (hash.clone(), of.clone());
                         run2(window, cx, &|this, window, cx| {
-                            let hash = hash.clone();
-                            this.quick_op(text::TITLE_RESET, window, cx, move |r| {
-                                r.reset(&hash, mode)
-                            });
+                            this.reset(branch.clone(), hash.clone(), mode, window, cx)
                         });
                         true
                     });
                 } else {
-                    this.quick_op(text::TITLE_RESET, window, cx, move |r| r.reset(&hash, mode));
+                    this.reset(branch.clone(), hash, mode, window, cx);
                 }
             });
             true
         });
     }
 
+    fn reset(
+        &mut self,
+        branch: String,
+        hash: String,
+        mode: ResetMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.quick_op(text::TITLE_RESET, window, cx, move |r| {
+            let what = Kind::Reset {
+                branch,
+                to: short(&hash).to_string(),
+                mode: mode.into(),
+            };
+            r.recorded(what, |r| r.reset(&hash, mode))
+        });
+    }
+
+    /// 記録に出す、コミットの短いハッシュと件名。
+    fn commit_title(&self, hash: &str) -> String {
+        match self.index_of.get(hash) {
+            Some(i) => format!("{} {}", short(hash), self.commits[*i].subject),
+            None => short(hash).to_string(),
+        }
+    }
+
     // ---- スタッシュ ----
+
+    fn stash_message(&self, selector: &str) -> String {
+        let mut all = self.refs.stashes.iter();
+        all.find(|s| s.selector == selector)
+            .map(|s| s.message.clone())
+            .unwrap_or_default()
+    }
 
     pub fn ask_stash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let message = Field::new(text::STASH_MESSAGE, "", window, cx);
@@ -845,7 +921,10 @@ impl RepoView {
             run(window, cx, &|this, window, cx| {
                 let msg = msg.clone();
                 this.quick_op(text::TITLE_STASH, window, cx, move |r| {
-                    r.stash_push(&msg, untracked)
+                    let what = Kind::Stash {
+                        message: msg.clone(),
+                    };
+                    r.recorded(what, |r| r.stash_push(&msg, untracked))
                 });
             });
             true
@@ -864,12 +943,12 @@ impl RepoView {
         } else {
             text::STASH_APPLY
         };
+        let message = self.stash_message(&selector);
         self.quick_op(what, window, cx, move |r| {
-            if pop {
-                r.stash_pop(&selector)
-            } else {
-                r.stash_apply(&selector)
-            }
+            r.recorded(Kind::ApplyStash { message, pop }, |r| match pop {
+                true => r.stash_pop(&selector),
+                false => r.stash_apply(&selector),
+            })
         });
     }
 
@@ -888,8 +967,10 @@ impl RepoView {
                 let selector = selector.clone();
                 run(window, cx, &|this, window, cx| {
                     let selector = selector.clone();
+                    let message = this.stash_message(&selector);
                     this.quick_op(text::TITLE_DROP_STASH, window, cx, move |r| {
-                        r.stash_drop(&selector)
+                        let what = Kind::DropStash { message };
+                        r.recorded(what, |r| r.stash_drop(&selector))
                     });
                 });
                 true
@@ -961,7 +1042,11 @@ impl RepoView {
                     this.quick_op(text::TITLE_DISCARD, window, cx, move |r| {
                         let t: Vec<&str> = tracked.iter().map(String::as_str).collect();
                         let u: Vec<&str> = untracked.iter().map(String::as_str).collect();
-                        r.discard(&t, &u)
+                        let what = Kind::Discard {
+                            first: t.iter().chain(&u).next().unwrap_or(&"").to_string(),
+                            count: t.len() + u.len(),
+                        };
+                        r.recorded(what, |r| r.discard(&t, &u))
                     });
                 });
                 true
@@ -1180,6 +1265,14 @@ impl RepoView {
                 true
             });
     }
+}
+
+fn push(repo: &Repo, opts: &PushOptions) -> GitResult<()> {
+    let what = Kind::Push {
+        branch: opts.branch.clone(),
+        remote: opts.remote.clone(),
+    };
+    repo.recorded(what, |r| r.push(opts).map(drop))
 }
 
 /// 選択肢の文言を `'static` にする（ダイアログを開くたびに数個だけ作られる）。

@@ -22,6 +22,7 @@ use crate::ui::pull_all;
 use crate::ui::repo_view::{RepoView, RepoViewEvent};
 use crate::ui::search_bar::{self, SearchBar};
 use crate::ui::theme::{Palette, chrome, hex, hexa, root_bg, shade, ui_font};
+use crate::ui::undo;
 
 gpui_kit::actions!(
     ferroline,
@@ -619,7 +620,7 @@ impl FerrolineApp {
     /// - `FERROLINE_DEBUG_COMPARE` 選んだ行からこの行までを選び、両端を比べる
     /// - `FERROLINE_DEBUG_FILE`   開く変更ファイルの番号
     /// - `FERROLINE_DEBUG_SEARCH` 検索語
-    /// - `FERROLINE_DEBUG_DIALOG` 開くダイアログ（`settings` / `branch` / `push` / `discard` / `error` / `history` / `author` / `clone` / `init`）
+    /// - `FERROLINE_DEBUG_DIALOG` 開くダイアログ（`settings` / `branch` / `push` / `discard` / `error` / `history` / `author` / `clone` / `init` / `undo` / `ask-undo`）
     /// - `FERROLINE_DEBUG_BUSY`   処理中の表示に出す操作名（例: `フェッチ`）。表示だけで、操作は実行しない
     fn schedule_debug_hooks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if debug_env("FERROLINE_DEBUG_OPEN").is_none() {
@@ -670,6 +671,10 @@ impl FerrolineApp {
                     Some("branch") => this.with_active_window(window, cx, |t, w, cx| {
                         t.ask_create_branch("HEAD".into(), w, cx)
                     }),
+                    Some("undo") => this.with_active(cx, |t, cx| t.set_undo_open(true, cx)),
+                    Some("ask-undo") => {
+                        this.with_active_window(window, cx, |t, w, cx| t.ask_undo(w, cx))
+                    }
                     Some("history") => this.with_active_window(window, cx, |t, w, cx| {
                         t.show_file_history("README.md".into(), w, cx)
                     }),
@@ -1028,6 +1033,7 @@ impl FerrolineApp {
                     },
                 )),
             )
+            .child(undo::render_button(self.active_tab(), enabled, window, cx))
             .when_some(branch, |d, b| {
                 d.child(toolbar_line()).child(
                     div()
