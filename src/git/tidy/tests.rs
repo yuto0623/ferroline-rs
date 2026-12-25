@@ -311,6 +311,41 @@ fn survives_failures_and_crashes() {
     });
 }
 
+/// 途中の整理の印が読めないときに、「途中の整理はない」とみなして控えを消さない。
+#[test]
+fn unreadable_state_keeps_the_way_back() {
+    let (dir, repo) = repo();
+    let p = dir.path();
+    let (before, plan, file) = (everything(p), mixed(p), repo.tidy_file());
+    FAIL.set(Some(("stashed", true)));
+    assert!(repo.tidy(&plan).is_err());
+    FAIL.set(None);
+    let kept = || git(p, &["for-each-ref", REFS]);
+    let (refs, state) = (kept(), fs::read(&file).unwrap());
+    assert!(!refs.is_empty());
+
+    // 読めても、中身が分からないとき
+    fs::write(&file, "{").unwrap();
+    assert!(repo.tidy(&plan).is_err());
+    assert_eq!(kept(), refs);
+    fs::write(&file, state).unwrap();
+    // ほかのソフトが開いているとき
+    #[cfg(windows)]
+    {
+        let held = super::super::undo::tests::hold(&file);
+        assert!(repo.tidy(&plan).is_err());
+        drop(held);
+        assert_eq!(kept(), refs);
+    }
+
+    let back = TidyBack::Restored {
+        left_in_stash: false,
+    };
+    assert_eq!(repo.tidy_abort().unwrap(), back);
+    assert_eq!(everything(p), before);
+    no_leftovers(p);
+}
+
 fn resolve(repo: &Repo, name: &str, body: &str) {
     write(repo.root(), name, body);
     repo.mark_resolved(name).unwrap();

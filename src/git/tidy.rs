@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::ops::{InProgress, join};
 use super::parse::Head;
-use super::undo::{Kind, Snapshot, short_ref, write_json};
+use super::undo::{Kind, Snapshot, read_state, short_ref, write_json};
 use super::{GitError, GitResult, Repo};
 
 #[cfg(test)]
@@ -327,9 +327,20 @@ impl Repo {
         self.own_dir().join("tidy")
     }
 
-    fn tidy_state(&self) -> Option<State> {
-        let bytes = std::fs::read(self.tidy_file()).ok()?;
-        serde_json::from_slice(&bytes).ok()
+    /// 途中の整理の印。
+    ///
+    /// あるのに読めないときは、「途中の整理はない」とは見なさずエラーにする。見なすと、始める前に
+    /// 戻すための控えを、新しい整理が消してしまう。
+    fn tidy_state(&self) -> GitResult<Option<State>> {
+        let Some(bytes) = read_state(&self.tidy_file())? else {
+            return Ok(None);
+        };
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| GitError {
+                command: format!("read {}", self.tidy_file().display()),
+                message: crate::text::tidy_unreadable(&e.to_string()),
+            })
     }
 
     fn save_tidy(&self, s: &State) -> GitResult<()> {
@@ -384,7 +395,10 @@ impl Repo {
 
     /// 途中で止まっている整理。git は起動しない（読み直しのたびに呼ぶ）。
     pub fn tidy_progress(&self) -> Option<TidyProgress> {
-        let s = self.tidy_state().filter(|s| s.phase != Phase::Preparing)?;
+        let s = self.tidy_state().ok()??;
+        if s.phase == Phase::Preparing {
+            return None;
+        }
         let branch = short_ref(&s.branch);
         let ip = self.in_progress();
         if ip == Some(InProgress::Rebase) && self.rebase_is_ours(&s) && s.phase != Phase::Aborting {
@@ -421,13 +435,16 @@ impl Repo {
 
     /// いつでも確かめること。今のブランチの完全な名前を返す。
     fn tidy_ready(&self) -> GitResult<Result<String, TidyRefusal>> {
-        if self.tidy_progress().is_some() {
+        if self
+            .tidy_state()?
+            .is_some_and(|s| s.phase != Phase::Preparing)
+        {
             return Ok(Err(TidyRefusal::Unfinished));
         }
         if self.in_progress().is_some() {
             return Ok(Err(TidyRefusal::InProgress));
         }
-        if self.undo_log().interrupted().is_some() {
+        if self.read_undo_log()?.interrupted().is_some() {
             return Ok(Err(TidyRefusal::Undoing));
         }
         if self.git_dir().join("BISECT_LOG").exists() {
@@ -738,6 +755,12 @@ impl Repo {
         if s.before.place.commit.as_ref() != Some(&s.orig) {
             return Ok(Err(TidyRefusal::Moved));
         }
+        match self.tidy_state()? {
+            // 前の準備の途中で落ちた残り
+            Some(old) if old.phase == Phase::Preparing => self.clear_tidy()?,
+            Some(_) => return Ok(Err(TidyRefusal::Unfinished)),
+            None => {}
+        }
         self.run_tidy(&mut s, changes.iter().chain(&touched))
             .or_else(|e| self.tidy_failed(e))
             .map(Ok)
@@ -748,10 +771,6 @@ impl Repo {
         s: &mut State,
         files: impl Iterator<Item = &'a String>,
     ) -> GitResult<TidyEnd> {
-        if self.tidy_file().exists() {
-            // 前の準備の途中で落ちた残り
-            self.clear_tidy()?;
-        }
         self.save_tidy(s)?;
         self.keep_for_tidy(s)?;
         s.files = self.copy_files(files)?;
@@ -767,10 +786,8 @@ impl Repo {
         if tests::crashed() {
             return Err(e);
         }
-        if self
-            .tidy_state()
-            .is_some_and(|s| s.phase != Phase::Finishing)
-        {
+        let state = self.tidy_state();
+        if state.is_ok_and(|s| s.is_some_and(|s| s.phase != Phase::Finishing)) {
             // 戻しきれなければ印が残り、画面から選び直せる
             let _ = self.tidy_abort();
         }
@@ -1008,7 +1025,7 @@ impl Repo {
         }
         let after = self.snapshot()?;
         let tip = after.place.commit.clone();
-        let log = self.undo_log();
+        let log = self.read_undo_log()?;
         let recorded = log.records.first().is_some_and(|r| {
             r.what == what && r.before.commit.as_ref() == Some(&s.orig) && r.after.commit == tip
         });
@@ -1130,7 +1147,7 @@ impl Repo {
 
     /// 止まっている整理を続ける。
     pub fn tidy_continue(&self) -> GitResult<Result<TidyEnd, TidyRefusal>> {
-        let Some(mut s) = self.tidy_state() else {
+        let Some(mut s) = self.tidy_state()? else {
             return Ok(Err(TidyRefusal::Moved));
         };
         if self.in_progress() == Some(InProgress::Rebase) && self.rebase_is_ours(&s) {
@@ -1203,7 +1220,7 @@ impl Repo {
     /// 止まっているコミットを飛ばして続ける。
     pub fn tidy_skip(&self) -> GitResult<Result<TidyEnd, TidyRefusal>> {
         let Some(mut s) = self
-            .tidy_state()
+            .tidy_state()?
             .filter(|s| self.in_progress() == Some(InProgress::Rebase) && self.rebase_is_ours(s))
         else {
             return Ok(Err(TidyRefusal::Moved));
@@ -1239,7 +1256,7 @@ impl Repo {
 
     /// やめて、始める前とまったく同じ状態に戻す。途中で失敗しても、もう 1 度呼べる。
     pub fn tidy_abort(&self) -> GitResult<TidyBack> {
-        let Some(mut s) = self.tidy_state() else {
+        let Some(mut s) = self.tidy_state()? else {
             return Ok(TidyBack::LeftAsIs {
                 left_in_stash: false,
             });

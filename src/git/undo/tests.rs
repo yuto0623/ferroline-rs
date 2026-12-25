@@ -1144,6 +1144,53 @@ fn survives_gc() {
     assert_eq!(everything(p), before);
 }
 
+/// ほかのソフトが開いている間のように、読めないが置き換えはできる状態にする。
+#[cfg(windows)]
+pub(in crate::git) fn hold(path: &Path) -> fs::File {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const FILE_SHARE_DELETE: u32 = 4;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_DELETE)
+        .open(path)
+        .unwrap();
+    assert!(fs::read(path).is_err());
+    file
+}
+
+/// 記録が一時的に読めないときに、「記録がない」とみなして上書きしない。
+#[cfg(windows)]
+#[test]
+fn unreadable_log_is_never_overwritten() {
+    let (dir, repo) = repo();
+    let p = dir.path();
+    let merge = |r: &Repo| r.merge("feature", MergeOptions::default()).map(drop);
+    let create = Kind::CreateBranch { name: "x".into() };
+    repo.recorded(merge_kind(), merge).unwrap();
+    let merged = everything(p);
+
+    // 操作はできて、前の記録は残る
+    let held = hold(&repo.undo_file());
+    repo.recorded(create, |r| r.create_branch("x", "HEAD", false))
+        .unwrap();
+    drop(held);
+    let log = repo.undo_log();
+    assert!(log.records.iter().any(|r| r.what == merge_kind()));
+    git(p, &["branch", "-qD", "x"]);
+
+    // 戻している途中で落ちたあとも、続けるかやめるかを選べる印が残る
+    FAIL.set(Some(("files", true)));
+    assert!(undo_top(&repo).is_err());
+    FAIL.set(None);
+    let held = hold(&repo.undo_file());
+    assert!(repo.undo_rollback().is_err());
+    assert!(repo.undo_finish().is_err());
+    drop(held);
+    assert!(repo.undo_log().interrupted().is_some());
+    assert_eq!(repo.undo_rollback().unwrap(), Settled::Restored);
+    assert_eq!(everything(p), merged);
+}
+
 /// 改行を変換する設定でも、中身が変わったとは見なさない。
 #[test]
 fn crlf_conversion() {

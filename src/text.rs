@@ -1437,6 +1437,12 @@ pub const TIDY_NOT_ALL: &str = "全部のコミットは削除できません。
 右クリックの「現在のブランチをここへリセット」を使ってください。";
 pub const TIDY_UNDO_LATER: &str = "整理したあとも、ツールバーの「元に戻す」で今の状態に戻せます。";
 pub const TITLE_TIDY: &str = "コミットを整理";
+/// 途中の整理の印が壊れているとき。
+pub fn tidy_unreadable(why: &str) -> String {
+    format!(
+        "前の整理の記録を読めません。始める前に戻すための控えを消さないよう、何もせずに止めました。\n{why}"
+    )
+}
 pub const TITLE_CANNOT_TIDY: &str = "コミットを整理できません";
 pub const TIDY_RUN: &str = "整理する";
 pub const TIDY_ONLY_MINE: &str = "プッシュしていないコミットだけなので、ほかの人には影響しません";

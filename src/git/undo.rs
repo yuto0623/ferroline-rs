@@ -414,12 +414,19 @@ impl Repo {
         self.own_dir().join("undo.json")
     }
 
-    /// 記録を読む。なければ、または読めなければ空。
+    /// 画面に出すための記録。読めなければ、ないものとして見せる。
     pub fn undo_log(&self) -> Log {
-        std::fs::read(self.undo_file())
-            .ok()
+        self.read_undo_log().unwrap_or_default()
+    }
+
+    /// 書き換えたり判断したりするための記録。
+    ///
+    /// ほかのソフトが開いているなどで一時的に読めないときは、「記録がない」とは見なさず
+    /// エラーにする。空のまま保存すると、前の記録や、途中で止まった印を消してしまう。
+    pub(super) fn read_undo_log(&self) -> GitResult<Log> {
+        Ok(read_state(&self.undo_file())?
             .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
     fn save_undo_log(&self, log: &Log) -> GitResult<()> {
@@ -468,7 +475,10 @@ impl Repo {
     /// 止まっている操作を中止する。始める前に別のブランチへ移っていれば、その移動だけを記録する。
     pub fn recorded_abort(&self, ip: InProgress) -> GitResult<()> {
         self.abort_in_progress(ip)?;
-        let mut log = self.undo_log();
+        // 中止はもう済んでいるので、記録を読めなくても失敗にはしない
+        let Ok(mut log) = self.read_undo_log() else {
+            return Ok(());
+        };
         if let Some(p) = log.pending.take() {
             let _ = self.save_undo_log(&log);
             let _ = self.snapshot().and_then(|after| {
@@ -496,7 +506,7 @@ impl Repo {
             };
         }
         let after = self.snapshot_for(&what)?;
-        let mut log = self.undo_log();
+        let mut log = self.read_undo_log()?;
         let stopped = now
             .clone()
             .or_else(|| after.place.tree.is_none().then(|| unmerged_token(&after)));
@@ -526,7 +536,7 @@ impl Repo {
     }
 
     fn finish_pending(&self, was: Option<String>) -> GitResult<()> {
-        let mut log = self.undo_log();
+        let mut log = self.read_undo_log()?;
         let Some(p) = log.pending.take() else {
             // ferroline の外で始めた操作は、始める前が分からない
             return Ok(());
@@ -658,7 +668,7 @@ impl Repo {
             self.run_with_input(["update-ref", "-z", "--stdin"], Some(&input))?;
         }
         r.kept = kept;
-        let mut log = self.undo_log();
+        let mut log = self.read_undo_log()?;
         log.records.insert(0, r);
         let dropped = log.records.split_off(log.records.len().min(LIMIT));
         self.save_undo_log(&log)?;
@@ -667,7 +677,7 @@ impl Repo {
 
     /// いちばん新しい記録が `ours` なら忘れる。
     pub(super) fn forget_newest(&self, ours: impl Fn(&Record) -> bool) -> GitResult<()> {
-        let mut log = self.undo_log();
+        let mut log = self.read_undo_log()?;
         if !log.records.first().is_some_and(ours) {
             return Ok(());
         }
@@ -839,7 +849,7 @@ impl Repo {
 
     /// 記録 `id` を元に戻すとどうなるか。戻せなければ理由を返す。何も変えない。
     pub fn undo_plan(&self, id: u64) -> GitResult<Result<Plan, Refusal>> {
-        let log = self.undo_log();
+        let log = self.read_undo_log()?;
         if log.interrupted().is_some() {
             return Ok(Err(Refusal::Undoing));
         }
@@ -1146,7 +1156,7 @@ impl Repo {
 
     /// 記録 `id` を元に戻す。直前にもう 1 度確かめ、途中で失敗したら戻す前の状態にする。
     pub fn undo(&self, id: u64) -> GitResult<Result<Undone, Refusal>> {
-        let mut log = self.undo_log();
+        let mut log = self.read_undo_log()?;
         if log.interrupted().is_some() {
             return Ok(Err(Refusal::Undoing));
         }
@@ -1187,7 +1197,7 @@ impl Repo {
         }
         #[cfg(test)]
         tests::fail_point("done")?;
-        let mut log = self.undo_log();
+        let mut log = self.read_undo_log()?;
         log.undoing = None;
         log.records.retain(|x| x.id != id);
         self.save_undo_log(&log)?;
@@ -1201,7 +1211,7 @@ impl Repo {
 
     /// 失われる変更をスタッシュにしまってから元に戻す。戻せなかったら、しまった変更を取り出す。
     pub fn undo_with_stash(&self, id: u64, message: &str) -> GitResult<Result<Undone, Refusal>> {
-        let log = self.undo_log();
+        let log = self.read_undo_log()?;
         let Some(r) = log.next().filter(|r| r.id == id) else {
             return Ok(Err(Refusal::NotFound));
         };
@@ -1229,7 +1239,7 @@ impl Repo {
 
     /// 途中で止まった「元に戻す」を終わらせる。いったん始める前の状態にして、やり直す。
     pub fn undo_finish(&self) -> GitResult<Result<Undone, Refusal>> {
-        let Some(id) = self.undo_log().interrupted().map(|r| r.id) else {
+        let Some(id) = self.read_undo_log()?.interrupted().map(|r| r.id) else {
             return Ok(Err(Refusal::NotFound));
         };
         match self.undo_rollback()? {
@@ -1243,7 +1253,7 @@ impl Repo {
     /// どこまで進んでいたかは、参照とファイルを見て判断する。記録の「前」と「後」のどちらでも
     /// ないものがあれば、そのあとに誰かが変えたものなので上書きしない。
     pub fn undo_rollback(&self) -> GitResult<Settled> {
-        let mut log = self.undo_log();
+        let mut log = self.read_undo_log()?;
         let Some(r) = log.interrupted().cloned() else {
             log.undoing = None;
             self.save_undo_log(&log)?;
@@ -1768,6 +1778,18 @@ pub(super) fn write_json<T: Serialize>(path: &std::path::Path, value: &T) -> Git
         command: format!("write {}", path.display()),
         message: e.to_string(),
     })
+}
+
+/// ファイルの中身。ないときだけ None にし、あるのに読めないときはエラーにする。
+pub(super) fn read_state(path: &std::path::Path) -> GitResult<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(GitError {
+            command: format!("read {}", path.display()),
+            message: e.to_string(),
+        }),
+    }
 }
 
 fn join<T>(h: std::thread::ScopedJoinHandle<'_, GitResult<T>>) -> GitResult<T> {
