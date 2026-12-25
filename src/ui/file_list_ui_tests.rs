@@ -19,6 +19,7 @@ use crate::git::ops::DiffTarget;
 use crate::settings::{FileView, Settings};
 use crate::ui::auto_fetch_ui_tests::*;
 use crate::ui::avatars::AvatarStore;
+use crate::ui::bisect_ui_tests::*;
 use crate::ui::blame_view::ui_tests::*;
 use crate::ui::filter_ui_tests::*;
 use crate::ui::new_repo_ui_tests::*;
@@ -681,6 +682,8 @@ fn views_in_a_real_window() {
                 pictures_show_both_sides,
                 pictures_follow_the_file,
                 svg_can_be_read_as_text,
+                bisect_finds_and_returns,
+                bisect_guards_unfinished_work,
             );
             *out.lock().unwrap() = errors;
             cx.update(|cx| cx.quit());

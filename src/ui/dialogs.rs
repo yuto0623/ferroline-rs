@@ -321,6 +321,8 @@ impl Confirm {
         // Enter はどこを選んでいてもダイアログの「決定」になる。「キャンセル」や閉じるボタンを
         // 選んでいるときに実行しないよう、入力欄と決定のボタンの範囲を覚えておく
         let (in_body, in_ok) = (cx.focus_handle(), cx.focus_handle());
+        #[cfg(all(test, windows))]
+        OK_BUTTON.set(Some(in_ok.clone()));
         window.open_dialog(cx, move |dialog, window, cx| {
             let this = this.clone();
             if first.replace(false)
@@ -559,6 +561,18 @@ impl Confirm {
                 }))
         });
     }
+}
+
+#[cfg(all(test, windows))]
+thread_local! {
+    /// 今出ている確認の、「決定」のボタンの範囲。
+    static OK_BUTTON: std::cell::RefCell<Option<FocusHandle>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 「決定」のボタンを選んでいるか。
+#[cfg(all(test, windows))]
+pub fn ok_focused(window: &Window, cx: &App) -> bool {
+    OK_BUTTON.with_borrow(|b| b.as_ref().is_some_and(|b| b.contains_focused(window, cx)))
 }
 
 /// 最後に出したダイアログの題名と文。テストで、どのダイアログが出たのかを確かめる。

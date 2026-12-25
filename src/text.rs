@@ -3,6 +3,7 @@
 //! git の用語はカタカナにし、ブランチ名・ファイル名などの git の中の名前は訳さない。
 //! git が返すエラー文は訳さずにそのまま見せ、ここでは見出しだけを用意する。
 
+use crate::git::bisect::{BisectRefusal, steps};
 use crate::git::blame::Cannot;
 use crate::git::diff::Locked;
 use crate::git::tidy::{Below, TidyRefusal};
@@ -1223,6 +1224,107 @@ pub fn avatars_note() -> String {
     )
 }
 
+// ---- 不具合探し ----
+
+pub const FIND_BUG: &str = "不具合の入ったコミットを探す（bisect）…";
+pub const TITLE_BISECT: &str = "不具合の入ったコミットを探す";
+pub const BISECT_ABOUT: &str =
+    "不具合のないコミットとあるコミットの間を、半分ずつに絞って調べます。";
+pub const BISECT_BAD_FIELD: &str = "不具合がある（新しい方）";
+pub const BISECT_GOOD_FIELD: &str = "不具合がない（古い方）";
+pub const BISECT_PICK_GOOD: &str = "選んでください";
+pub const BISECT_SEARCH: &str = "タグ・ハッシュ・メッセージで探す";
+pub const BISECT_NO_MATCH: &str = "当てはまるものがありません";
+pub const BISECT_COUNTING: &str = "間のコミットを数えています…";
+pub const BISECT_NOT_PICKED: &str =
+    "不具合がなかったコミットを選ぶと、何回くらいで見つかるかが出ます。";
+pub const BISECT_BEGIN: &str = "始める";
+pub const BISECT_CHECK: &str = "不具合探しの準備";
+pub const BISECT_START_OP: &str = "不具合探し";
+pub const BISECT_MARK_OP: &str = "次のコミットへの移動";
+pub const BISECT_END_OP: &str = "不具合探しの終了";
+pub const BISECT_ASK: &str = "不具合はありますか？";
+pub const BISECT_NO: &str = "ない";
+pub const BISECT_YES: &str = "ある";
+pub const BISECT_SKIP: &str = "飛ばす";
+pub const BISECT_SKIP_TIP: &str = "動かせないなどで、このコミットを調べられないとき";
+pub const BISECT_END: &str = "終わる";
+pub const BISECT_FOUND: &str = "見つかりました";
+pub const BISECT_AWAY: &str = "調べるコミットから離れています";
+pub const BISECT_RETURN: &str = "戻って続ける";
+pub const BISECT_WAITING: &str = "不具合探しの途中です";
+pub const BISECT_WAITING_HINT: &str =
+    "ターミナルで始めたものです。「ある」と「ない」のコミットを、ターミナルで決めると続けられます";
+pub const BISECT_FIRST: &str = "不具合探しの途中なので、この操作はできません。先に、コミット一覧の上の「終わる」で元のところに戻ってください。";
+pub const BISECT_NARROWED: &str = "ここまで絞れました";
+pub const TITLE_END_BISECT: &str = "不具合探しをやめる";
+pub const TITLE_CANNOT_BISECT: &str = "今は不具合探しを始められません";
+pub const TITLE_CANNOT_MOVE: &str = "今は移れません";
+pub const TITLE_BISECT_STAY: &str = "戻るブランチがありません";
+pub const BISECT_STAY: &str = "今のコミットのまま終わる";
+pub const BISECT_MARK_BAD: &str = "不具合がある";
+pub const BISECT_MARK_GOOD: &str = "不具合がない";
+pub const BISECT_MARK_NOW: &str = "調べているコミット";
+pub const BISECT_MARK_SKIPPED: &str = "飛ばしたコミット";
+
+/// 疑わしいコミットの数と、あと何回で見つかるか。
+pub fn bisect_left(suspects: usize) -> String {
+    format!(
+        "疑わしいのは {} 件・あと約 {} 回",
+        thousands(suspects),
+        steps(suspects)
+    )
+}
+pub fn bisect_range(n: usize) -> [String; 2] {
+    [
+        format!("{} 件", thousands(n)),
+        format!("{} 回", steps(n).max(1)),
+    ]
+}
+pub fn bisect_moves_files(back: &str) -> String {
+    format!(
+        "調べている間、ファイルは古いコミットの内容に変わります。終わると今の「{back}」に戻ります。"
+    )
+}
+pub fn bisect_found(hash: &str) -> String {
+    format!("不具合が入ったのは {hash} です")
+}
+pub fn bisect_unsure(n: usize) -> String {
+    format!("飛ばしたコミットがあるので、{n} 件のうちのどれかまでしか分かりません")
+}
+pub fn back_to(name: &str) -> String {
+    format!("{name} に戻る")
+}
+pub fn confirm_end_bisect(name: &str) -> String {
+    format!("見つける前にやめて、{name} に戻ります。ここまでの答えは残りません。")
+}
+pub fn bisect_ended(name: &str) -> String {
+    format!("不具合探しを終えて、{name} に戻りました")
+}
+
+/// 始められない・移れない理由。
+pub fn bisect_refused(why: &BisectRefusal) -> String {
+    use BisectRefusal::*;
+    match why {
+        InProgress => "マージやリベースなどの途中です。先に「続行」か「中止」で終わらせてください。".into(),
+        Tidying => "コミットの整理が途中です。先に整理を終えてください。".into(),
+        Undoing => "「元に戻す」が途中です。先に終わらせてください。".into(),
+        Conflicted => "コンフリクトが残っています。先に解決してください。".into(),
+        Already => "すでに不具合探しの途中です。".into(),
+        Changed(_) => "コミットしていない変更があります。移ると混ざったり失われたりするので、先にコミットするか、スタッシュにしまってください。".into(),
+        InTheWay(_) => "Git に入れていないファイルが、これから移るコミットのファイルと同じ場所にあります。移ると上書きされるので、先に別の場所へ移してください。".into(),
+        NotOlder => "「不具合がない」コミットは、「不具合がある」コミットより前のものを選んでください。".into(),
+        NothingOlder => "これより古いコミットがないので、調べる範囲がありません。".into(),
+        Moved => "見ている間に、Git の状態が変わりました。読み直したので、もう一度確かめてください。".into(),
+        StartGone(name) => format!(
+            "始める前にいた「{name}」が見つかりません。消えたか、名前が変わっています。今のコミットを開いたまま終わると、あとで好きなブランチに移れます。"
+        ),
+        Loose(n) => format!(
+            "どのブランチにも入っていないコミットが {n} 件、今の場所にあります。このまま離れると見失うので、先に「ここからブランチを作成」で残してください。"
+        ),
+    }
+}
+
 // ---- 元に戻す ----
 
 pub const UNDO: &str = "元に戻す";
@@ -1472,7 +1574,7 @@ pub fn undo_refused(k: &Kind, why: &Refusal) -> String {
     match why {
         Refusal::NotFound => "この操作は、もう記録にありません。".into(),
         Refusal::InProgress => {
-            "マージやリベースなどの途中です。終わらせるか、中止してから戻してください。".into()
+            "マージ・リベース・不具合探しなどの途中です。終わらせるか、中止してから戻してください。".into()
         }
         Refusal::Conflicted => {
             "コンフリクトが残っています。解決してから戻してください。".into()
@@ -1715,7 +1817,7 @@ ferroline は署名を付け直せないので、整理できません。".into(
             "マージやリベースなどの途中です。終わらせるか、中止してから始めてください。".into()
         }
         TidyRefusal::Bisecting => {
-            "二分探索（git bisect）の途中です。終わらせてから始めてください。".into()
+            "不具合探し（bisect）の途中です。終わらせてから始めてください。".into()
         }
         TidyRefusal::Unfinished => "前のコミットの整理が途中で止まっています。\
 続けるか、中止して元に戻してから始めてください。".into(),

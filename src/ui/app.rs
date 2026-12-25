@@ -681,6 +681,11 @@ impl FerrolineApp {
                             t.ask_tidy(h.clone(), w, cx)
                         }
                     }),
+                    Some("bisect") => this.with_active_window(window, cx, |t, w, cx| {
+                        if let Some(crate::ui::repo_view::Selection::Commit(h)) = &t.selection {
+                            t.ask_bisect(h.clone(), w, cx)
+                        }
+                    }),
                     Some("history") => this.with_active_window(window, cx, |t, w, cx| {
                         t.show_file_history("README.md".into(), w, cx)
                     }),

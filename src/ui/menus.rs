@@ -134,7 +134,15 @@ pub fn commit_menu(
         .item(item(view, text::TIDY_FROM_HERE, {
             let h = h.clone();
             move |this, w, cx| this.ask_tidy(h.clone(), w, cx)
-        }));
+        }))
+        .separator()
+        .item(
+            item(view, text::FIND_BUG, {
+                let h = h.clone();
+                move |this, w, cx| this.ask_bisect(h.clone(), w, cx)
+            })
+            .icon(IconName::Bug),
+        );
     if selected_other {
         menu = menu
             .separator()

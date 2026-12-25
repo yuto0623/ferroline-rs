@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use crate::auto_fetch::AutoFetch;
 use crate::filter::{BranchFilter, Rule};
+use crate::git::bisect::Bisect;
 use crate::git::conflict::parse_conflicts;
 use crate::git::ops::{DiffTarget, InProgress, Order};
 use crate::git::pull_all::PullAllReport;
@@ -246,6 +247,9 @@ pub struct RepoView {
     /// ブランチが外で動いて、整理の画面を閉じた。帯で知らせるまで覚えておく
     pub(super) tidy_closed: bool,
 
+    /// 途中の不具合探し
+    pub(super) bisect: Option<Bisect>,
+
     /// 実行中の git 操作（その間はほかの操作を受け付けない）
     pub busy: Option<SharedString>,
 
@@ -271,6 +275,7 @@ struct Loaded {
     github: Option<crate::avatar::GitHubRepo>,
     undo_log: Log,
     tidy_progress: Option<TidyProgress>,
+    bisect: Option<Bisect>,
 }
 
 pub enum RepoViewEvent {
@@ -359,6 +364,7 @@ impl RepoView {
             tidy: None,
             tidy_progress: None,
             tidy_closed: false,
+            bisect: None,
             busy: None,
             auto_fetch: AutoFetch::default(),
             unseen: false,
@@ -530,6 +536,7 @@ impl RepoView {
         self.github = l.github;
         self.undo_log = Rc::new(l.undo_log);
         self.tidy_progress = l.tidy_progress;
+        self.bisect = l.bisect;
         self.close_stale_tidy();
         self.close_stale_conflict();
         self.follow_open_file();
@@ -1447,6 +1454,9 @@ impl RepoView {
     }
 
     pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stops_for_bisect(window, cx) {
+            return;
+        }
         let message = self.commit_message.read(cx).value().to_string();
         if message.trim().is_empty() {
             dialogs::notify_error(window, cx, text::COMMIT_MESSAGE_EMPTY);
@@ -1624,6 +1634,8 @@ fn load_all(
         github,
         undo_log: repo.undo_log(),
         tidy_progress: repo.tidy_progress(),
+        // 途中でなければ git は起動しない
+        bisect: repo.bisect()?,
     })
 }
 

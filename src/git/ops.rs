@@ -123,6 +123,10 @@ impl Repo {
         if has_head {
             args.push("HEAD".into());
         }
+        if self.is_bisecting() {
+            // どのブランチにもないコミットから始めたときも、調べている範囲を出す
+            args.push("--glob=refs/bisect/*".into());
+        }
         args.push("--".into());
         args
     }
@@ -513,6 +517,7 @@ impl Repo {
 
     pub fn create_branch(&self, name: &str, start: &str, checkout: bool) -> GitResult<()> {
         if checkout {
+            self.refuse_while_bisecting()?;
             self.run(["switch", "-c", name, start]).map(drop)
         } else {
             self.run(["branch", name, start]).map(drop)
@@ -535,6 +540,11 @@ impl Repo {
     }
 
     pub fn rename_branch(&self, old: &str, new: &str) -> GitResult<()> {
+        // 名前が変わると、不具合探しを終えても元のブランチに戻れない。どうすればよいかも伝える
+        let start = std::fs::read_to_string(self.git_dir().join("BISECT_START"));
+        if start.is_ok_and(|s| s.trim() == old) {
+            self.refuse_while_bisecting()?;
+        }
         self.run(["branch", "-m", old, new]).map(drop)
     }
 

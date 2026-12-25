@@ -33,7 +33,9 @@ impl RepoView {
         cx: &mut Context<Self>,
     ) {
         let name = Field::new(text::BRANCH_NAME, "", window, cx);
-        let checkout = Opt::new(text::CHECKOUT_AFTER_CREATE, true);
+        // 不具合探しの途中では、今いるコミットを動かさない
+        let bisecting = self.bisect.is_some();
+        let checkout = Opt::new(text::CHECKOUT_AFTER_CREATE, !bisecting);
         let run = Self::with_self(cx);
         let (n, co) = (name.clone(), checkout.clone());
         let start_label = if start == "HEAD" {
@@ -41,32 +43,38 @@ impl RepoView {
         } else {
             short(&start).to_string()
         };
-        Confirm::new(
+        let mut dialog = Confirm::new(
             text::TITLE_CREATE_BRANCH,
             format!("{start_label} から新しいブランチを作ります。"),
         )
-        .field(name)
-        .option(checkout)
-        .ok(text::TITLE_CREATE_BRANCH)
-        .open(window, cx, move |window, cx| {
-            let name = n.value(cx);
-            if name.is_empty() {
-                dialogs::notify_error(window, cx, text::BRANCH_NAME_EMPTY);
-                return false;
-            }
-            let (start, checkout) = (start.clone(), co.get());
-            run(window, cx, &|this, window, cx| {
-                let (name, start) = (name.clone(), start.clone());
-                this.quick_op(text::TITLE_CREATE_BRANCH, window, cx, move |r| {
-                    let what = Kind::CreateBranch { name: name.clone() };
-                    r.recorded(what, |r| r.create_branch(&name, &start, checkout))
+        .field(name);
+        if !bisecting {
+            dialog = dialog.option(checkout);
+        }
+        dialog
+            .ok(text::TITLE_CREATE_BRANCH)
+            .open(window, cx, move |window, cx| {
+                let name = n.value(cx);
+                if name.is_empty() {
+                    dialogs::notify_error(window, cx, text::BRANCH_NAME_EMPTY);
+                    return false;
+                }
+                let (start, checkout) = (start.clone(), co.get());
+                run(window, cx, &|this, window, cx| {
+                    let (name, start) = (name.clone(), start.clone());
+                    this.quick_op(text::TITLE_CREATE_BRANCH, window, cx, move |r| {
+                        let what = Kind::CreateBranch { name: name.clone() };
+                        r.recorded(what, |r| r.create_branch(&name, &start, checkout))
+                    });
                 });
+                true
             });
-            true
-        });
     }
 
     pub fn ask_checkout(&mut self, label: &RefLabel, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stops_for_bisect(window, cx) {
+            return;
+        }
         match label.kind {
             crate::git::RefKind::Remote { .. } => self.ask_checkout_remote(label, window, cx),
             _ => {
@@ -96,6 +104,9 @@ impl RepoView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.stops_for_bisect(window, cx) {
+            return;
+        }
         let run = Self::with_self(cx);
         Confirm::new(text::TITLE_CHECKOUT, text::confirm_checkout(short(&hash)))
             .target(short(&hash).to_string())
@@ -119,6 +130,9 @@ impl RepoView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.stops_for_bisect(window, cx) {
+            return;
+        }
         let local = label
             .remote_branch_name()
             .unwrap_or(&label.name)
@@ -266,6 +280,9 @@ impl RepoView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.stops_for_bisect(window, cx) {
+            return;
+        }
         let no_ff = Opt::new(text::NO_FF, false);
         let squash = Opt::new(text::SQUASH, false);
         let run = Self::with_self(cx);
@@ -320,6 +337,9 @@ impl RepoView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.stops_for_bisect(window, cx) {
+            return;
+        }
         let run = Self::with_self(cx);
         Confirm::new(text::TITLE_REBASE, text::confirm_rebase(&branch, &onto))
             .target(format!("{branch}  →  {onto}"))
@@ -360,6 +380,9 @@ impl RepoView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.stops_for_bisect(window, cx) {
+            return;
+        }
         if dragged == target {
             return;
         }
@@ -554,6 +577,9 @@ impl RepoView {
     }
 
     pub fn ask_pull(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stops_for_bisect(window, cx) {
+            return;
+        }
         let Some(branch) = self.current_branch().map(str::to_string) else {
             dialogs::notify_error(window, cx, text::DETACHED_HEAD);
             return;
@@ -787,6 +813,9 @@ impl RepoView {
     // ---- コミット操作 ----
 
     pub fn ask_cherry_pick(&mut self, hash: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stops_for_bisect(window, cx) {
+            return;
+        }
         let run = Self::with_self(cx);
         Confirm::new(
             text::TITLE_CHERRY_PICK,
@@ -808,6 +837,9 @@ impl RepoView {
     }
 
     pub fn ask_revert(&mut self, hash: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stops_for_bisect(window, cx) {
+            return;
+        }
         let run = Self::with_self(cx);
         Confirm::new(text::TITLE_REVERT, text::confirm_revert(short(&hash)))
             .ok(text::REVERT)
@@ -825,6 +857,9 @@ impl RepoView {
     }
 
     pub fn ask_reset(&mut self, hash: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stops_for_bisect(window, cx) {
+            return;
+        }
         let branch = self.current_branch().unwrap_or("HEAD").to_string();
         let choice = Choice::new(
             vec![text::RESET_SOFT, text::RESET_MIXED, text::RESET_HARD],

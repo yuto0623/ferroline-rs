@@ -6,6 +6,9 @@ mod auto_fetch;
 mod auto_fetch_ui_tests;
 pub mod avatars;
 mod band;
+mod bisect;
+#[cfg(all(test, windows))]
+mod bisect_ui_tests;
 mod blame_view;
 pub mod commit_list;
 pub mod conflict_view;
@@ -123,6 +126,9 @@ icon_assets!(
         ChevronsLeftRight,
         Image,
         FileText,
+        Bug,
+        CirclePlay,
+        SkipForward,
     ]
 );
 

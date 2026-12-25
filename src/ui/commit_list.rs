@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -209,6 +210,7 @@ impl RepoView {
             .flex()
             .flex_col()
             .size_full()
+            .children(self.render_bisect_band(cx))
             .children(band)
             .child(header)
             .child(body)
@@ -247,8 +249,19 @@ impl RepoView {
         let is_match = matches!(kind, DisplayRow::Commit(i) if self.hits.contains(i));
         // 印を付ける言葉。当たりでない行には付けない
         let query = if is_match { marks.query.as_str() } else { "" };
-        // 当たりがあるときは、ほかの行の文字を薄くする
-        let fade = if is_match { 1.0 } else { marks.dim };
+        // 当たりがあるときは、ほかの行の文字を薄くする。不具合探しでは、もう疑っていない行も
+        let bisect = match (&self.bisect, kind) {
+            (Some(b), DisplayRow::Commit(i)) => {
+                let hash = self.commits[i].hash.as_str();
+                (b.clears(hash), b.mark(hash))
+            }
+            _ => (false, None),
+        };
+        let fade = match bisect.0 {
+            _ if is_match => 1.0,
+            true => marks.dim.min(DIMMED),
+            false => marks.dim,
+        };
         // 帯は選んだ行だけはっきり色を付け、ほかは一覧が色に染まらないよう薄くする
         let band_alpha = if selected || compared {
             0.28
@@ -353,6 +366,17 @@ impl RepoView {
             } else {
                 transparent_black()
             })
+            .children(bisect.1.map(|(icon, tone, tip)| {
+                div()
+                    .id(("bisect-mark", ix))
+                    .flex_shrink_0()
+                    .pl_2()
+                    .opacity(fade.max(0.6))
+                    .child(Icon::new(icon).small().text_color(hex(tone)))
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx)
+                    })
+            }))
             .child(
                 div()
                     .flex_1()
@@ -895,9 +919,11 @@ struct Marks {
     dim: f32,
 }
 
+/// 薄くした行の、文字の濃さ。
+const DIMMED: f32 = 0.42;
+
 /// 当たりでない行の文字の濃さと、まだ変わっている途中か。
 fn dim_amount(since: Option<Instant>, still: bool) -> (f32, bool) {
-    const DIMMED: f32 = 0.42;
     const FADE: f32 = 0.16;
     let Some(since) = since else {
         return (1.0, false);

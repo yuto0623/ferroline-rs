@@ -320,12 +320,20 @@ impl Repo {
             new,
             "--",
         ])?;
+        self.untracked_at(added.split('\0').filter(|p| !p.is_empty()))
+    }
+
+    /// `paths` にファイルを書き出すと上書きされる、追跡していないファイル。
+    pub(super) fn untracked_at<'a>(
+        &self,
+        paths: impl Iterator<Item = &'a str>,
+    ) -> GitResult<Vec<String>> {
         let mut blockers = BTreeSet::new();
         // 途中のフォルダは 1 度だけ調べる。true なら本物のフォルダなので、その中を見る
         let mut parents: HashMap<&str, bool> = HashMap::new();
         // 追跡中のファイルの一覧は、同じ名前のものが手元にあるときだけ読む
         let mut tracked: Option<Tracked> = None;
-        'files: for path in added.split('\0').filter(|p| !p.is_empty()) {
+        'files: for path in paths {
             for (i, _) in path.match_indices('/') {
                 let parent = &path[..i];
                 let is_dir = match parents.get(parent) {

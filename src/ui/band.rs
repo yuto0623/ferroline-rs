@@ -10,7 +10,7 @@ use gpui_kit::*;
 use crate::filter::{BranchFilter, Rule};
 use crate::text;
 use crate::ui::repo_view::RepoView;
-use crate::ui::theme::{Palette, hex};
+use crate::ui::theme::{Palette, Tone, hex};
 
 /// 帯の土台。`body` は入りきらなければ後ろを省き、`actions` は右端にいつも見せる。
 pub fn band(icon: IconName, body: impl IntoElement, actions: impl IntoElement) -> Div {
@@ -82,7 +82,17 @@ impl RepoView {
 
 /// 部品の多い帯。狭いときは文を折り返し、部品を次の段に送って、どちらも省かない。
 fn wrapping_band(icon: IconName, body: impl IntoElement, actions: impl IntoElement) -> Div {
-    let icon = Icon::new(icon).small().text_color(hex(Palette::ACCENT));
+    toned_band(icon, Palette::ACCENT, body, actions)
+}
+
+/// 印の色を選べる、`wrapping_band`。
+pub(super) fn toned_band(
+    icon: IconName,
+    tone: Tone,
+    body: impl IntoElement,
+    actions: impl IntoElement,
+) -> Div {
+    let icon = Icon::new(icon).small().text_color(hex(tone));
     div()
         .flex()
         .flex_wrap()

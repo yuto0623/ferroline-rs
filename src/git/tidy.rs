@@ -343,6 +343,12 @@ impl Repo {
             })
     }
 
+    /// 途中で止まっている整理があるか。
+    pub(super) fn tidy_unfinished(&self) -> GitResult<bool> {
+        let state = self.tidy_state()?;
+        Ok(state.is_some_and(|s| s.phase != Phase::Preparing))
+    }
+
     fn save_tidy(&self, s: &State) -> GitResult<()> {
         write_json(&self.tidy_file(), s)
     }
@@ -435,10 +441,7 @@ impl Repo {
 
     /// いつでも確かめること。今のブランチの完全な名前を返す。
     fn tidy_ready(&self) -> GitResult<Result<String, TidyRefusal>> {
-        if self
-            .tidy_state()?
-            .is_some_and(|s| s.phase != Phase::Preparing)
-        {
+        if self.tidy_unfinished()? {
             return Ok(Err(TidyRefusal::Unfinished));
         }
         if self.in_progress().is_some() {
@@ -447,7 +450,7 @@ impl Repo {
         if self.read_undo_log()?.interrupted().is_some() {
             return Ok(Err(TidyRefusal::Undoing));
         }
-        if self.git_dir().join("BISECT_LOG").exists() {
+        if self.is_bisecting() {
             return Ok(Err(TidyRefusal::Bisecting));
         }
         let Head::Branch(branch) = self.read_head()? else {
@@ -565,7 +568,7 @@ impl Repo {
     }
 
     /// コミットしていない、追跡中のファイルの変更（ステージ済みも）。
-    fn tracked_changes(&self) -> GitResult<Vec<String>> {
+    pub(super) fn tracked_changes(&self) -> GitResult<Vec<String>> {
         let _ = self.run_raw(["update-index", "-q", "--refresh"]);
         let out = self.run([
             "diff-index",
@@ -1357,7 +1360,7 @@ fn changed_part(items: &[(String, Step)], raws: &[Raw]) -> usize {
     n
 }
 
-fn names(out: &str) -> Vec<String> {
+pub(super) fn names(out: &str) -> Vec<String> {
     let files = out.split('\0').map(|p| p.trim_start_matches('\n'));
     files
         .filter(|p| !p.is_empty())

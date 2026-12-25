@@ -184,6 +184,24 @@ impl Kind {
         }
     }
 
+    /// 不具合探しの途中では受け付けない操作か。今いるコミットが動いて何を調べているのかが
+    /// 分からなくなるものと、終わって元のブランチに戻ると見失うものを止める。
+    fn stops_while_bisecting(&self) -> bool {
+        matches!(
+            self,
+            Kind::Commit { .. }
+                | Kind::Amend { .. }
+                | Kind::Merge { .. }
+                | Kind::Rebase { .. }
+                | Kind::Pull { .. }
+                | Kind::CherryPick { .. }
+                | Kind::Revert { .. }
+                | Kind::Reset { .. }
+                | Kind::Checkout { .. }
+                | Kind::Tidy { .. }
+        )
+    }
+
     /// タグを作る・消す操作か。ほかの操作の間に届いたタグ（自動フェッチなど）は記録しない。
     fn is_tag(&self) -> bool {
         matches!(self, Kind::CreateTag { .. } | Kind::DeleteTag { .. })
@@ -439,6 +457,9 @@ impl Repo {
 
     /// 操作して、元に戻せるように記録する。記録できなくても、操作の結果はそのまま返す。
     pub fn recorded<T>(&self, what: Kind, op: impl FnOnce(&Repo) -> GitResult<T>) -> GitResult<T> {
+        if what.stops_while_bisecting() {
+            self.refuse_while_bisecting()?;
+        }
         if what.lock().is_some() {
             let result = op(self);
             // スタッシュの適用は、コンフリクトで失敗しても変更が混ざっている
@@ -949,7 +970,7 @@ impl Repo {
 
     /// 今の状態が記録の「後」と同じで、戻しても何も失われないか。
     fn check_undo(&self, r: &Record) -> GitResult<Result<(), Refusal>> {
-        if self.in_progress().is_some() || self.git_dir().join("BISECT_START").exists() {
+        if self.in_progress().is_some() || self.is_bisecting() {
             return Ok(Err(Refusal::InProgress));
         }
         let mode = r.what.files();
