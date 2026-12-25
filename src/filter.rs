@@ -12,8 +12,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::git::lineage::Lineage;
+use crate::git::squash::Unmerged;
 use crate::git::{RefKind, RefLabel, Refs};
-use crate::related::{Entry, Family, Group, Origins, Picks, Why};
+use crate::related::{Active, Entry, Family, Group, HUB_DAYS, Left, Origins, Picks, Why};
 
 /// リポジトリごとの絞り込み。`state.json` にこの形のまま保存する。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +35,8 @@ pub struct BranchFilter {
     origins: Origins,
     #[serde(skip)]
     picked: Picked,
+    #[serde(skip)]
+    landed: Landed,
 }
 
 /// 残すブランチを自動で決める条件。
@@ -42,7 +45,21 @@ pub struct BranchFilter {
 pub enum Rule {
     /// `base` とつながりのあるブランチ。`children` は、そこから分かれたものも出すか
     Related { base: String, children: bool },
+    /// まだ取り込まれておらず、`days` 日以内に動いたブランチ。`mine` なら自分のコミットがあるものだけ
+    Active { days: u32, mine: bool },
 }
+
+/// まとめて（squash で）取り込まれたと分かっている先頭。裏で調べて渡される。
+#[derive(Debug, Clone, Default)]
+struct Landed(Arc<HashSet<String>>);
+
+/// リポジトリから調べ直せるので、絞り込みの違いには数えない。
+impl PartialEq for Landed {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for Landed {}
 
 /// 条件から求めた結果。
 #[derive(Debug, Clone, Default)]
@@ -56,7 +73,7 @@ struct Found {
     kept: HashSet<String>,
     /// ブランチの名前の数（手元とリモートの同じ名前は 1 本）
     total: usize,
-    rest: Vec<String>,
+    rest: Vec<(String, Left)>,
     /// main など、多くのブランチの元になるブランチ
     trunks: HashSet<String>,
 }
@@ -84,14 +101,17 @@ pub enum OriginFix {
 /// 条件で絞り込んだ結果の並び。
 pub struct View<'a> {
     pub shown: Vec<Entry>,
-    /// 隠しているブランチ。手で隠したものが先で、true が付く
-    pub hidden: Vec<(&'a str, bool)>,
+    /// 隠しているブランチと、その理由。手で隠したものが先
+    pub hidden: Vec<(&'a str, Left)>,
     pub narrowed: bool,
 }
 
 impl View<'_> {
     pub fn hidden_by_hand(&self) -> usize {
-        self.hidden.iter().filter(|(_, by_hand)| *by_hand).count()
+        self.hidden
+            .iter()
+            .filter(|(_, left)| *left == Left::ByHand)
+            .count()
     }
 }
 
@@ -124,6 +144,7 @@ impl BranchFilter {
     pub fn focus(&self) -> Option<&str> {
         match &self.rule {
             Some(Rule::Related { base, .. }) => Some(base),
+            Some(Rule::Active { .. }) => None,
             None => self.only(),
         }
     }
@@ -174,10 +195,11 @@ impl BranchFilter {
             group: Group::Added,
             depth: 0,
             why: Why::Fixed,
+            time: 0,
         }));
-        let left = (found.rest.iter()).filter(|n| !by_hand(n) && !self.added.contains(*n));
-        let hidden = (self.hidden.iter().map(|n| (n.as_str(), true)))
-            .chain(left.map(|n| (n.as_str(), false)))
+        let left = (found.rest.iter()).filter(|(n, _)| !by_hand(n) && !self.added.contains(n));
+        let hidden = (self.hidden.iter().map(|n| (n.as_str(), Left::ByHand)))
+            .chain(left.map(|(n, left)| (n.as_str(), *left)))
             .collect();
         Some(View {
             shown,
@@ -204,7 +226,7 @@ impl BranchFilter {
         self.hidden.remove(&base);
         let children = match self.rule {
             Some(Rule::Related { children, .. }) => children,
-            None => true,
+            _ => true,
         };
         self.set_rule(Rule::Related { base, children });
     }
@@ -214,6 +236,38 @@ impl BranchFilter {
         if let Some(Rule::Related { children, .. }) = &mut self.rule {
             *children = on;
         }
+    }
+
+    /// 今動いているブランチだけを表示する。
+    pub fn show_active(&mut self) {
+        if !matches!(self.rule, Some(Rule::Active { .. })) {
+            let days = HUB_DAYS as u32;
+            self.set_rule(Rule::Active { days, mine: false });
+        }
+    }
+
+    /// 今動いているとみなす日数と、自分の分だけにするかを変える。加えたブランチはそのまま残す。
+    pub fn set_active(&mut self, days: u32, mine: bool) {
+        if matches!(self.rule, Some(Rule::Active { .. })) {
+            self.rule = Some(Rule::Active { days, mine });
+        }
+    }
+
+    /// まとめて取り込まれたと分かっている先頭を渡す。増えていれば、次の読み込みで求め直す。
+    pub fn know_landed(&mut self, tips: Arc<HashSet<String>>) {
+        self.landed = Landed(tips);
+    }
+
+    /// まとめて取り込まれていないか、裏で確かめたいブランチ。
+    pub fn to_check(&self) -> &[Unmerged] {
+        self.found().map_or(&[], |f| &f.picks.to_check)
+    }
+
+    /// main など、多くのブランチの元になるブランチ。
+    pub fn trunks(&self) -> impl Iterator<Item = &str> {
+        self.found()
+            .into_iter()
+            .flat_map(|f| f.trunks.iter().map(String::as_str))
     }
 
     fn set_rule(&mut self, rule: Rule) {
@@ -288,18 +342,28 @@ impl BranchFilter {
     fn pick_key(&self, refs: &Refs, now: i64) -> u64 {
         let mut h = DefaultHasher::new();
         (&self.rule, &self.origins, &refs.head_branch, now / 3600).hash(&mut h);
+        // 分かったものは増えるだけなので、数で見分けられる
+        self.landed.0.len().hash(&mut h);
         for l in &refs.labels {
             (&l.full_name, &l.target).hash(&mut h);
         }
         h.finish()
     }
 
-    /// 条件に合うブランチを求める。
-    pub fn pick(&mut self, refs: &Refs, lineage: &Lineage, now: i64) {
+    /// 条件に合うブランチを求める。`me` は自分のメールアドレス（自分の分だけにするときに使う）。
+    pub fn pick(&mut self, refs: &Refs, lineage: &Lineage, me: &str, now: i64) {
         let Some(rule) = &self.rule else { return };
-        let family = Family::new(refs, lineage);
+        let family = Family::new(refs, lineage, &self.landed.0);
         let picks = match rule {
             Rule::Related { base, children } => family.related(base, *children, &self.origins, now),
+            Rule::Active { days, mine } => family.active(
+                &Active {
+                    days: *days,
+                    mine: mine.then_some(me),
+                    current: refs.head_branch.as_deref(),
+                },
+                now,
+            ),
         };
         let kept: HashSet<String> = picks.entries.iter().map(|e| e.name.clone()).collect();
         let names = all_names(refs);
@@ -308,7 +372,10 @@ impl BranchFilter {
             total: names.len(),
             rest: (names.into_iter())
                 .filter(|n| !kept.contains(*n))
-                .map(str::to_string)
+                .map(|n| {
+                    let left = picks.left.get(n).copied().unwrap_or(Left::Unrelated);
+                    (n.to_string(), left)
+                })
                 .collect(),
             trunks: lineage.trunks.iter().map(|t| t.name.clone()).collect(),
             picks,

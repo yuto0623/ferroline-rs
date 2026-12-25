@@ -34,6 +34,7 @@ pub struct OutsideCommit {
     pub parents: Vec<String>,
     /// コミットした日時（UNIX 時刻、秒）
     pub time: i64,
+    pub author_email: String,
 }
 
 impl RefLabel {
@@ -67,7 +68,12 @@ impl Repo {
                 if input.is_empty() {
                     return Ok(Vec::new());
                 }
-                let args = ["log", "--topo-order", "--format=%H%x1f%P%x1f%ct", "--stdin"];
+                let args = [
+                    "log",
+                    "--topo-order",
+                    "--format=%H%x1f%P%x1f%ct%x1f%ae",
+                    "--stdin",
+                ];
                 let out = self.run_with_input(args, Some(&(input + &exclude)))?;
                 Ok(parse_outside(&out))
             });
@@ -238,7 +244,8 @@ fn parse_outside(out: &str) -> Vec<OutsideCommit> {
                 .filter(|p| !p.is_empty())
                 .map(str::to_string)
                 .collect(),
-            time: f.next()?.trim().parse().unwrap_or(0),
+            time: f.next()?.parse().unwrap_or(0),
+            author_email: f.next()?.trim_end().to_string(),
         })
     };
     out.lines().filter_map(commit).collect()

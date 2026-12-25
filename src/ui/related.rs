@@ -25,6 +25,7 @@ impl RepoView {
         let active = filter.is_active();
         let title = match (filter.rule(), filter.only()) {
             (Some(Rule::Related { .. }), _) => text::VIEW_RELATED,
+            (Some(Rule::Active { .. }), _) => text::VIEW_ACTIVE,
             (None, Some(_)) => text::VIEW_ONLY,
             (None, None) if active => text::VIEW_SOME_HIDDEN,
             (None, None) => text::VIEW_ALL,
@@ -193,6 +194,15 @@ fn view_menu(menu: PopupMenu, view: &WeakEntity<RepoView>, cx: &App) -> PopupMen
                     this.show_related_branches(l, cx)
                 }
             },
+        ))
+        .item(choice(
+            view,
+            IconName::Clock,
+            text::VIEW_ACTIVE,
+            text::VIEW_ACTIVE_HINT.to_string(),
+            matches!(rule, Some(Rule::Active { .. })),
+            true,
+            |this, cx| this.show_active_branches(cx),
         ))
 }
 

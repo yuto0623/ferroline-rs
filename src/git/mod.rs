@@ -11,6 +11,7 @@ pub mod ops;
 pub mod parse;
 pub mod pull_all;
 pub mod remote;
+pub mod squash;
 pub mod watched;
 
 use std::ffi::{OsStr, OsString};

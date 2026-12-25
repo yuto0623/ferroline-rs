@@ -47,7 +47,7 @@ src/
   graph.rs        コミットグラフのレーン計算（仕様書 7 章）
   auto_fetch.rs   自動フェッチの予定・結果・順番待ち（UI に依存しない）
   filter.rs       表示するブランチの絞り込み（UI に依存しない）
-  related.rs      ブランチの関係の判定（つながりだけの表示）。読み取りは `git/lineage.rs`、画面は `ui/related.rs`
+  related.rs      ブランチの関係の判定（つながりだけの表示）。読み取りは `git/lineage.rs`、画面は `ui/related.rs`。今動いているものだけの表示もここで決める
   search.rs       検索と、「履歴の帯」の時期ごとの集計（UI に依存しない）
   settings.rs     settings.json / state.json。列の幅・表示もここ
   text.rs         画面の文言（日本語）と日付の整形
@@ -141,6 +141,7 @@ Start-Process $dst -WorkingDirectory (Split-Path $dst)
 
 | コミット | 内容 | 決めたこと・理由 |
 |---|---|---|
+| 2026-12-25 | 今動いているブランチだけの表示 | squash の見分け（`git/squash.rs`）は `git diff-tree` と `git patch-id` をつないで 1 回で済ませる。`git commit-tree` を使うよくあるやり方は、作業用のコミットがリポジトリに残るので使わない。結果は patch-id ごと覚え、次からは増えた分だけ調べる |
 | 2026-12-24 | つながりのあるブランチだけの表示 | 条件（`filter::Rule`）から残すブランチを決め、あとは手で隠す絞り込みと同じ起点の渡し方に載せた。結果は参照が変わったときだけ求め直す。履歴の全体ではなく、幹に入っていないコミットだけを読む。reflog は git を起動せずファイルから読む |
 | 2026-12-24 | クローンと新規作成 | 「＋」をメニューに変えた（利用者の承認ずみ。Ctrl+O は変えない）。**クローンのタブは `app.clones` にあり、`active` が `tabs.len()` 以上のときに見ている**。このとき `active_tab()` は None。フォルダは先に `create_dir` で作り、自分のものだと分かるものだけを消す。サブモジュールは 2 段目に分け、失敗しても本体を残す |
 | 2026-12-24 | 自動フェッチ | 裏の git には `GCM_INTERACTIVE=never`・空の `GIT_ASKPASS`・ssh の BatchMode を渡し、入力を求めさせない（`Repo::fetch_quietly`）。**リモートを使う操作を足すときは `after_auto_fetch` で包む**（同じ参照の取り合いで失敗しないように）。`--no-write-fetch-head` なので、変化がなければ画面の読み直しも起きない |

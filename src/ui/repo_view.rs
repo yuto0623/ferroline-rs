@@ -4,21 +4,24 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::*;
 
 use crate::auto_fetch::AutoFetch;
-use crate::filter::BranchFilter;
+use crate::filter::{BranchFilter, Rule};
 use crate::git::conflict::parse_conflicts;
 use crate::git::ops::{DiffTarget, InProgress, Order};
 use crate::git::pull_all::PullAllReport;
+use crate::git::squash::{PatchIds, Unmerged};
 use crate::git::{
     Commit, CommitDetail, ConflictFile, ConflictKind, FileChange, FileDiff, GitError, GitResult,
     Pick, RefKind, RefLabel, Refs, Repo, Status,
 };
 use crate::graph::{self, Graph};
+use crate::related::Left;
 use crate::search::{Hits, SearchIndex};
 use crate::settings::{CommitOrder, Settings};
 use crate::text;
@@ -172,8 +175,14 @@ pub struct RepoView {
     pub(super) filter: BranchFilter,
     /// ブランチの名前の数（手元とリモートの同じ名前は 1 本と数える）
     pub(super) branch_count: usize,
-    /// サイドバーで、隠しているブランチの並びを開いているか
-    pub(super) hidden_open: bool,
+    /// サイドバーで開いている、隠しているブランチの並び
+    pub(super) hidden_open: HashSet<Left>,
+    /// まとめて（squash で）取り込まれたと分かっているブランチの先頭
+    landed: Arc<HashSet<String>>,
+    /// 上を調べるのに使った値。調べている間はロックする
+    patch_ids: Arc<Mutex<PatchIds>>,
+    /// 最後に調べた相手。同じなら調べ直さない
+    squash_checked: Option<(Vec<String>, Vec<Unmerged>)>,
     /// 絞り込みを変えた直後か。選んでいたコミットが隠れたら、見えているものを選び直す
     filter_changed: bool,
     pub collapsed_dirs: HashSet<String>,
@@ -281,7 +290,10 @@ impl RepoView {
             collapsed_sections: HashSet::new(),
             filter: BranchFilter::default(),
             branch_count: 0,
-            hidden_open: false,
+            hidden_open: HashSet::new(),
+            landed: Arc::default(),
+            patch_ids: Arc::default(),
+            squash_checked: None,
             filter_changed: false,
             collapsed_dirs: HashSet::new(),
             file_lists: FileLists::default(),
@@ -377,7 +389,8 @@ impl RepoView {
             CommitOrder::Date => Order::Date,
         };
         let remotes = s.graph.show_remote_branches;
-        let filter = self.filter.clone();
+        let mut filter = self.filter.clone();
+        filter.know_landed(self.landed.clone());
         self.load_gen += 1;
         let generation = self.load_gen;
         self.loading = true;
@@ -525,6 +538,48 @@ impl RepoView {
         if let Some(hash) = self.pending_reveal.take() {
             self.reveal_commit(&hash, cx);
         }
+        self.check_squashed(cx);
+    }
+
+    /// 今動いているものとして残ったブランチが、まとめて（squash で）取り込まれていないかを裏で
+    /// 調べる。時間がかかるので読み込みとは分け、見つかったら読み直して隠す。
+    fn check_squashed(&mut self, cx: &mut Context<Self>) {
+        let branches = self.filter.to_check().to_vec();
+        if branches.is_empty() {
+            return;
+        }
+        let names: HashSet<&str> = self.filter.trunks().collect();
+        let labels = self.refs.labels.iter();
+        let on_trunk = labels.filter(|l| l.branch_key().is_some_and(|k| names.contains(k)));
+        let trunks: Vec<String> = on_trunk.map(|l| l.target.clone()).collect();
+        let wanted = (trunks, branches);
+        if self.squash_checked.as_ref() == Some(&wanted) {
+            return;
+        }
+        self.squash_checked = Some(wanted.clone());
+        let (repo, ids) = (self.repo.clone(), self.patch_ids.clone());
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut ids = ids.lock().unwrap_or_else(|e| e.into_inner());
+                    repo.squashed(&wanted.0, &wanted.1, &mut ids)
+                })
+                .await;
+            // 調べられなくても、動いた日で絞った結果はそのまま使える
+            let Ok(found) = found else { return };
+            this.update(cx, |this, cx| {
+                if found.is_subset(&this.landed) {
+                    return;
+                }
+                this.landed = Arc::new(this.landed.union(&found).cloned().collect());
+                if this.filter.rule().is_some() {
+                    this.reload(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 一覧の行とグラフを作り直す。
@@ -739,6 +794,19 @@ impl RepoView {
     pub fn show_related_branches(&mut self, label: &RefLabel, cx: &mut Context<Self>) {
         let mut filter = self.filter.clone();
         filter.show_related(label);
+        self.set_filter(filter, cx);
+    }
+
+    /// 今動いているブランチだけを表示する。
+    pub fn show_active_branches(&mut self, cx: &mut Context<Self>) {
+        let mut filter = self.filter.clone();
+        filter.show_active();
+        self.set_filter(filter, cx);
+    }
+
+    pub(super) fn set_active(&mut self, days: u32, mine: bool, cx: &mut Context<Self>) {
+        let mut filter = self.filter.clone();
+        filter.set_active(days, mine);
         self.set_filter(filter, cx);
     }
 
@@ -1379,7 +1447,13 @@ fn load_all(
                 filter.prune(refs);
                 let now = chrono::Utc::now().timestamp();
                 if filter.needs_pick(refs, now) {
-                    filter.pick(refs, &repo.lineage(refs)?, now);
+                    let me = match filter.rule() {
+                        Some(Rule::Active { mine: true, .. }) => repo.run(["config", "user.email"]),
+                        _ => Ok(String::new()),
+                    };
+                    // 設定していなければ、自分の分は 1 本もない
+                    let me = me.unwrap_or_default();
+                    filter.pick(refs, &repo.lineage(refs)?, me.trim(), now);
                 }
                 if filter.is_active() {
                     repo.log_tips(limit, order, &filter.tips(refs, remotes))

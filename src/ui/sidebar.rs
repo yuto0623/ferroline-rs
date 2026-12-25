@@ -9,10 +9,10 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::filter::View;
+use crate::filter::{Rule, View};
 use crate::git::parse::{ahead_behind, is_gone};
 use crate::git::{RefKind, RefLabel};
-use crate::related::{Group, Why};
+use crate::related::{Group, Left, Why};
 use crate::text;
 use crate::ui::commit_list::{DragPreview, DraggedBranch};
 use crate::ui::dialogs::icon_button;
@@ -36,7 +36,7 @@ enum Item {
         depth: usize,
     },
     /// 絞り込みで残ったブランチの区分の見出し
-    Group(&'static str),
+    Group(Group),
     /// 絞り込みの結果の中のブランチ
     Picked {
         label: usize,
@@ -44,15 +44,28 @@ enum Item {
         note: Note,
     },
     /// 隠しているブランチの数。押すと並びを開く
-    Hidden(usize),
+    Hidden(Hidden),
+    /// 隠しているブランチの数の見出し。下に理由ごとの `Hidden` が続く
+    HiddenTotal(usize),
     /// `refs.stashes` の添字
     Stash(usize),
+}
+
+/// 隠しているブランチの 1 つの並び。
+#[derive(Clone, Copy)]
+struct Hidden {
+    left: Left,
+    count: usize,
+    /// 上に `HiddenTotal` があるか
+    nested: bool,
 }
 
 /// 絞り込みの結果の行に添えるもの。
 #[derive(Clone, Copy, PartialEq)]
 enum Note {
     Why(Why),
+    /// 最後に動いた日時
+    Moved(i64),
     /// 条件に合わず隠れている
     LeftOut,
     ByHand,
@@ -145,36 +158,71 @@ impl RepoView {
                 continue;
             };
             if last.replace(e.group) != Some(e.group) {
-                items.push(Item::Group(match e.group {
-                    Group::Origin => text::GROUP_ORIGIN,
-                    Group::Base => text::GROUP_BASE,
-                    Group::Child => text::GROUP_CHILD,
-                    Group::Unsure => text::GROUP_UNSURE,
-                    Group::Added => text::GROUP_ADDED,
-                }));
+                items.push(Item::Group(e.group));
             }
             items.push(Item::Picked {
                 label,
                 depth: e.depth + 1,
-                note: Note::Why(e.why),
+                note: match e.group {
+                    Group::Active => Note::Moved(e.time),
+                    _ => Note::Why(e.why),
+                },
             });
         }
         if view.hidden.is_empty() {
             return;
         }
-        items.push(Item::Hidden(view.hidden.len()));
-        if self.hidden_open {
-            items.extend(view.hidden.iter().filter_map(|(name, by_hand)| {
-                Some(Item::Picked {
-                    label: *by_name.get(name)?,
-                    depth: 1,
-                    note: if *by_hand {
-                        Note::ByHand
-                    } else {
-                        Note::LeftOut
-                    },
-                })
+        // つながりは 1 つにまとめ、今動いているものは理由ごとに分ける
+        let nested = matches!(self.filter.rule(), Some(Rule::Active { .. }));
+        let lists: &[Left] = if nested {
+            items.push(Item::HiddenTotal(view.hidden.len()));
+            &[Left::ByHand, Left::Merged, Left::Quiet, Left::Others]
+        } else {
+            &[Left::Unrelated]
+        };
+        for &left in lists {
+            let here = (view.hidden.iter()).filter(|(_, why)| !nested || *why == left);
+            let count = here.clone().count();
+            if count == 0 {
+                continue;
+            }
+            items.push(Item::Hidden(Hidden {
+                left,
+                count,
+                nested,
             }));
+            if self.hidden_open.contains(&left) {
+                items.extend(here.filter_map(|(name, why)| {
+                    Some(Item::Picked {
+                        label: *by_name.get(name)?,
+                        depth: 1 + usize::from(nested),
+                        note: match why {
+                            Left::ByHand => Note::ByHand,
+                            _ => Note::LeftOut,
+                        },
+                    })
+                }));
+            }
+        }
+    }
+
+    /// 今動いているとみなす日数。
+    fn active_days(&self) -> u32 {
+        match self.filter.rule() {
+            Some(Rule::Active { days, .. }) => *days,
+            _ => 0,
+        }
+    }
+
+    fn group_title(&self, group: Group) -> SharedString {
+        match group {
+            Group::Origin => text::GROUP_ORIGIN.into(),
+            Group::Base => text::GROUP_BASE.into(),
+            Group::Child => text::GROUP_CHILD.into(),
+            Group::Unsure => text::GROUP_UNSURE.into(),
+            Group::Added => text::GROUP_ADDED.into(),
+            Group::Always => text::GROUP_ALWAYS.into(),
+            Group::Active => text::group_active(self.active_days()).into(),
         }
     }
 
@@ -277,7 +325,7 @@ impl RepoView {
                 self.ref_row(("ref", label), l, current, depth, Some(note), view, cx)
                     .into_any_element()
             }
-            Item::Group(title) => div()
+            Item::Group(group) => div()
                 .flex()
                 .items_end()
                 .w_full()
@@ -286,9 +334,29 @@ impl RepoView {
                 .pb(px(4.))
                 .text_xs()
                 .text_color(hex(Palette::TEXT_DIM))
-                .child(title)
+                .child(self.group_title(group))
                 .into_any_element(),
-            Item::Hidden(count) => self.hidden_row(count, cx).into_any_element(),
+            Item::HiddenTotal(count) => div()
+                .flex()
+                .items_center()
+                .w_full()
+                .h(px(ROW_H))
+                .pl(px(12.))
+                .pr(px(10.))
+                .border_t_1()
+                .border_color(shade(0.10))
+                .text_xs()
+                .text_color(hex(Palette::TEXT_DIM))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(text::HIDDEN_BRANCHES),
+                )
+                .child(text::branches_hidden(count))
+                .into_any_element(),
+            Item::Hidden(hidden) => self.hidden_row(hidden, cx).into_any_element(),
             Item::Stash(i) => {
                 let s = self.refs.stashes[i].clone();
                 let v = view.clone();
@@ -315,28 +383,35 @@ impl RepoView {
     }
 
     /// 隠しているブランチの数の行。
-    fn hidden_row(&self, count: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let icon = if self.hidden_open {
+    fn hidden_row(&self, hidden: Hidden, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let Hidden {
+            left,
+            count,
+            nested,
+        } = hidden;
+        let title: SharedString = match left {
+            Left::Unrelated => text::HIDDEN_BRANCHES.into(),
+            Left::ByHand => text::HIDDEN_BY_HAND.into(),
+            Left::Merged => text::LEFT_MERGED.into(),
+            Left::Quiet => text::left_quiet(self.active_days()).into(),
+            Left::Others => text::LEFT_OTHERS.into(),
+        };
+        let icon = if self.hidden_open.contains(&left) {
             IconName::ChevronDown
         } else {
             IconName::ChevronRight
         };
-        sidebar_row(("hidden-branches", 0), 1)
-            .border_t_1()
-            .border_color(shade(0.10))
+        sidebar_row(("hidden-branches", left as usize), 1)
+            .when(!nested, |d| d.border_t_1().border_color(shade(0.10)))
             .text_xs()
             .text_color(hex(Palette::TEXT_DIM))
             .child(Icon::new(icon).xsmall())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(text::HIDDEN_BRANCHES),
-            )
+            .child(div().flex_1().min_w_0().truncate().child(title))
             .child(text::branches_hidden(count))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.hidden_open = !this.hidden_open;
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.hidden_open.remove(&left) {
+                    this.hidden_open.insert(left);
+                }
                 cx.notify();
             }))
     }
@@ -478,6 +553,10 @@ impl RepoView {
         let eye = self.eye_button(id.1, l, hidden, note, cx);
         let unsure = (note == Some(Note::Why(Why::Unsure)))
             .then(|| self.unsure_mark(id.1, l.branch_key().unwrap_or_default(), cx));
+        let moved = match note {
+            Some(Note::Moved(time)) => Some(text::moved_on(time, text::now_unix())),
+            _ => None,
+        };
         let why = match note {
             Some(Note::Why(Why::Fixed)) => Some(text::WHY_FIXED),
             Some(Note::Why(Why::Record)) => Some(text::WHY_RECORD),
@@ -528,6 +607,15 @@ impl RepoView {
             )
             .children(eye)
             .children(unsure)
+            .when_some(moved, |d, moved| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(hex(Palette::TEXT_DIM))
+                        .child(moved),
+                )
+            })
             .when(note == Some(Note::ByHand), |d| {
                 d.child(div().flex_shrink_0().text_xs().child(text::HIDDEN_BY_HAND))
             })

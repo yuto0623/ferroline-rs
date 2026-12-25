@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::git::lineage::Lineage;
+use crate::git::squash::Unmerged;
 use crate::git::{RefKind, Refs};
 
 /// 幹のように多くの元になるブランチを選んだとき、最近動いたものだけに絞る日数。
@@ -36,6 +37,22 @@ pub enum Why {
     Unsure,
     /// 選んだブランチそのもの
     Itself,
+    /// 今動いているので残った（つながりは見ていない）
+    Active,
+}
+
+/// 隠した理由。画面にはこの順に並べる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Left {
+    ByHand,
+    /// 選んだブランチとつながりがない
+    Unrelated,
+    /// 取り込み済みか、変更がない
+    Merged,
+    /// しばらく動いていない
+    Quiet,
+    /// 自分のコミットがない
+    Others,
 }
 
 /// 残ったブランチの区分。画面にはこの順に並べる。
@@ -45,6 +62,9 @@ pub enum Group {
     Base,
     Child,
     Unsure,
+    /// 幹と今のブランチ。動いていなくても残す
+    Always,
+    Active,
     /// 自動では残らないが、使う人が加えた
     Added,
 }
@@ -56,6 +76,8 @@ pub struct Entry {
     /// 分かれた先の、さらに先（0 から）
     pub depth: usize,
     pub why: Why,
+    /// 最後に動いた日時（UNIX 時刻、秒）。分からなければ 0
+    pub time: i64,
 }
 
 /// 判定の結果。
@@ -64,6 +86,19 @@ pub struct Picks {
     pub entries: Vec<Entry>,
     /// 分かれたものが多いので、最近動いたものだけに絞ったか
     pub narrowed: bool,
+    /// 隠した理由。ないものは `Left::Unrelated`
+    pub left: HashMap<String, Left>,
+    /// まとめて（squash で）取り込まれていないか、確かめたいブランチ
+    pub to_check: Vec<Unmerged>,
+}
+
+/// 今動いているブランチの条件。
+pub struct Active<'a> {
+    pub days: u32,
+    /// このメールアドレスのコミットがあるものだけにする
+    pub mine: Option<&'a str>,
+    /// 今いるブランチ
+    pub current: Option<&'a str>,
 }
 
 /// 直した分かれ元。値が None なら「どの作業ブランチとも関係ない」。
@@ -85,8 +120,12 @@ struct Branch<'a> {
 /// リポジトリ全体のブランチの関係。
 pub struct Family<'a> {
     lineage: &'a Lineage,
+    /// まとめて取り込まれたと分かっている先頭
+    landed: &'a HashSet<String>,
     branches: Vec<Branch<'a>>,
     by_name: HashMap<&'a str, usize>,
+    /// コミットのハッシュ → 番号
+    index: HashMap<&'a str, Ix>,
     /// 第 1 親。幹の中か、履歴の始まりなら None
     parent: Vec<Option<Ix>>,
     /// このコミットを先頭とするブランチ
@@ -100,7 +139,7 @@ pub struct Family<'a> {
 }
 
 impl<'a> Family<'a> {
-    pub fn new(refs: &'a Refs, lineage: &'a Lineage) -> Family<'a> {
+    pub fn new(refs: &'a Refs, lineage: &'a Lineage, landed: &'a HashSet<String>) -> Family<'a> {
         let commits = &lineage.commits;
         let index: HashMap<&str, Ix> = (commits.iter().enumerate())
             .map(|(i, c)| (c.hash.as_str(), i))
@@ -170,8 +209,10 @@ impl<'a> Family<'a> {
         }
         Family {
             lineage,
+            landed,
             branches,
             by_name,
+            index,
             parent,
             tips_at,
             tip_below,
@@ -317,9 +358,12 @@ impl<'a> Family<'a> {
         below.values_mut().for_each(|v| v.sort_by_key(|(n, _)| *n));
         let direct = below.get(base).map_or(0, Vec::len);
         let hub = children && (self.is_trunk(base) || direct > HUB_CHILDREN);
-        let live = |name: &str| {
+        let mut to_check = Vec::new();
+        let mut live = |name: &str| {
             let b = &self.branches[self.by_name[name]];
-            b.tip.is_some() && now - b.time <= HUB_DAYS * DAY
+            let live = !self.merged(b) && now - b.time <= HUB_DAYS * DAY;
+            to_check.extend(live.then(|| self.unmerged(b)).flatten());
+            live
         };
         let mut narrowed = false;
         // (ブランチ, 深さ, 並べるか)。並べないものも、その先に動いているものがあれば辿る
@@ -350,10 +394,106 @@ impl<'a> Family<'a> {
             group,
             depth,
             why,
+            time: self.by_name.get(name).map_or(0, |n| self.branches[*n].time),
         };
         Picks {
             entries: entries.into_iter().map(entry).collect(),
             narrowed,
+            left: HashMap::new(),
+            to_check,
         }
+    }
+
+    /// 取り込み済みか、変更がないか。
+    fn merged(&self, b: &Branch) -> bool {
+        b.tip
+            .is_none_or(|t| self.landed.contains(&self.lineage.commits[t].hash))
+    }
+
+    /// まとめて取り込まれていないかを調べるための、ブランチの範囲。
+    fn unmerged(&self, b: &Branch) -> Option<Unmerged> {
+        let commits = &self.lineage.commits;
+        let tip = &commits[b.tip?];
+        let mut bases = Vec::new();
+        let (mut seen, mut stack) = (HashSet::from([b.tip?]), vec![b.tip?]);
+        while let Some(c) = stack.pop() {
+            for p in &commits[c].parents {
+                match self.index.get(p.as_str()) {
+                    Some(&p) if seen.insert(p) => stack.push(p),
+                    Some(_) => {}
+                    None if bases.contains(p) => {}
+                    None => bases.push(p.clone()),
+                }
+            }
+        }
+        Some(Unmerged {
+            tip: tip.hash.clone(),
+            time: tip.time,
+            bases,
+        })
+    }
+
+    /// ブランチだけの部分（元のブランチの先頭か、幹に入る所まで）に、`email` のコミットがあるか。
+    fn written_by(&self, n: usize, email: &str) -> bool {
+        let stop = self.branch_below(n).map(|(c, _)| c);
+        let mut at = self.branches[n].tip;
+        while let Some(c) = at.filter(|c| Some(*c) != stop) {
+            if self.lineage.commits[c]
+                .author_email
+                .eq_ignore_ascii_case(email)
+            {
+                return true;
+            }
+            at = self.parent[c];
+        }
+        false
+    }
+
+    /// まだ取り込まれておらず、最近動いたブランチ。新しく動いた順に並べる。
+    pub fn active(&self, by: &Active, now: i64) -> Picks {
+        let mut picks = Picks::default();
+        for (n, b) in self.branches.iter().enumerate() {
+            let left = if self.merged(b) {
+                Some(Left::Merged)
+            } else if now - b.time > i64::from(by.days) * DAY {
+                Some(Left::Quiet)
+            } else if by.mine.is_some_and(|me| !self.written_by(n, me)) {
+                Some(Left::Others)
+            } else {
+                None
+            };
+            let trunk = self.is_trunk(b.name);
+            let always = trunk || by.current == Some(b.name);
+            let group = match left {
+                _ if trunk => Group::Always,
+                None => Group::Active,
+                Some(_) if always => Group::Always,
+                Some(left) => {
+                    picks.left.insert(b.name.to_string(), left);
+                    continue;
+                }
+            };
+            if group == Group::Active && !always {
+                picks.to_check.extend(self.unmerged(b));
+            }
+            picks.entries.push(Entry {
+                name: b.name.to_string(),
+                group,
+                depth: 0,
+                why: Why::Active,
+                time: b.time,
+            });
+        }
+        let order = |e: &Entry| {
+            let trunk = self.lineage.trunks.iter().position(|t| t.name == e.name);
+            match e.group {
+                Group::Always => (e.group, trunk.unwrap_or(usize::MAX), 0),
+                _ => (e.group, 0, -e.time),
+            }
+        };
+        picks
+            .entries
+            .sort_by(|a, b| order(a).cmp(&order(b)).then_with(|| a.name.cmp(&b.name)));
+        picks
     }
 }

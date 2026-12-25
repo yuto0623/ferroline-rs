@@ -173,7 +173,7 @@ pub(super) async fn related_view_is_remembered(cx: &AsyncApp) -> Result<()> {
     ensure!(shown(&mut ui) == ["main", "予約"], "{:?}", shown(&mut ui));
     // 隠しているブランチの並びを開いても描ける
     ui.tab(|t, cx| {
-        t.hidden_open = true;
+        t.hidden_open.insert(crate::related::Left::Unrelated);
         cx.notify();
     });
     ui.draw();
@@ -189,6 +189,47 @@ pub(super) async fn detached_head_keeps_the_view(cx: &AsyncApp) -> Result<()> {
     ensure!(ui.tab(|t, _| t.current_label().is_none()));
     ensure!(shown(&mut ui) == ["main", "予約", "予約-色"]);
     // 切り離した HEAD のコミットは、絞り込んでも見失わない
+    ensure!(has(&mut ui, "地図の作業"));
+    Ok(())
+}
+
+pub(super) async fn active_branches_only(cx: &AsyncApp) -> Result<()> {
+    let dir = family();
+    let p = dir.path();
+    // 「地図」を squash で取り込む
+    git(p, &["switch", "-q", "地図"]);
+    std::fs::write(p.join("地図.txt"), "x")?;
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "地図のファイル"]);
+    git(p, &["switch", "-q", "main"]);
+    git(p, &["merge", "-q", "--squash", "地図"]);
+    git(p, &["commit", "-q", "-m", "地図をまとめて取り込む"]);
+    git(p, &["switch", "-q", "予約"]);
+    let mut ui = Ui::open(cx, &[&dir], 1000).await?;
+    change(&mut ui, |t, cx| t.show_active_branches(cx)).await?;
+    // 取り込み済みと分かるのは少しあと。それまでも画面は使える
+    for _ in 0..200 {
+        ui.sleep(50).await;
+        if ui.tab(|t, _| !t.loading && t.filter.hides_name("地図")) {
+            break;
+        }
+    }
+    ensure!(
+        shown(&mut ui).len() == 3 && !shown(&mut ui).contains(&"地図".into()),
+        "{:?}",
+        shown(&mut ui)
+    );
+    ensure!(!has(&mut ui, "地図の作業") && has(&mut ui, "地図をまとめて取り込む"));
+
+    // 自分の分だけ。だれのものでもないメールアドレスなら、main と今のブランチだけが残る
+    git(p, &["config", "user.email", "nobody@example.com"]);
+    change(&mut ui, |t, cx| t.set_active(14, true, cx)).await?;
+    ensure!(shown(&mut ui) == ["main", "予約"], "{:?}", shown(&mut ui));
+    for left in [crate::related::Left::Merged, crate::related::Left::Others] {
+        ui.tab(|t, _| t.hidden_open.insert(left));
+    }
+    ui.draw();
+    change(&mut ui, |t, cx| t.show_all_branches(cx)).await?;
     ensure!(has(&mut ui, "地図の作業"));
     Ok(())
 }

@@ -653,6 +653,7 @@ fn views_in_a_real_window() {
                 related_view_works_with_the_rest,
                 related_view_is_remembered,
                 detached_head_keeps_the_view,
+                active_branches_only,
                 auto_fetch_marks_other_tabs,
                 auto_fetch_waits_for_other_work,
                 cloning_runs_in_its_own_tab,

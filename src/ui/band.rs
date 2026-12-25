@@ -1,9 +1,9 @@
 //! コミット一覧の上に出す帯。いまの一覧がふだんと違う見え方をしていることと、戻し方を伝える。
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::component::{Icon, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -35,6 +35,49 @@ pub fn band(icon: IconName, body: impl IntoElement, actions: impl IntoElement) -
         )
         .child(div().flex_1().min_w_0().truncate().child(body))
         .child(div().flex_shrink_0().child(actions))
+}
+
+impl RepoView {
+    /// 日数と「自分の分だけ」の切り替え。
+    fn active_controls(&self, row: Div, days: u32, mine: bool, cx: &mut Context<Self>) -> Div {
+        const DAYS: [u32; 3] = [14, 30, 90];
+        let choices = DAYS.map(|d| {
+            Button::new(("active-days", d as usize))
+                .label(text::within_days(d))
+                .xsmall()
+                .ghost()
+                .selected(d == days)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_active(d, mine, cx)))
+        });
+        row.child(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(2.))
+                .p(px(2.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(hex(Palette::BORDER))
+                .child(
+                    div()
+                        .px(px(6.))
+                        .text_xs()
+                        .text_color(hex(Palette::TEXT_DIM))
+                        .child(text::ACTIVE_DAYS),
+                )
+                .children(choices),
+        )
+        .child(
+            Checkbox::new("active-mine")
+                .label(text::ACTIVE_MINE)
+                .checked(mine)
+                .small()
+                .on_click(
+                    cx.listener(move |this, on: &bool, _, cx| this.set_active(days, *on, cx)),
+                ),
+        )
+    }
 }
 
 /// 部品の多い帯。狭いときは文を折り返し、部品を次の段に送って、どちらも省かない。
@@ -88,12 +131,22 @@ fn filter_text(filter: &BranchFilter, current: Option<&str>) -> (String, usize) 
 
 /// 条件で絞り込んでいるときに帯に出す文と、太字にする範囲。
 fn rule_text(filter: &BranchFilter, current: Option<&str>) -> Option<(String, usize)> {
-    let Rule::Related { base, .. } = filter.rule()?;
-    let bold = base.len();
-    let Some(view) = filter.view() else {
-        return Some((text::finding_related(base), bold));
+    let rule = filter.rule()?;
+    let bold = match rule {
+        Rule::Related { base, .. } => base.len(),
+        Rule::Active { .. } => 0,
     };
-    let mut s = text::related_to(base, view.shown.len());
+    let Some(view) = filter.view() else {
+        let s = match rule {
+            Rule::Related { base, .. } => text::finding_related(base),
+            Rule::Active { .. } => text::FINDING_ACTIVE.to_string(),
+        };
+        return Some((s, bold));
+    };
+    let mut s = match rule {
+        Rule::Related { base, .. } => text::related_to(base, view.shown.len()),
+        Rule::Active { .. } => text::active_only(view.shown.len()),
+    };
     s += &text::hiding_count(view.hidden.len(), view.hidden_by_hand());
     if view.narrowed {
         s += text::NARROWED;
@@ -122,7 +175,7 @@ impl RepoView {
         let body = div()
             .id("filter-text")
             .when(!wraps, |d| d.truncate())
-            .child(StyledText::new(s).with_highlights([(0..bold, strong)]))
+            .child(StyledText::new(s).with_highlights((bold > 0).then_some((0..bold, strong))))
             .tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
             });
@@ -144,7 +197,10 @@ impl RepoView {
     /// 条件を変える部品。帯の右に置く。
     fn rule_controls(&self, rule: &Rule, cx: &mut Context<Self>) -> Div {
         let row = div().flex().flex_wrap().items_center().gap(px(10.));
-        let Rule::Related { base, children } = rule;
+        let (base, children) = match rule {
+            Rule::Related { base, children } => (base, children),
+            Rule::Active { days, mine } => return self.active_controls(row, *days, *mine, cx),
+        };
         // 見ているブランチと今いるブランチが違うときだけ出す
         let current = self.current_label().filter(|l| l.name != *base).cloned();
         row.child(

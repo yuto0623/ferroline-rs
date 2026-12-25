@@ -614,7 +614,39 @@ pub fn shown_of(shown: usize, total: usize) -> String {
     if shown == total {
         format!("{total} 本")
     } else {
-        format!("{shown} / {total} 本")
+        format!("{shown}/{total}")
+    }
+}
+pub const VIEW_ACTIVE: &str = "今動いているものだけ";
+pub const VIEW_ACTIVE_HINT: &str = "取り込み済みと、しばらく動いていないものを隠す";
+pub const FINDING_ACTIVE: &str = "今動いているブランチを調べています…";
+pub fn active_only(shown: usize) -> String {
+    format!("今動いている {shown} 本だけを表示")
+}
+pub const ACTIVE_DAYS: &str = "動いた日";
+pub fn within_days(days: u32) -> String {
+    format!("{days} 日")
+}
+pub const ACTIVE_MINE: &str = "自分の分だけ";
+pub const GROUP_ALWAYS: &str = "いつも残す";
+pub fn group_active(days: u32) -> String {
+    format!("{days} 日以内に動いた")
+}
+pub const LEFT_MERGED: &str = "取り込み済みか変更なし";
+pub fn left_quiet(days: u32) -> String {
+    format!("{days} 日以上動きなし")
+}
+pub const LEFT_OTHERS: &str = "自分のコミットがない";
+/// ブランチが最後に動いた日。`now` とともに UNIX 時刻（秒）。日付の変わり目で数える。
+pub fn moved_on(unix: i64, now: i64) -> String {
+    let date = |t| Local.timestamp_opt(t, 0).single().map(|t| t.date_naive());
+    let (Some(then), Some(today)) = (date(unix), date(now)) else {
+        return String::new();
+    };
+    match (today - then).num_days() {
+        ..=0 => "今日".to_string(),
+        1 => "昨日".to_string(),
+        days => format!("{days} 日前"),
     }
 }
 pub const SHOW_RELATED: &str = "つながりのあるブランチだけを表示";

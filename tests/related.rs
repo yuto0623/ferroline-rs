@@ -3,11 +3,13 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 
 use ferroline::filter::{BranchFilter, OriginFix};
 use ferroline::git::ops::Order;
+use ferroline::git::squash::PatchIds;
 use ferroline::git::{RefLabel, Refs, Repo};
-use ferroline::related::{Group, Why};
+use ferroline::related::{Group, Left, Why};
 
 struct Lab {
     root: tempfile::TempDir,
@@ -93,7 +95,12 @@ fn find(repo: &Repo, refs: Refs, mut filter: BranchFilter) -> Found {
     let now = chrono::Utc::now().timestamp();
     filter.prune(&refs);
     assert!(filter.needs_pick(&refs, now));
-    filter.pick(&refs, &repo.lineage(&refs).unwrap(), now);
+    filter.pick(
+        &refs,
+        &repo.lineage(&refs).unwrap(),
+        "t@example.invalid",
+        now,
+    );
     assert!(!filter.needs_pick(&refs, now));
     Found {
         repo: repo.clone(),
@@ -416,7 +423,10 @@ fn hiding_by_hand_goes_on_top_of_the_rule() {
     filter.toggle(&l("a-ui"), &refs);
     filter.toggle(&l("x"), &refs);
     let view = filter.view().unwrap();
-    assert_eq!(view.hidden, [("a-ui", true), ("y", false)]);
+    assert_eq!(
+        view.hidden,
+        [("a-ui", Left::ByHand), ("y", Left::Unrelated)]
+    );
     assert_eq!(view.hidden_by_hand(), 1);
     assert_eq!(
         view.shown.last().map(|e| (e.name.as_str(), e.group)),
@@ -445,4 +455,157 @@ fn hiding_by_hand_goes_on_top_of_the_rule() {
     assert_eq!(serde_json::from_str::<BranchFilter>(&saved).unwrap(), f);
     f.rename("a-ui", "a-view");
     assert_eq!(f.focus(), Some("a-view"));
+}
+
+/// 今動いているものだけにした結果。squash の見分けまで済ませる。
+fn active(lab: &Lab, days: u32, mine: bool, squash: bool) -> Found {
+    let (repo, refs) = lab.repo(Log::Lost);
+    let mut f = BranchFilter::default();
+    f.show_active();
+    f.set_active(days, mine);
+    let mut found = find(&repo, refs, f);
+    if squash {
+        let trunks: Vec<String> = (found.refs.labels.iter())
+            .filter(|l| found.filter.trunks().any(|t| Some(t) == l.branch_key()))
+            .map(|l| l.target.clone())
+            .collect();
+        let mut ids = PatchIds::default();
+        let landed = repo
+            .squashed(&trunks, found.filter.to_check(), &mut ids)
+            .unwrap();
+        // 覚えたものを使っても同じ結果になる
+        assert_eq!(
+            repo.squashed(&trunks, found.filter.to_check(), &mut ids)
+                .unwrap(),
+            landed
+        );
+        if !landed.is_empty() {
+            found.filter.know_landed(Arc::new(landed));
+            found = find(&repo, found.refs, found.filter);
+        }
+    }
+    found
+}
+
+impl Found {
+    fn left(&self, left: Left) -> Vec<String> {
+        let hidden = self.filter.view().unwrap().hidden;
+        let of = hidden.into_iter().filter(|(_, l)| *l == left);
+        of.map(|(n, _)| n.to_string()).collect()
+    }
+}
+
+impl Lab {
+    /// `days` 日前の日付で、`file` に 1 行足してコミットする。
+    fn write(&self, days: i64, file: &str, line: &str, email: &str) {
+        let path = self.dir().join(file);
+        let mut text = fs::read_to_string(&path).unwrap_or_default();
+        text += &format!("{line}\n");
+        fs::write(path, text).unwrap();
+        self.git(&["add", "."]);
+        self.commit_at(days, email);
+    }
+    fn commit_at(&self, days: i64, email: &str) {
+        let when = format!("{} +0900", chrono::Utc::now().timestamp() - days * 86_400);
+        let out = Command::new("git")
+            .current_dir(self.dir())
+            .args(["commit", "-q", "-m", "c"])
+            .envs([("GIT_AUTHOR_DATE", &when), ("GIT_COMMITTER_DATE", &when)])
+            .env("GIT_AUTHOR_EMAIL", email)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    fn start(&self, name: &str, from: &str) {
+        self.git(&["switch", "-q", "-c", name, from]);
+    }
+}
+
+const ME: &str = "T@example.invalid";
+const YOU: &str = "you@example.invalid";
+
+#[test]
+fn only_branches_that_moved_lately() {
+    let lab = Lab::new("main");
+    for (name, days, who) in [("new", 1, ME), ("month", 20, YOU), ("old", 45, ME)] {
+        lab.start(name, "main");
+        lab.write(days, name, "x", who);
+    }
+    lab.start("same", "main");
+    lab.start("merged", "main");
+    lab.write(2, "merged", "x", ME);
+    lab.git(&["switch", "-q", "main"]);
+    lab.git(&["merge", "-q", "--no-ff", "-m", "m", "merged"]);
+
+    let f = active(&lab, 30, false, true);
+    assert_eq!(f.group(Group::Always), ["main"]);
+    assert_eq!(f.group(Group::Active), ["new", "month"], "新しい順");
+    assert_eq!(f.left(Left::Merged), ["merged", "same"]);
+    assert_eq!(f.left(Left::Quiet), ["old"]);
+    assert_eq!(f.filter.counts(), Some((3, 6)));
+    assert_eq!(active(&lab, 14, false, false).group(Group::Active), ["new"]);
+    assert_eq!(
+        active(&lab, 90, false, false).group(Group::Active),
+        ["new", "month", "old"]
+    );
+    // メールアドレスの大文字と小文字は区別しない
+    let mine = active(&lab, 90, true, false);
+    assert_eq!(mine.group(Group::Active), ["new", "old"]);
+    assert_eq!(mine.left(Left::Others), ["month"]);
+
+    // 今のブランチは、古くても残す
+    lab.git(&["switch", "-q", "old"]);
+    assert_eq!(
+        active(&lab, 30, false, true).group(Group::Always),
+        ["main", "old"]
+    );
+}
+
+#[test]
+fn squashed_branches_count_as_merged() {
+    let lab = Lab::new("main");
+    lab.write(9, "base", "0", ME);
+    // 2 件をまとめて取り込む。途中で main も取り込んでいる
+    lab.start("plain", "main");
+    lab.write(5, "a", "1", ME);
+    lab.write(5, "a", "2", ME);
+    lab.start("took-main", "main");
+    lab.write(5, "b", "1", ME);
+    lab.start("not-yet", "main");
+    lab.write(5, "c", "1", ME);
+    // 画像だけのブランチ。main には別の画像が入る
+    lab.start("image", "main");
+    fs::write(lab.dir().join("x.png"), b"a\0b").unwrap();
+    lab.git(&["add", "."]);
+    lab.commit_at(5, ME);
+    lab.git(&["switch", "-q", "main"]);
+    lab.write(4, "base", "1", ME);
+    lab.git(&["switch", "-q", "took-main"]);
+    lab.git(&["merge", "-q", "-m", "m", "main"]);
+    lab.write(0, "b", "2", ME);
+    lab.git(&["switch", "-q", "main"]);
+    for name in ["plain", "took-main"] {
+        lab.git(&["merge", "-q", "--squash", name]);
+        lab.commit_at(0, ME);
+    }
+    fs::write(lab.dir().join("x.png"), b"c\0d").unwrap();
+    lab.git(&["add", "."]);
+    lab.commit_at(0, ME);
+
+    let before = lab.objects();
+    assert_eq!(active(&lab, 30, false, false).group(Group::Active).len(), 4);
+    let f = active(&lab, 30, false, true);
+    assert_eq!(f.group(Group::Active), ["image", "not-yet"]);
+    assert_eq!(f.left(Left::Merged), ["plain", "took-main"]);
+    assert_eq!(lab.objects(), before, "調べただけで何か書いた");
+}
+
+impl Lab {
+    fn objects(&self) -> String {
+        let out = Command::new("git")
+            .current_dir(self.dir())
+            .args(["count-objects", "-v"])
+            .output();
+        String::from_utf8(out.unwrap().stdout).unwrap()
+    }
 }
