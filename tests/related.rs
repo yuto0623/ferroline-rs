@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ferroline::filter::{BranchFilter, OriginFix};
 use ferroline::git::ops::Order;
@@ -47,9 +48,13 @@ impl Lab {
             .unwrap();
         assert!(out.status.success(), "git {args:?}: {out:?}");
     }
+    /// 件名を毎回変える。同じ親・同じ件名のコミットを同じ 1 秒の間に作ると、別のブランチの
+    /// ものまで同じハッシュ（同じコミット）になり、分かれていないことになってしまう。
     fn commits(&self, n: usize) {
+        static MADE: AtomicUsize = AtomicUsize::new(0);
         for _ in 0..n {
-            self.git(&["commit", "-q", "--allow-empty", "-m", "c"]);
+            let subject = format!("c{}", MADE.fetch_add(1, Ordering::Relaxed));
+            self.git(&["commit", "-q", "--allow-empty", "-m", &subject]);
         }
     }
     /// `from` から `name` を作り、`n` 件コミットする。
