@@ -57,6 +57,7 @@ pub fn run_watched<S: AsRef<OsStr>>(dir: &Path, args: &[S], watch: Watch<'_>) ->
         .stderr(Stdio::piped());
     own_group(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| error(e.to_string()))?;
+    let group = Group::of(&child);
 
     let (tx, rx) = channel::<Vec<u8>>();
     if let Some(mut err) = child.stderr.take() {
@@ -106,7 +107,7 @@ pub fn run_watched<S: AsRef<OsStr>>(dir: &Path, args: &[S], watch: Watch<'_>) ->
             }
             continue;
         };
-        stop(&mut child);
+        group.stop(&mut child);
         return Ok(ended);
     };
     lines.finish(&mut take);
@@ -165,36 +166,62 @@ pub fn progress(line: &str) -> Option<(&str, u8)> {
     Some((stage, percent))
 }
 
-/// git と、git が起動したもの（通信や展開をするもの）をすべて止める。
+/// git と、git が起動したもの（通信や展開をするもの）のまとまり。
 /// 親だけを止めると、残ったものがファイルをつかんだまま書き続ける。
 #[cfg(windows)]
-fn stop(child: &mut Child) {
+struct Group(Option<super::job::Job>);
+
+#[cfg(windows)]
+impl Group {
+    fn of(child: &Child) -> Group {
+        Group(super::job::Job::hold(child))
+    }
+
+    fn stop(&self, child: &mut Child) {
+        if !self.0.as_ref().is_some_and(|job| job.stop()) {
+            kill_tree(child.id());
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// まとまりに入れられなかったときの止め方。親をたどれるものだけを止める。
+#[cfg(windows)]
+fn kill_tree(id: u32) {
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     let mut kill = Command::new(Path::new(&root).join("System32").join("taskkill.exe"));
-    kill.args(["/T", "/F", "/PID", &child.id().to_string()])
+    kill.args(["/T", "/F", "/PID", &id.to_string()])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     super::hide_console(&mut kill);
     let _ = kill.status();
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 #[cfg(not(windows))]
-fn stop(child: &mut Child) {
-    // git は SIGTERM を受けると、途中のファイルを片づけてから終わる
-    let group = format!("-{}", child.id());
-    let _ = Command::new("kill").args(["-TERM", "--", &group]).status();
-    for _ in 0..60 {
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            return;
-        }
-        std::thread::sleep(TICK);
+struct Group;
+
+#[cfg(not(windows))]
+impl Group {
+    fn of(_child: &Child) -> Group {
+        Group
     }
-    let _ = Command::new("kill").args(["-KILL", "--", &group]).status();
-    let _ = child.kill();
-    let _ = child.wait();
+
+    fn stop(&self, child: &mut Child) {
+        // git は SIGTERM を受けると、途中のファイルを片づけてから終わる
+        let group = format!("-{}", child.id());
+        let _ = Command::new("kill").args(["-TERM", "--", &group]).status();
+        for _ in 0..60 {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(TICK);
+        }
+        let _ = Command::new("kill").args(["-KILL", "--", &group]).status();
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
 #[cfg(windows)]
@@ -352,6 +379,40 @@ mod tests {
         ] {
             assert!(!is_progress(error), "{error}");
         }
+    }
+
+    /// 親が先に終わったものは、親をたどっても見つからない。それも止めないと、
+    /// クローンをやめても、作りかけのフォルダをつかまれたままで片づけられない。
+    #[test]
+    fn cancelling_stops_what_lost_its_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let beat = dir.path().join("beat");
+        let size = || std::fs::metadata(&beat).map_or(0, |m| m.len());
+        // 起動したものだけが残って書き続ける（止め損ねても 20 秒ほどで終わる）
+        let alias = "alias.hold=!(for i in $(seq 100); do echo x >> beat; sleep 0.2; done &); \
+                     sleep 20";
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let started = Instant::now();
+                while size() == 0 && started.elapsed() < Duration::from_secs(15) {
+                    std::thread::sleep(TICK);
+                }
+                cancel.store(true, Ordering::Relaxed);
+            });
+            let watch = Watch {
+                envs: &[],
+                cancel: &cancel,
+                limit: None,
+                on_line: &mut |_| {},
+            };
+            let end = run_watched(dir.path(), &["-c", alias, "hold"], watch);
+            assert_eq!(end.unwrap(), Ended::Cancelled);
+        });
+        let stopped_at = size();
+        assert!(stopped_at > 0, "動き出していない");
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(size(), stopped_at, "止めたあとも書き続けている");
     }
 
     #[test]

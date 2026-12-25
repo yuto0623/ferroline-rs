@@ -6,6 +6,8 @@
 pub mod conflict;
 pub mod create;
 pub mod diff;
+#[cfg(windows)]
+mod job;
 pub mod lineage;
 pub mod ops;
 pub mod parse;

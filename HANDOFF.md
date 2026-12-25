@@ -41,6 +41,7 @@ src/
     remote.rs     リモートの追加・変更・削除と、URL に入ったログイン情報を隠す処理（`redact`）
     create.rs     クローンと新規作成（既にあるフォルダを触らない・途中のものの片づけ）
     watched.rs    git を見張りながら動かす（進み具合・中止・時間切れ）と、裏の静かなフェッチ
+    job.rs        やめるときに、git から生まれたものをまとめて止める（Windows の Job Object）
     pull_all.rs   全ブランチのプル（進めてよいかの判断と、安全な進め方）
     undo.rs       元に戻す（操作の前後の記録と、戻す前の確認・戻し方・途中で止まったときの後始末）
     tidy.rs       コミットの整理（始められるかの確かめ・`git rebase -i` の動かし方・止まったときの続け方と、始める前への戻し方）
@@ -89,6 +90,7 @@ scripts/          Windows インストーラー（Inno Setup）
 - **操作が新しくコンフリクトして止まったら**、エラーではなく案内を出して「未コミットの変更」の行を選ぶ（`run_op` 内。操作の前の状態は画面が持っている `self.status` を使い、失敗したときだけ git status を読む）
 - **読み込みは並行**: `load_all` で refs / log / status を `std::thread::scope` で同時に読む。`Repo::refs` の中もさらに並行
 - **git の起動は `DETACHED_PROCESS`**（[src/git/mod.rs](src/git/mod.rs) `hide_console`）。`CREATE_NO_WINDOW` だと 1 回 25 ms ほど余計にかかった。git がさらに起動する ssh・フックにも窓が出ないことは確認済み
+- **git を途中でやめるときは Job Object ごと止める**（[src/git/job.rs](src/git/job.rs)）。`taskkill /T` は親をたどるので、親が先に終わった sh の子（`cygwin-console-helper` など）が残り、クローンの作りかけのフォルダをつかみ続けた。最後まで動いた git が残した常駐のものは止めない
 - **起動時は git をなるべく呼ばない**。この PC では git 1 回が約 0.1 秒かかる。`Repo::open` はふつうのリポジトリなら `.git` フォルダを探して場所を決め（`Repo::find_plain`、`rev-parse` と同じ形にそろえる）、ワークツリーなどだけ git に聞く。起動時は表示中のタブだけ先に読み込み、読み終えてから残りのタブを読む（`load_others_if_ready`）。git の版の確認は画面を出したあと裏で行う
 - **検索**: 小文字にした文字列と時期の区切りは、読み込んだときに裏で 1 回だけ作る（`SearchIndex`）。当たりはコミットの番号、今いる当たりはハッシュで覚え、読み直しで行がずれても別のコミットへ移らないようにする。検索欄は一覧に重なるので窓全体の最後に描き、ツールバーには場所だけを空ける（`search_slot`）。変換中の Enter・Esc は `keep_composing` で止める
 - **元に戻す**: 履歴・ブランチ・タグ・スタッシュ・ファイルを変える操作は、`Repo::recorded(Kind::…, |r| …)` で包んで呼ぶ（包み忘れると一覧に出ない）。続行は `recorded_resume`、中止は `recorded_abort`。記録は `.git/ferroline/undo.json`、要るコミットは `refs/ferroline/undo/*` で押さえる（見張り `watch.rs` とグラフは、どちらも見ない）。判断や書き換えには `read_undo_log`（読めなければエラー）を使い、画面に出すときだけ `undo_log`（読めなければ空）を使う。空と見なして保存すると、前の記録が消える
