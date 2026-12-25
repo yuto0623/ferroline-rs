@@ -51,6 +51,8 @@ pub fn notify_settings_kept(window: &mut Window, cx: &mut App, kept: &Path) {
 
 /// git のエラー文を、訳さずにそのまま見せる。
 pub fn show_git_error(window: &mut Window, cx: &mut App, title: &str, err: &GitError) {
+    #[cfg(all(test, windows))]
+    last_shown::set(title, &format!("{}: {}", err.command, err.message));
     let title: SharedString = title.to_string().into();
     let command: SharedString = err.command.clone().into();
     let message: SharedString = err.message.clone().into();
@@ -311,6 +313,8 @@ impl Confirm {
         cx: &mut App,
         on_ok: impl Fn(&mut Window, &mut App) -> bool + 'static,
     ) {
+        #[cfg(all(test, windows))]
+        last_shown::set(self.title, &self.message);
         let this = Rc::new(self);
         let on_ok = Rc::new(on_ok);
         let first = Rc::new(Cell::new(true));
@@ -554,6 +558,24 @@ impl Confirm {
                     d.child(div().track_focus(&in_ok).child(ok_button))
                 }))
         });
+    }
+}
+
+/// 最後に出したダイアログの題名と文。テストで、どのダイアログが出たのかを確かめる。
+#[cfg(all(test, windows))]
+pub mod last_shown {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static LAST: RefCell<(String, String)> = RefCell::default();
+    }
+
+    pub(super) fn set(title: &str, message: &str) {
+        LAST.set((title.into(), message.into()));
+    }
+
+    pub fn get() -> (String, String) {
+        LAST.with_borrow(Clone::clone)
     }
 }
 

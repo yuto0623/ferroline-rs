@@ -91,7 +91,7 @@ scripts/          Windows インストーラー（Inno Setup）
 - **git の起動は `DETACHED_PROCESS`**（[src/git/mod.rs](src/git/mod.rs) `hide_console`）。`CREATE_NO_WINDOW` だと 1 回 25 ms ほど余計にかかった。git がさらに起動する ssh・フックにも窓が出ないことは確認済み
 - **起動時は git をなるべく呼ばない**。この PC では git 1 回が約 0.1 秒かかる。`Repo::open` はふつうのリポジトリなら `.git` フォルダを探して場所を決め（`Repo::find_plain`、`rev-parse` と同じ形にそろえる）、ワークツリーなどだけ git に聞く。起動時は表示中のタブだけ先に読み込み、読み終えてから残りのタブを読む（`load_others_if_ready`）。git の版の確認は画面を出したあと裏で行う
 - **検索**: 小文字にした文字列と時期の区切りは、読み込んだときに裏で 1 回だけ作る（`SearchIndex`）。当たりはコミットの番号、今いる当たりはハッシュで覚え、読み直しで行がずれても別のコミットへ移らないようにする。検索欄は一覧に重なるので窓全体の最後に描き、ツールバーには場所だけを空ける（`search_slot`）。変換中の Enter・Esc は `keep_composing` で止める
-- **元に戻す**: 履歴・ブランチ・タグ・スタッシュ・ファイルを変える操作は、`Repo::recorded(Kind::…, |r| …)` で包んで呼ぶ（包み忘れると一覧に出ない）。続行は `recorded_resume`、中止は `recorded_abort`。記録は `.git/ferroline/undo.json`、要るコミットは `refs/ferroline/undo/*` で押さえる（見張り `watch.rs` とグラフは、どちらも見ない）
+- **元に戻す**: 履歴・ブランチ・タグ・スタッシュ・ファイルを変える操作は、`Repo::recorded(Kind::…, |r| …)` で包んで呼ぶ（包み忘れると一覧に出ない）。続行は `recorded_resume`、中止は `recorded_abort`。記録は `.git/ferroline/undo.json`、要るコミットは `refs/ferroline/undo/*` で押さえる（見張り `watch.rs` とグラフは、どちらも見ない）。判断や書き換えには `read_undo_log`（読めなければエラー）を使い、画面に出すときだけ `undo_log`（読めなければ空）を使う。空と見なして保存すると、前の記録が消える
 - **コミットの整理**: `git rebase -i` に、作っておいた手順のファイルを渡して動かす。状態は `.git/ferroline/tidy.json`（控えは `.git/ferroline/tidy/`）、要るコミットは `refs/ferroline/tidy/*`。始める前に全部を控えるので、どの段階で落ちても `tidy_abort` で始める前に戻る。止まっている間は `RepoView::tidy_progress` があり、続行・飛ばす・中止はリベース用ではなく整理用のものを呼ぶ。画面を開いている間は `run_op` がほかの操作を断る（整理からは `run_op_now`）
 - **設定は `SettingsGlobal`（gpui の Global）**。変えたら `ui::save_settings(cx)`（保存の失敗や、読めないファイルを残したことを知らせる）と `cx.refresh_windows()`
 - 取り返しのつかない操作（削除・hard reset・破棄・force push・版を選んでの解決）は確認ダイアログで対象名を見せる（仕様書 6 章）
@@ -192,6 +192,8 @@ Start-Process $dst -WorkingDirectory (Split-Path $dst)
 - **ダイアログの中の Enter は、どこを選んでいても「決定」（`on_ok`）になる**。ボタンやスイッチを Enter で動かすには、外側で `Confirm` アクションを先に受け取る（`settings_view::pressable`）。確認ダイアログでは「キャンセル」と閉じるボタンの上の Enter で実行しないようにしてある
 - 要素を `layout_as_root` で単独に配置するとき、行からはみ出す文字は位置が負になり、点への丸めが逆向きになって 1 点ずれる（`file_list.rs` は上に余白を足して避けている）
 - gpui-kit の `test-support` は使えない（必要な `gpui-pre-bench-metrics` 0.3.15 が公開されていない）。画面のテストは、見えない窓を開いて `window.dispatch_event` で入力を渡す（`file_list_ui_tests.rs`。Windows だけ）
+- 画面のテストで「何も起きない」ことを確かめるときは、決まった時間を待たない。遅い PC では「まだ起きていないだけ」と区別できない。操作は始まったその場で `busy` になるので、それを見る。ダイアログは、出たことだけでなく、どれが出たかを `dialogs::last_shown` で確かめる（`undo_ui_tests.rs` の `wait_dialog`・`closes_without_running`）
+- テストの git を包んで遅らせるときは、包むほうも `DETACHED_PROCESS` で本物の git を起動する。付けないと、git 1 回ごとに端末の窓が開く
 - 未ステージとステージ済みの見出しのボタンは ID が同じ（`tree-view` / `list-view`）。そのため Tab は一覧を飛ばし、行のボタンには Shift+Tab で入る
 - `flex_shrink()` は引数を取る（`flex_shrink(1.)`）。ツールチップ・ドラッグには `.id(...)` が要る
 - Git Bash のヒアドキュメントで Python を流すと、`'\0'` `'\t'` が本物の NUL・タブになったり、`'''` で bash が止まったりした。**長い書き換えはスクリプトをファイルに書いてから実行**するか、Edit ツールを使う

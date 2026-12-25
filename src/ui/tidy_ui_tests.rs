@@ -4,16 +4,18 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context as _, Result, bail, ensure};
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
 
 use super::Act;
 use crate::git::ops::InProgress;
 use crate::git::tidy::TidyAt;
 use crate::git::undo::Kind;
+use crate::text;
 use crate::ui::repo_view::Selection;
 use crate::ui::search_ui_tests::{Ui, git, new, repo};
-use crate::ui::undo_ui_tests::{agree, text_of, wait_dialog, wait_done};
+use crate::ui::undo_ui_tests::{
+    agree, ask_undo, closes_without_running, dialog_open, text_of, wait_dialog, wait_done,
+};
 
 /// 「最初」の上に、別々のファイルを足す 1〜4 を積む。4 だけは 3 のファイルも変える。
 fn four() -> tempfile::TempDir {
@@ -43,7 +45,6 @@ async fn open(ui: &mut Ui, p: &Path, rev: &str) -> Result<()> {
         tab.update(cx, |t, cx| t.ask_tidy(hash, window, cx))
     });
     wait_done(ui).await?;
-    ui.sleep(50).await;
     ensure!(ui.tab(|t, _| t.is_tidying()), "整理の画面が開かない");
     Ok(())
 }
@@ -118,7 +119,7 @@ async fn confirm(ui: &mut Ui) -> Result<()> {
         let tab = app.active_tab().unwrap().clone();
         tab.update(cx, |t, cx| t.confirm_tidy(window, cx))
     });
-    wait_dialog(ui).await
+    wait_dialog(ui, text::TITLE_TIDY).await.map(drop)
 }
 
 pub(in crate::ui) async fn tidying_rearranges_and_can_be_undone(cx: &AsyncApp) -> Result<()> {
@@ -164,8 +165,7 @@ pub(in crate::ui) async fn tidying_rearranges_and_can_be_undone(cx: &AsyncApp) -
 
     // キャンセルすると、何も変わらず編集に戻る
     confirm(&mut ui).await?;
-    ui.press("escape");
-    ui.sleep(100).await;
+    closes_without_running(&mut ui, "escape").await?;
     ensure!(ui.tab(|t, _| t.is_tidying()) && text_of(p, &["rev-parse", "HEAD"]) == before);
     // 1.txt の書きかけは、1 を消すとぶつかるので、消さない並びにする
     act(&mut ui, 3, Act::Keep);
@@ -177,12 +177,7 @@ pub(in crate::ui) async fn tidying_rearranges_and_can_be_undone(cx: &AsyncApp) -
     ensure!(fs::read_to_string(p.join("1.txt"))? == "書きかけ\n");
 
     // 「元に戻す」で、整理する前に戻る
-    ui.app(|app, window, cx| {
-        let tab = app.active_tab().unwrap().clone();
-        tab.update(cx, |t, cx| t.ask_undo(window, cx))
-    });
-    wait_dialog(&mut ui).await?;
-    agree(&mut ui).await?;
+    undo(&mut ui).await?;
     ensure!(
         text_of(p, &["rev-parse", "HEAD"]) == before,
         "整理する前に戻らない"
@@ -219,7 +214,7 @@ pub(in crate::ui) async fn stopped_tidy_offers_a_way_out(cx: &AsyncApp) -> Resul
         let tab = app.active_tab().unwrap().clone();
         tab.update(cx, |t, cx| t.ask_abort_in_progress(window, cx))
     });
-    wait_dialog(&mut ui).await?;
+    wait_dialog(&mut ui, text::TITLE_ABORT_TIDY).await?;
     agree(&mut ui).await?;
     ensure!(text_of(p, &["rev-parse", "HEAD"]) == before, "戻らない");
     ensure!(text_of(p, &["status", "--porcelain"]).is_empty());
@@ -265,15 +260,12 @@ pub(in crate::ui) async fn tidying_guards_published_and_moved(cx: &AsyncApp) -> 
     ui.sleep(100).await;
     for _ in 0..4 {
         ui.press("enter");
+        // 始まるなら、押したその場で `busy` になる
+        ensure!(ui.tab(|t, _| t.busy.is_none()), "確かめずに始まった");
+        ensure!(dialog_open(&mut ui), "「キャンセル」を押していた");
     }
-    ui.sleep(300).await;
-    ensure!(
-        text_of(p, &["rev-parse", "HEAD"]) == before,
-        "確かめずに始まった"
-    );
-    ui.press("escape");
-    ui.sleep(100).await;
-    ensure!(!ui.with(|w, cx| w.has_active_dialog(cx)));
+    closes_without_running(&mut ui, "escape").await?;
+    ensure!(text_of(p, &["rev-parse", "HEAD"]) == before);
 
     // 外でブランチが動いたら、古い並びのまま始めない
     git(p, &["commit", "-q", "--allow-empty", "-m", "外で足した"]);
@@ -286,12 +278,9 @@ pub(in crate::ui) async fn tidying_guards_published_and_moved(cx: &AsyncApp) -> 
     Ok(())
 }
 
-async fn ask_undo(ui: &mut Ui) -> Result<()> {
-    ui.app(|app, window, cx| {
-        let tab = app.active_tab().unwrap().clone();
-        tab.update(cx, |t, cx| t.ask_undo(window, cx))
-    });
-    wait_dialog(ui).await?;
+async fn undo(ui: &mut Ui) -> Result<()> {
+    ask_undo(ui);
+    wait_dialog(ui, text::TITLE_UNDO).await?;
     agree(ui).await
 }
 
@@ -350,7 +339,7 @@ pub(in crate::ui) async fn filter_stays_through_undo_and_tidy(cx: &AsyncApp) -> 
     ensure!(listed(&mut ui, &tidied), "整理したコミットが出ない");
 
     // 元に戻す
-    ask_undo(&mut ui).await?;
+    undo(&mut ui).await?;
     ensure!(head(p) == before && listed(&mut ui, &before) && !listed(&mut ui, &tidied));
     ensure!(shown(&mut ui) == family && !has(&mut ui, "地図の作業"));
 
@@ -364,7 +353,7 @@ pub(in crate::ui) async fn filter_stays_through_undo_and_tidy(cx: &AsyncApp) -> 
     })?;
     ui.reload().await?;
     ensure!(shown(&mut ui) == ["main", "予約"], "{:?}", shown(&mut ui));
-    ask_undo(&mut ui).await?;
+    undo(&mut ui).await?;
     ensure!(shown(&mut ui) == family, "{:?}", shown(&mut ui));
 
     // 今のブランチを隠しているとき。見えているのは別のブランチなので、そこからは整理できない
@@ -377,10 +366,9 @@ pub(in crate::ui) async fn filter_stays_through_undo_and_tidy(cx: &AsyncApp) -> 
         let tab = app.active_tab().unwrap().clone();
         tab.update(cx, |t, cx| t.ask_tidy(hash, window, cx))
     });
-    wait_dialog(&mut ui).await?;
+    wait_dialog(&mut ui, text::TITLE_CANNOT_TIDY).await?;
     ensure!(!ui.tab(|t, _| t.is_tidying()));
-    ui.press("escape");
-    ui.sleep(100).await;
+    closes_without_running(&mut ui, "escape").await?;
 
     // 隠れたブランチでの操作も、絞り込みを変えずに戻せる
     let what = Kind::Commit {
@@ -393,7 +381,7 @@ pub(in crate::ui) async fn filter_stays_through_undo_and_tidy(cx: &AsyncApp) -> 
             .recorded(what, |r| r.run(["commit", "-qm", "隠れたまま"]).map(drop))
     })?;
     ui.reload().await?;
-    ask_undo(&mut ui).await?;
+    undo(&mut ui).await?;
     ensure!(head(p) == before, "隠れたブランチが戻らない");
     ensure!(text_of(p, &["diff", "--cached", "--name-only"]) == "x.txt\n");
     ensure!(ui.tab(|t, _| t.filter.only() == Some("地図")));
