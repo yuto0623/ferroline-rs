@@ -28,6 +28,7 @@ use crate::search::{Hits, SearchIndex};
 use crate::settings::{CommitOrder, Settings};
 use crate::text;
 use crate::ui::SettingsGlobal;
+use crate::ui::blame_view::Blame;
 use crate::ui::dialogs;
 use crate::ui::diff_view::{DiffRows, LinePicks};
 use crate::ui::file_list::FileLists;
@@ -166,6 +167,9 @@ pub struct RepoView {
     pub(super) diff_rows: Option<Rc<DiffRows>>,
     /// ステージするために選んでいる行
     pub(super) line_picks: LinePicks,
+    /// 差分の代わりに見せている「行ごとの作者」
+    pub(super) blame: Option<Blame>,
+    pub(super) blame_gen: u64,
     /// 解決画面（`open_file` の対象が `DiffTarget::Conflict` のとき）
     pub conflict: Option<ConflictState>,
     pub compare_with: Option<String>,
@@ -219,7 +223,7 @@ pub struct RepoView {
     pub pull_report: Option<Rc<PullAllReport>>,
     pub pull_report_open: bool,
     /// 一覧にまだ読み込んでいないコミットへ飛ぶとき、読み込めたら選ぶもの
-    pending_reveal: Option<String>,
+    pub(super) pending_reveal: Option<String>,
 
     // ステージング
     pub commit_message: Entity<TextareaState>,
@@ -305,6 +309,8 @@ impl RepoView {
             diff_gen: 0,
             diff_rows: None,
             line_picks: LinePicks::default(),
+            blame: None,
+            blame_gen: 0,
             conflict: None,
             compare_with: None,
             comparison_base: None,
@@ -539,8 +545,7 @@ impl RepoView {
                 self.detail = None;
                 self.compare_with = None;
                 self.comparison_base = None;
-                self.open_file = None;
-                self.diff = None;
+                self.leave_file();
             }
             Some(Selection::Commits { hashes, anchor }) => {
                 hashes.retain(|hash| self.index_of.contains_key(hash));
@@ -560,8 +565,7 @@ impl RepoView {
             }
             Some(Selection::Uncommitted) if self.status.is_clean() => {
                 self.selection = None;
-                self.open_file = None;
-                self.diff = None;
+                self.leave_file();
             }
             _ => {}
         }
@@ -582,6 +586,7 @@ impl RepoView {
         self.reload_open_diff(cx);
         if let Some(hash) = self.pending_reveal.take() {
             self.reveal_commit(&hash, cx);
+            self.blame_may_close();
         }
         self.check_squashed(cx);
     }
@@ -749,8 +754,7 @@ impl RepoView {
                     self.detail = None;
                     self.compare_with = None;
                     self.comparison_base = None;
-                    self.open_file = None;
-                    self.diff = None;
+                    self.leave_file();
                 }
             }
             Some(DisplayRow::Commit(i)) => {
@@ -774,8 +778,7 @@ impl RepoView {
         self.detail = None;
         self.compare_with = None;
         self.comparison_base = None;
-        self.open_file = None;
-        self.diff = None;
+        self.leave_file();
         self.load_detail(hash.to_string(), None, cx);
         if let Some(row) = self.row_index_of_selection() {
             self.list_scroll.scroll_to_item(row, ScrollStrategy::Center);
@@ -887,7 +890,7 @@ impl RepoView {
     }
 
     /// コミットを選んで、一覧の見える所へ出す。まだ読み込んでいなければ、見つかるまで続きを読む。
-    fn reveal_commit(&mut self, hash: &str, cx: &mut Context<Self>) {
+    pub(super) fn reveal_commit(&mut self, hash: &str, cx: &mut Context<Self>) {
         if !self.index_of.contains_key(hash) && self.has_more {
             self.pending_reveal = Some(hash.to_string());
             self.limit *= 2;
@@ -1019,6 +1022,7 @@ impl RepoView {
 
     pub fn open(&mut self, file: OpenFile, cx: &mut Context<Self>) {
         self.open_file = Some(file);
+        self.blame = None;
         self.diff = None;
         self.diff_rows = None;
         self.line_picks = LinePicks::default();
@@ -1031,8 +1035,11 @@ impl RepoView {
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
         if self.label_popup.take().is_some() {
             cx.notify();
-        } else if self.dismiss_tidy(cx) {
-        } else if self.open_file.is_some() && !self.line_picks.lines.is_empty() {
+        } else if self.dismiss_tidy(cx) || self.dismiss_blame_card(cx) {
+        } else if self.open_file.is_some()
+            && self.blame.is_none()
+            && !self.line_picks.lines.is_empty()
+        {
             self.clear_line_picks(cx);
         } else {
             self.close_diff(cx);
@@ -1043,6 +1050,7 @@ impl RepoView {
         self.diff_gen += 1;
         self.open_file = None;
         self.diff = None;
+        self.blame = None;
         self.diff_rows = None;
         self.line_picks = LinePicks::default();
         self.conflict = None;
@@ -1078,8 +1086,7 @@ impl RepoView {
         if f.target == DiffTarget::Conflict
             && !self.status.conflicts().any(|e| e.change.path == f.path)
         {
-            self.open_file = None;
-            self.diff = None;
+            self.leave_file();
             self.conflict = None;
         }
     }
@@ -1121,6 +1128,7 @@ impl RepoView {
             return;
         }
         self.conflict = None;
+        self.refresh_blame(cx);
         let repo = self.repo.clone();
         self.diff_gen += 1;
         let generation = self.diff_gen;
@@ -1403,8 +1411,7 @@ impl RepoView {
                         this.detail = None;
                         this.compare_with = None;
                         this.comparison_base = None;
-                        this.open_file = None;
-                        this.diff = None;
+                        this.leave_file();
                         this.conflict = None;
                     }
                     Err(e) => dialogs::show_git_error(window, cx, &text::failed(&what), &e),

@@ -6,6 +6,7 @@ mod auto_fetch;
 mod auto_fetch_ui_tests;
 pub mod avatars;
 mod band;
+mod blame_view;
 pub mod commit_list;
 pub mod conflict_view;
 pub mod details;
@@ -116,6 +117,8 @@ icon_assets!(
         CornerDownLeft,
         Layers,
         X,
+        User,
+        ArrowLeft,
     ]
 );
 

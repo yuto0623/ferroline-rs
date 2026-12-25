@@ -114,8 +114,8 @@ impl LinePicks {
 }
 
 /// すべての行を同じ高さにする（uniform_list の条件）
-const LINE_H: f32 = 21.0;
-const NO_W: f32 = 40.0;
+pub(super) const LINE_H: f32 = 21.0;
+pub(super) const NO_W: f32 = 40.0;
 /// 行を選ぶ □ の列
 const PICK_W: f32 = 28.0;
 
@@ -194,6 +194,9 @@ impl RepoView {
         if file.target == DiffTarget::Conflict {
             return self.render_conflict_view(cx);
         }
+        if let Some(blame) = self.render_blame(window, cx) {
+            return blame;
+        }
         let can_stage = matches!(
             file.target,
             DiffTarget::Unstaged | DiffTarget::Staged | DiffTarget::Untracked
@@ -234,39 +237,7 @@ impl RepoView {
             .pr_2()
             .flex_shrink_0()
             .font(ui_font())
-            .child(
-                // ファイル名を先に、フォルダはうすく添える（狭いときはフォルダから切れる）
-                div()
-                    .id("diff-title")
-                    .flex()
-                    .flex_row()
-                    .items_baseline()
-                    .gap_2()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .flex_shrink(1.)
-                            .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(file_name.to_string()),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink(20.)
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(hex(Palette::TEXT_DIM))
-                            .child(folder),
-                    )
-                    .tooltip(move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
-                    }),
-            )
+            .child(title_of(file_name, &folder, title))
             .child(
                 div()
                     .flex_shrink_0()
@@ -298,6 +269,10 @@ impl RepoView {
                         layout,
                         on_right,
                     )),
+            )
+            .child(
+                icon_button("open-blame", IconName::User, text::SHOW_BLAME)
+                    .on_click(cx.listener(|this, _, _, cx| this.show_blame(cx))),
             )
             .child(
                 icon_button("close-diff", IconName::X, text::CLOSE)
@@ -429,7 +404,7 @@ impl RepoView {
 }
 
 /// いちばん長い行が収まる幅。全部の行を測ると重いので、文字の種類ごとの数から見積もる。
-fn inline_width(cells: usize, picks: bool, window: &Window) -> Pixels {
+pub(super) fn inline_width(cells: usize, picks: bool, window: &Window) -> Pixels {
     let size = px(13.);
     let ts = window.text_system();
     let cell = ts
@@ -440,7 +415,7 @@ fn inline_width(cells: usize, picks: bool, window: &Window) -> Pixels {
 }
 
 /// 半角いくつ分の幅か。タブは 4、半角でない文字は 2 と数える。
-fn cell_count(s: &str) -> usize {
+pub(super) fn cell_count(s: &str) -> usize {
     s.chars()
         .map(|c| match c {
             '\t' => 4,
@@ -450,7 +425,41 @@ fn cell_count(s: &str) -> usize {
         .sum()
 }
 
-fn message(s: &'static str) -> AnyElement {
+/// 見出しのファイル名。フォルダはうすく添える（狭いときはフォルダから切れる）。
+pub(super) fn title_of(name: &str, folder: &str, full: String) -> Stateful<Div> {
+    div()
+        .id("diff-title")
+        .flex()
+        .flex_row()
+        .items_baseline()
+        .gap_2()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .child(
+            div()
+                .flex_shrink(1.)
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(name.to_string()),
+        )
+        .child(
+            div()
+                .flex_shrink(20.)
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(hex(Palette::TEXT_DIM))
+                .child(folder.to_string()),
+        )
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(full.clone()).build(window, cx)
+        })
+}
+
+pub(super) fn message(s: &'static str) -> AnyElement {
     div()
         .flex_1()
         .flex()

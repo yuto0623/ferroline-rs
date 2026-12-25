@@ -1,12 +1,13 @@
 //! 時間のかかる git を、進み具合を読みながら動かし、途中でやめられるようにする。
-//! クローンと、裏で動かす自動フェッチに使う。
+//! クローンと、裏で動かす自動フェッチ、行ごとの作者に使う。
 
 use std::ffi::OsStr;
-use std::io::Read;
+use std::io::{Read, Write as _};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::mpsc::{RecvTimeoutError, channel, sync_channel};
 use std::time::{Duration, Instant};
 
 use super::{GitError, GitResult, Repo, describe, git_command, remote};
@@ -119,6 +120,86 @@ pub fn run_watched<S: AsRef<OsStr>>(dir: &Path, args: &[S], watch: Watch<'_>) ->
         format!("exit code {}", status.code().unwrap_or(-1))
     } else {
         message
+    }))
+}
+
+/// `dir` で git を動かし、標準出力を 1 行ずつ `on_line` に渡す。`cancel` を立てるとやめる。
+/// `input` は標準入力に渡す。
+pub(super) fn stream(
+    dir: &Path,
+    args: &[&str],
+    input: Option<Arc<[u8]>>,
+    cancel: &AtomicBool,
+    on_line: &mut dyn FnMut(&[u8]),
+) -> GitResult<Ended> {
+    let args: Vec<_> = args.iter().map(std::ffi::OsString::from).collect();
+    let error = |message: String| GitError {
+        command: describe(&args),
+        message,
+    };
+    let mut cmd = git_command();
+    cmd.current_dir(dir)
+        .args(["-c", "core.quotepath=false", "-c", "color.ui=false"])
+        .args(&args)
+        .stdin(match input {
+            Some(_) => Stdio::piped(),
+            None => Stdio::null(),
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    own_group(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| error(e.to_string()))?;
+    let group = Group::of(&child);
+    if let (Some(mut to), Some(input)) = (child.stdin.take(), input) {
+        // 途中でやめると書けなくなるが、それは失敗ではない
+        std::thread::spawn(move || to.write_all(&input));
+    }
+    // 出力を溜めすぎないよう、受け取るのを待ってから次を読む
+    let (tx, rx) = sync_channel::<Vec<u8>>(16);
+    let mut out = child.stdout.take().expect("標準出力をつないでいる");
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; 64 << 10];
+        while let Ok(n @ 1..) = out.read(&mut buf) {
+            if tx.send(buf[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let mut err = child.stderr.take().expect("エラー出力をつないでいる");
+    let failure = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = err.read_to_end(&mut text);
+        String::from_utf8_lossy(&text).trim().to_string()
+    });
+
+    let mut rest: Vec<u8> = Vec::new();
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            group.stop(&mut child);
+            return Ok(Ended::Cancelled);
+        }
+        match rx.recv_timeout(TICK) {
+            Ok(bytes) => {
+                rest.extend_from_slice(&bytes);
+                let Some(end) = rest.iter().rposition(|b| *b == b'\n') else {
+                    continue;
+                };
+                rest[..end].split(|b| *b == b'\n').for_each(&mut *on_line);
+                rest.drain(..=end);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let status = child.wait().map_err(|e| error(e.to_string()))?;
+    if status.success() {
+        return Ok(Ended::Done);
+    }
+    let message = failure.join().unwrap_or_default();
+    Err(error(if message.is_empty() {
+        format!("exit code {}", status.code().unwrap_or(-1))
+    } else {
+        remote::redact(&message)
     }))
 }
 

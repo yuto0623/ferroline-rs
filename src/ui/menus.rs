@@ -8,6 +8,7 @@ use crate::filter::Rule;
 use crate::git::{RefKind, RefLabel, Side, StashEntry};
 use crate::settings::{ListColumn, ShownColumns};
 use crate::text;
+use crate::ui::file_list::FileGroup;
 use crate::ui::repo_view::RepoView;
 
 fn item(
@@ -388,11 +389,22 @@ pub fn conflict_menu(menu: PopupMenu, view: &WeakEntity<RepoView>, path: &str) -
     .item(copy_item(text::COPY_PATH, path.to_string()))
 }
 
-pub fn file_menu(menu: PopupMenu, view: &WeakEntity<RepoView>, path: &str) -> PopupMenu {
-    let p = path.to_string();
+pub(super) fn file_menu(
+    menu: PopupMenu,
+    view: &WeakEntity<RepoView>,
+    group: FileGroup,
+    path: &str,
+) -> PopupMenu {
+    let (p, blamed) = (path.to_string(), path.to_string());
     menu.item(item(view, text::FILE_HISTORY, move |this, w, cx| {
         this.show_file_history(p.clone(), w, cx)
     }))
+    .item(
+        item(view, text::SHOW_BLAME, move |this, _, cx| {
+            this.open_blame(group, &blamed, cx)
+        })
+        .icon(IconName::User),
+    )
     .separator()
     .item(copy_item(text::COPY_PATH, path.to_string()))
 }

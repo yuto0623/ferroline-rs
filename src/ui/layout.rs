@@ -94,7 +94,9 @@ impl RepoView {
         let list =
             w - sidebar_used - GAP * 2.0 - if self.detail_hidden { 0.0 } else { right + GAP };
         let body = h - TOP_H - GAP * 2.0;
-        let diff_on_right = !self.detail_hidden && right >= MIN_DIFF_W && !self.is_conflict_open();
+        // 行ごとの作者は幅が要るので、いつも一覧の下に出す
+        let wide = self.is_conflict_open() || self.blame.is_some();
+        let diff_on_right = !self.detail_hidden && right >= MIN_DIFF_W && !wide;
         let diff = self
             .diff_height
             .unwrap_or(if diff_on_right {

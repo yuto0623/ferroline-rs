@@ -723,7 +723,7 @@ fn row_menu(
 ) -> gpui_kit::component::menu::PopupMenu {
     match group {
         FileGroup::Conflict => menus::conflict_menu(m, view, path),
-        _ => menus::file_menu(m, view, path),
+        _ => menus::file_menu(m, view, group, path),
     }
 }
 

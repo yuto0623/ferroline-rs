@@ -3,6 +3,7 @@
 //! git の用語はカタカナにし、ブランチ名・ファイル名などの git の中の名前は訳さない。
 //! git が返すエラー文は訳さずにそのまま見せ、ここでは見出しだけを用意する。
 
+use crate::git::blame::Cannot;
 use crate::git::diff::Locked;
 use crate::git::tidy::{Below, TidyRefusal};
 use crate::git::undo::{Kind, Place as Head, Plan, Refusal, Reset, Undone};
@@ -781,6 +782,50 @@ pub fn stage_picked(n: usize, staged: bool) -> String {
 
 pub fn picked_lines(n: usize) -> String {
     format!("{n} 行を選んでいます")
+}
+
+pub const DIFF: &str = "差分";
+pub const BLAME: &str = "行ごとの作者";
+pub const SHOW_BLAME: &str = "行ごとの作者を見る";
+pub const BLAME_WORKTREE: &str = "作業中のファイル";
+pub const BLAME_INDEX: &str = "ステージ済みの版";
+pub const BLAME_BACK: &str = "前に見ていた版へ戻る";
+pub const BLAME_FAILED: &str = "作者を調べられませんでした";
+pub const BLAME_HINT: &str = "左の青が濃いほど新しい行です。行を押すと、変えたコミットが出ます";
+pub const BLAME_RETRY: &str = "もう一度調べる";
+pub const NOT_COMMITTED: &str = "まだコミットしていない";
+pub const NOT_COMMITTED_HINT: &str = "手元で変えた行です。コミットすると、作者と日付が付きます";
+pub const GO_TO_COMMIT: &str = "このコミットへ移る";
+pub const BLAME_BEFORE: &str = "この変更の前の版を見る";
+pub const BLAME_FIRST: &str = "前の版はありません";
+pub const EMPTY_FILE: &str = "空のファイルです";
+
+pub fn as_of(hash: &str) -> String {
+    format!("{hash} の時点")
+}
+
+pub fn blame_progress(known: usize, all: usize) -> String {
+    format!("作者を調べています… {}%", known * 100 / all.max(1))
+}
+
+pub fn blame_stopped(known: usize, all: usize) -> String {
+    format!("途中でやめました（{all} 行のうち {known} 行まで）")
+}
+
+/// 行ごとの作者を出せない理由。
+pub fn cannot_blame(why: Cannot) -> &'static str {
+    match why {
+        Cannot::Binary => "バイナリファイルなので、行ごとの作者はありません",
+        Cannot::TooBig => "20 MB を超えるファイルなので、行ごとの作者は出しません",
+        Cannot::Symlink => "シンボリックリンクなので、行ごとの作者はありません",
+        Cannot::Submodule => "サブモジュールなので、行ごとの作者はありません",
+        Cannot::Missing => "この版には、このファイルがありません",
+    }
+}
+
+/// 何行かの文を、1 行に収める。
+pub fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// 行を選んでステージできない理由。

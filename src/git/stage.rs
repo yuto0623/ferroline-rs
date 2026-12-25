@@ -170,7 +170,7 @@ impl Repo {
     }
 
     /// ステージにあるファイルのモードと中身のハッシュ。
-    fn index_entry(&self, path: &str) -> GitResult<Option<(String, String)>> {
+    pub(super) fn index_entry(&self, path: &str) -> GitResult<Option<(String, String)>> {
         let out = self.run(["--literal-pathspecs", "ls-files", "-s", "-z", "--", path])?;
         // 形式: <mode> <object> <stage>\t<path>
         Ok(out.split('\0').find_map(|e| {
@@ -181,7 +181,7 @@ impl Repo {
         }))
     }
 
-    fn blob(&self, hash: &str) -> GitResult<Vec<u8>> {
+    pub(super) fn blob(&self, hash: &str) -> GitResult<Vec<u8>> {
         self.run_exact(["cat-file", "blob", hash], None, &[])
     }
 

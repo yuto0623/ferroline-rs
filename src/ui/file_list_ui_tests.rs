@@ -19,6 +19,7 @@ use crate::git::ops::DiffTarget;
 use crate::settings::{FileView, Settings};
 use crate::ui::auto_fetch_ui_tests::*;
 use crate::ui::avatars::AvatarStore;
+use crate::ui::blame_view::ui_tests::*;
 use crate::ui::filter_ui_tests::*;
 use crate::ui::new_repo_ui_tests::*;
 use crate::ui::related_ui_tests::*;
@@ -671,6 +672,10 @@ fn views_in_a_real_window() {
                 picked_lines_are_staged,
                 picks_never_hit_other_lines,
                 picked_lines_come_back_with_undo,
+                blame_leads_to_commits,
+                blame_reaches_hidden_and_unread_commits,
+                blame_follows_the_file,
+                blame_can_be_stopped,
             );
             *out.lock().unwrap() = errors;
             cx.update(|cx| cx.quit());
