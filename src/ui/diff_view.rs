@@ -12,12 +12,13 @@ use gpui_kit::*;
 
 use crate::git::diff::{DiffLine, DiffLineKind, FileDiff, Locked, changed_ranges, side_by_side};
 use crate::git::ops::DiffTarget;
+use crate::git::parse::short;
 use crate::git::stage::{Picked, is_change};
 use crate::settings::{DiffLayout, PanelDiffLayout};
 use crate::text;
 use crate::ui::SettingsGlobal;
 use crate::ui::dialogs::{MONO, icon_button};
-use crate::ui::repo_view::RepoView;
+use crate::ui::repo_view::{OpenFile, RepoView};
 use crate::ui::theme::{Palette, hex, hexa, shade, ui_font};
 
 /// 表示する 1 行。行は、差分の中の hunk と行の番号で指す。
@@ -197,6 +198,9 @@ impl RepoView {
         if let Some(blame) = self.render_blame(window, cx) {
             return blame;
         }
+        if let Some(pictures) = self.render_pictures(&file, cx) {
+            return pictures;
+        }
         let can_stage = matches!(
             file.target,
             DiffTarget::Unstaged | DiffTarget::Staged | DiffTarget::Untracked
@@ -206,27 +210,6 @@ impl RepoView {
             staged: file.target == DiffTarget::Staged,
             picked: self.line_picks.lines.len(),
         });
-        let title = match &file.old_path {
-            Some(o) => format!("{o} → {}", file.path),
-            None => file.path.clone(),
-        };
-        let (dir, file_name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
-        let folder = match &file.old_path {
-            Some(o) => format!("← {o}"),
-            None => dir.to_string(),
-        };
-        let target_label = match &file.target {
-            DiffTarget::Staged => text::STAGED.to_string(),
-            DiffTarget::Unstaged | DiffTarget::Untracked => text::UNSTAGED.to_string(),
-            DiffTarget::Conflict => text::CONFLICTS.to_string(),
-            DiffTarget::Commit { hash, .. } => crate::git::parse::short(hash).to_string(),
-            DiffTarget::Range { from, to } => format!(
-                "{} … {}",
-                crate::git::parse::short(from),
-                crate::git::parse::short(to)
-            ),
-        };
-
         let header = div()
             .flex()
             .flex_row()
@@ -237,24 +220,10 @@ impl RepoView {
             .pr_2()
             .flex_shrink_0()
             .font(ui_font())
-            .child(title_of(file_name, &folder, title))
+            .child(title_of_file(&file))
+            .child(version_of(&file.target))
             .child(
-                div()
-                    .flex_shrink_0()
-                    .text_xs()
-                    .text_color(hex(Palette::TEXT_DIM))
-                    .child(target_label),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_shrink_0()
-                    .p(px(2.))
-                    .rounded(px(6.))
-                    .bg(hex(Palette::SUBTLE))
-                    .border_1()
-                    .border_color(hex(Palette::BORDER))
+                segments()
                     .child(layout_button(
                         "layout-sbs",
                         text::SIDE_BY_SIDE,
@@ -270,6 +239,12 @@ impl RepoView {
                         on_right,
                     )),
             )
+            .when(self.pictures.is_some(), |d| {
+                d.child(
+                    icon_button("as-image", IconName::Image, text::PICTURE_AS_IMAGE)
+                        .on_click(cx.listener(|this, _, _, cx| this.pictures_as_text(false, cx))),
+                )
+            })
             .child(
                 icon_button("open-blame", IconName::User, text::SHOW_BLAME)
                     .on_click(cx.listener(|this, _, _, cx| this.show_blame(cx))),
@@ -425,6 +400,58 @@ pub(super) fn cell_count(s: &str) -> usize {
         .sum()
 }
 
+/// 開いているファイルの、見出しの名前。
+pub(super) fn title_of_file(file: &OpenFile) -> Stateful<Div> {
+    let (dir, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
+    match &file.old_path {
+        Some(o) => title_of(name, &format!("← {o}"), format!("{o} → {}", file.path)),
+        None => title_of(name, dir, file.path.clone()),
+    }
+}
+
+/// 見出しに出す、どの版の差分か。
+pub(super) fn version_of(target: &DiffTarget) -> Div {
+    let label = match target {
+        DiffTarget::Staged => text::STAGED.to_string(),
+        DiffTarget::Unstaged | DiffTarget::Untracked => text::UNSTAGED.to_string(),
+        DiffTarget::Conflict => text::CONFLICTS.to_string(),
+        DiffTarget::Commit { hash, .. } => short(hash).to_string(),
+        DiffTarget::Range { from, to } => format!("{} … {}", short(from), short(to)),
+    };
+    div()
+        .flex_shrink_0()
+        .text_xs()
+        .text_color(hex(Palette::TEXT_DIM))
+        .child(label)
+}
+
+/// 見出しの、見せ方を切り替えるボタンの枠。
+pub(super) fn segments() -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_shrink_0()
+        .p(px(2.))
+        .rounded(px(6.))
+        .bg(hex(Palette::SUBTLE))
+        .border_1()
+        .border_color(hex(Palette::BORDER))
+}
+
+/// 枠の中の 1 つ。`on` は選んでいる側。
+pub(super) fn segment(id: &'static str, label: &'static str, on: bool) -> Button {
+    Button::new(id)
+        .label(label)
+        .xsmall()
+        .ghost()
+        .selected(on)
+        .toggled(on)
+        .when(on, |b| {
+            b.bg(hex(Palette::TOGGLE_ON))
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+}
+
 /// 見出しのファイル名。フォルダはうすく添える（狭いときはフォルダから切れる）。
 pub(super) fn title_of(name: &str, folder: &str, full: String) -> Stateful<Div> {
     div()
@@ -478,18 +505,7 @@ fn layout_button(
     current: DiffLayout,
     on_right: bool,
 ) -> Button {
-    let on = this == current;
-    Button::new(id)
-        .label(label)
-        .xsmall()
-        .ghost()
-        .selected(on)
-        .toggled(on)
-        .when(on, |b| {
-            b.bg(hex(Palette::TOGGLE_ON))
-                .font_weight(FontWeight::SEMIBOLD)
-        })
-        .on_click(move |_, _, cx| set_layout(this, on_right, cx))
+    segment(id, label, this == current).on_click(move |_, _, cx| set_layout(this, on_right, cx))
 }
 
 /// 並べ方は、右パネルと一覧の下とで別々に覚える。

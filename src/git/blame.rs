@@ -81,14 +81,7 @@ impl Repo {
         let mut at = at.clone();
         let raw = loop {
             let found = match &at {
-                At::Commit { hash, .. } => {
-                    let out =
-                        self.run(["--literal-pathspecs", "ls-tree", "-z", hash, "--", path])?;
-                    // 形式: <mode> <type> <object>\t<path>
-                    let entry = out.split('\0').next().and_then(|e| e.split_once('\t'));
-                    let entry = entry.map(|(head, _)| head.split(' '));
-                    entry.and_then(|mut f| Some((f.next()?.to_string(), f.nth(1)?.to_string())))
-                }
+                At::Commit { hash, .. } => self.entry_at(hash, path)?,
                 At::Index => self.index_entry(path)?,
                 At::Worktree => {
                     let full = self.root().join(path);

@@ -94,8 +94,8 @@ impl RepoView {
         let list =
             w - sidebar_used - GAP * 2.0 - if self.detail_hidden { 0.0 } else { right + GAP };
         let body = h - TOP_H - GAP * 2.0;
-        // 行ごとの作者は幅が要るので、いつも一覧の下に出す
-        let wide = self.is_conflict_open() || self.blame.is_some();
+        // 行ごとの作者と画像は幅が要るので、いつも一覧の下に出す
+        let wide = self.is_conflict_open() || self.blame.is_some() || self.shows_pictures();
         let diff_on_right = !self.detail_hidden && right >= MIN_DIFF_W && !wide;
         let diff = self
             .diff_height
@@ -258,6 +258,7 @@ impl Render for RepoView {
                                 .clamp(120.0, f(size.height) * 0.8),
                         );
                     }
+                    Resizing::Swipe => this.drag_swipe(ev.position.x),
                     Resizing::Column {
                         boundary,
                         start_x,

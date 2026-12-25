@@ -22,6 +22,7 @@ use crate::ui::avatars::AvatarStore;
 use crate::ui::blame_view::ui_tests::*;
 use crate::ui::filter_ui_tests::*;
 use crate::ui::new_repo_ui_tests::*;
+use crate::ui::picture_view::ui_tests::*;
 use crate::ui::related_ui_tests::*;
 use crate::ui::repo_view::{RepoView, Selection};
 use crate::ui::search_ui_tests::*;
@@ -676,6 +677,9 @@ fn views_in_a_real_window() {
                 blame_reaches_hidden_and_unread_commits,
                 blame_follows_the_file,
                 blame_can_be_stopped,
+                pictures_show_both_sides,
+                pictures_follow_the_file,
+                svg_can_be_read_as_text,
             );
             *out.lock().unwrap() = errors;
             cx.update(|cx| cx.quit());

@@ -23,6 +23,9 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 notify = "8"
 ureq = { version = "3", features = ["json"] }
 encoding_rs = "0.8"
+# どちらも gpui-kit がすでに使っているもの。画像の差分では、読む大きさや中身を自分で決める
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
+resvg = { version = "0.49", default-features = false, features = ["raster-images", "system-fonts", "text"] }
 
 [build-dependencies]
 embed-resource = "3"

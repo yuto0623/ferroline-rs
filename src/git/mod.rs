@@ -13,6 +13,7 @@ mod job;
 pub mod lineage;
 pub mod ops;
 pub mod parse;
+pub mod picture;
 pub mod pull_all;
 pub mod remote;
 pub mod squash;

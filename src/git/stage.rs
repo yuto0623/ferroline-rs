@@ -181,6 +181,16 @@ impl Repo {
         }))
     }
 
+    /// そのコミットの時点の、ファイルのモードと中身のハッシュ。
+    pub(super) fn entry_at(&self, rev: &str, path: &str) -> GitResult<Option<(String, String)>> {
+        let out = self.run(["--literal-pathspecs", "ls-tree", "-z", rev, "--", path])?;
+        // 形式: <mode> <type> <object>\t<path>
+        let entry = out.split('\0').next().and_then(|e| e.split_once('\t'));
+        let mut fields = entry.map_or("", |(head, _)| head).split(' ');
+        let (mode, _, blob) = (fields.next(), fields.next(), fields.next());
+        Ok(mode.zip(blob).map(|(m, b)| (m.into(), b.into())))
+    }
+
     pub(super) fn blob(&self, hash: &str) -> GitResult<Vec<u8>> {
         self.run_exact(["cat-file", "blob", hash], None, &[])
     }

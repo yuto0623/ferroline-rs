@@ -32,6 +32,7 @@ use crate::ui::blame_view::Blame;
 use crate::ui::dialogs;
 use crate::ui::diff_view::{DiffRows, LinePicks};
 use crate::ui::file_list::FileLists;
+use crate::ui::picture_view::{Mode, Pictures};
 use crate::ui::tidy::Tidy;
 use crate::watch::RepoWatcher;
 
@@ -109,6 +110,8 @@ pub enum Resizing {
         start_y: f32,
         start_h: f32,
     },
+    /// 重ねた画像の、前と後の境目
+    Swipe,
     /// コミット一覧の列の幅
     Column {
         boundary: crate::settings::Boundary,
@@ -170,6 +173,10 @@ pub struct RepoView {
     /// 差分の代わりに見せている「行ごとの作者」
     pub(super) blame: Option<Blame>,
     pub(super) blame_gen: u64,
+    /// 差分の代わりに見せている画像
+    pub(super) pictures: Option<Pictures>,
+    /// 画像の見せ方。ほかの画像を開いても同じにする
+    pub(super) picture_mode: Mode,
     /// 解決画面（`open_file` の対象が `DiffTarget::Conflict` のとき）
     pub conflict: Option<ConflictState>,
     pub compare_with: Option<String>,
@@ -311,6 +318,8 @@ impl RepoView {
             line_picks: LinePicks::default(),
             blame: None,
             blame_gen: 0,
+            pictures: None,
+            picture_mode: Mode::default(),
             conflict: None,
             compare_with: None,
             comparison_base: None,
@@ -1021,6 +1030,7 @@ impl RepoView {
     }
 
     pub fn open(&mut self, file: OpenFile, cx: &mut Context<Self>) {
+        self.pictures = Pictures::of(&file);
         self.open_file = Some(file);
         self.blame = None;
         self.diff = None;
@@ -1038,6 +1048,7 @@ impl RepoView {
         } else if self.dismiss_tidy(cx) || self.dismiss_blame_card(cx) {
         } else if self.open_file.is_some()
             && self.blame.is_none()
+            && !self.shows_pictures()
             && !self.line_picks.lines.is_empty()
         {
             self.clear_line_picks(cx);
@@ -1051,6 +1062,7 @@ impl RepoView {
         self.open_file = None;
         self.diff = None;
         self.blame = None;
+        self.pictures = None;
         self.diff_rows = None;
         self.line_picks = LinePicks::default();
         self.conflict = None;
@@ -1129,6 +1141,7 @@ impl RepoView {
         }
         self.conflict = None;
         self.refresh_blame(cx);
+        self.refresh_pictures(cx);
         let repo = self.repo.clone();
         self.diff_gen += 1;
         let generation = self.diff_gen;

@@ -100,6 +100,10 @@ impl Palette {
     pub const ON_CLOSE: Tone = tone(0xffffff, 0xffffff);
     /// 名前変更・コピーの印
     pub const RENAMED: Tone = tone(0x005fb8, 0x7db6e8);
+    /// 画像の後ろに敷く市松模様の、濃いほう（薄いほうは BG）
+    pub const CHECK: Tone = tone(0xe6e6e6, 0x46484b);
+    /// 画像の境目のつまみの印。つまみは明暗どちらでも白い
+    pub const ON_KNOB: Tone = tone(0x1b1b1b, 0x1b1b1b);
 }
 
 /// マウスを乗せたときなど、下の色を少しだけ変える重ね色。

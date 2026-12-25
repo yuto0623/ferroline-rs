@@ -18,6 +18,7 @@ use crate::text;
 use crate::ui::SettingsGlobal;
 use crate::ui::dialogs::{self, icon_button};
 use crate::ui::new_repo::CloneTab;
+use crate::ui::picture_view;
 use crate::ui::pull_all;
 use crate::ui::repo_view::{RepoView, RepoViewEvent};
 use crate::ui::search_bar::{self, SearchBar};
@@ -809,6 +810,7 @@ fn debug_env(name: &str) -> Option<String> {
 
 impl Render for FerrolineApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        picture_view::drop_used(cx);
         let title = match self.active_tab() {
             Some(t) => format!("{} — {}", t.read(cx).repo.name(), text::APP_TITLE),
             None => match self.active_clone() {

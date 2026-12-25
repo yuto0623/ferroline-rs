@@ -7,6 +7,7 @@ use crate::git::blame::Cannot;
 use crate::git::diff::Locked;
 use crate::git::tidy::{Below, TidyRefusal};
 use crate::git::undo::{Kind, Place as Head, Plan, Refusal, Reset, Undone};
+use crate::picture::Unreadable as NoPicture;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -821,6 +822,58 @@ pub fn cannot_blame(why: Cannot) -> &'static str {
         Cannot::Submodule => "サブモジュールなので、行ごとの作者はありません",
         Cannot::Missing => "この版には、このファイルがありません",
     }
+}
+
+pub const PICTURES_SIDE: &str = "並べる";
+pub const PICTURES_SWIPE: &str = "重ねる";
+pub const PICTURES_FADE: &str = "透かす";
+pub const PICTURE_BEFORE: &str = "前";
+pub const PICTURE_AFTER: &str = "後";
+pub const PICTURE_ADDED: &str = "追加";
+pub const PICTURE_REMOVED: &str = "削除";
+pub const PICTURE_FIRST_FRAME: &str = "最初のコマ";
+pub const PICTURE_AS_TEXT: &str = "文字で見る";
+pub const PICTURE_AS_IMAGE: &str = "画像で見る";
+pub const PICTURES_FAILED: &str = "画像を読めませんでした";
+
+/// 画像を出せない理由。
+pub fn unreadable(why: NoPicture) -> String {
+    match why {
+        NoPicture::TooHeavy => "大きすぎるので、画像を出しません（64 MB まで）".into(),
+        NoPicture::TooManyPixels(w, h) => {
+            format!("大きすぎるので、画像を出しません（{w} × {h}。4,000 万画素まで）")
+        }
+        NoPicture::TooComplex => "中身が多すぎるので、画像を出しません".into(),
+        NoPicture::Broken => "壊れているため、画像を出せません".into(),
+        NoPicture::Unknown => "読めない形式なので、画像を出せません".into(),
+        NoPicture::Lfs => {
+            "Git LFS の画像ですが、中身がまだ手元にありません（git lfs pull で取り込めます）".into()
+        }
+        NoPicture::TooSlow => "時間がかかりすぎるので、読むのをやめました".into(),
+    }
+}
+
+/// ファイルの大きさ。
+pub fn file_size(bytes: u64) -> String {
+    let kb = bytes as f64 / 1024.0;
+    let mb = kb / 1024.0;
+    match bytes {
+        0..1024 => format!("{bytes} B"),
+        _ if kb < 9.95 => format!("{kb:.1} KB"),
+        _ if kb < 1023.5 => format!("{kb:.0} KB"),
+        _ if mb < 99.95 => format!("{mb:.1} MB"),
+        _ => format!("{mb:.0} MB"),
+    }
+}
+
+/// 前からの、ファイルの大きさの増えた分・減った分。変わらなければ空。
+pub fn size_change(before: u64, after: u64) -> String {
+    let sign = match after.cmp(&before) {
+        std::cmp::Ordering::Equal => return String::new(),
+        std::cmp::Ordering::Less => '−',
+        std::cmp::Ordering::Greater => '+',
+    };
+    format!("（{sign}{}）", file_size(after.abs_diff(before)))
 }
 
 /// 何行かの文を、1 行に収める。

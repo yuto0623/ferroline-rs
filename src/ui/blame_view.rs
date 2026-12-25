@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -19,7 +19,9 @@ use crate::git::{GitResult, parse::short};
 use crate::text;
 use crate::ui::avatars;
 use crate::ui::dialogs::{MONO, icon_button};
-use crate::ui::diff_view::{LINE_H, NO_W, cell_count, inline_width, message, title_of};
+use crate::ui::diff_view::{
+    LINE_H, NO_W, cell_count, inline_width, message, segment, segments, title_of,
+};
 use crate::ui::file_list::FileGroup;
 use crate::ui::repo_view::{OpenFile, RepoView, Selection};
 use crate::ui::theme::{LANE_COLORS, Palette, hex, hexa, lane_color, ui_font};
@@ -424,6 +426,7 @@ impl RepoView {
         self.open_file = None;
         self.diff = None;
         self.blame = None;
+        self.pictures = None;
     }
 
     /// その行を変える前の版を見る。
@@ -469,18 +472,6 @@ impl RepoView {
             At::Index => text::BLAME_INDEX.into(),
             At::Worktree => text::BLAME_WORKTREE.into(),
         };
-        let toggle = |id: &'static str, label: &'static str, on: bool| {
-            Button::new(id)
-                .label(label)
-                .xsmall()
-                .ghost()
-                .selected(on)
-                .toggled(on)
-                .when(on, |b| {
-                    b.bg(hex(Palette::TOGGLE_ON))
-                        .font_weight(FontWeight::SEMIBOLD)
-                })
-        };
         let header = div()
             .flex()
             .flex_row()
@@ -506,20 +497,12 @@ impl RepoView {
                     .child(at),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_shrink_0()
-                    .p(px(2.))
-                    .rounded(px(6.))
-                    .bg(hex(Palette::SUBTLE))
-                    .border_1()
-                    .border_color(hex(Palette::BORDER))
+                segments()
                     .child(
-                        toggle("show-diff", text::DIFF, false)
+                        segment("show-diff", text::DIFF, false)
                             .on_click(cx.listener(|this, _, _, cx| this.hide_blame(cx))),
                     )
-                    .child(toggle("show-blame", text::BLAME, true)),
+                    .child(segment("show-blame", text::BLAME, true)),
             )
             .child(
                 icon_button("close-diff", IconName::X, text::CLOSE)
