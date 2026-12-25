@@ -1,13 +1,18 @@
 //! サイドバー: ローカル・リモート・タグ・スタッシュの一覧（仕様書 4 章）。
 
+use std::collections::HashMap;
+
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::filter::View;
 use crate::git::parse::{ahead_behind, is_gone};
 use crate::git::{RefKind, RefLabel};
+use crate::related::{Group, Why};
 use crate::text;
 use crate::ui::commit_list::{DragPreview, DraggedBranch};
 use crate::ui::dialogs::icon_button;
@@ -30,8 +35,27 @@ enum Item {
         label: usize,
         depth: usize,
     },
+    /// 絞り込みで残ったブランチの区分の見出し
+    Group(&'static str),
+    /// 絞り込みの結果の中のブランチ
+    Picked {
+        label: usize,
+        depth: usize,
+        note: Note,
+    },
+    /// 隠しているブランチの数。押すと並びを開く
+    Hidden(usize),
     /// `refs.stashes` の添字
     Stash(usize),
+}
+
+/// 絞り込みの結果の行に添えるもの。
+#[derive(Clone, Copy, PartialEq)]
+enum Note {
+    Why(Why),
+    /// 条件に合わず隠れている
+    LeftOut,
+    ByHand,
 }
 
 /// すべての行を同じ高さにする（uniform_list の条件）
@@ -51,6 +75,7 @@ impl RepoView {
             .py(px(8.))
             .pl(px(6.))
             .text_size(px(13.))
+            .children((self.branch_count > 0).then(|| self.render_view_picker(cx)))
             .child(
                 uniform_list(
                     "sidebar",
@@ -78,6 +103,12 @@ impl RepoView {
                 .collect()
         };
 
+        if let Some(view) = self.filter.view() {
+            self.picked_items(view, &mut items);
+            self.other_items(true, &mut items);
+            return items;
+        }
+
         // ローカル
         let locals = of_kind(|k| *k == RefKind::Branch);
         items.push(Item::Header {
@@ -92,15 +123,87 @@ impl RepoView {
             );
         }
 
+        self.other_items(false, &mut items);
+        items
+    }
+
+    /// 絞り込みで残ったブランチを、残った理由ごとに並べる。続けて、隠しているブランチの数。
+    fn picked_items(&self, view: View<'_>, items: &mut Vec<Item>) {
+        // 手元のブランチがあればそれを、なければリモートブランチを出す
+        let mut by_name: HashMap<&str, usize> = HashMap::new();
+        for (i, l) in self.refs.labels.iter().enumerate() {
+            if let Some(name) = l.branch_key() {
+                let at = by_name.entry(name).or_insert(i);
+                if l.kind == RefKind::Branch {
+                    *at = i;
+                }
+            }
+        }
+        let mut last = None;
+        for e in &view.shown {
+            let Some(&label) = by_name.get(e.name.as_str()) else {
+                continue;
+            };
+            if last.replace(e.group) != Some(e.group) {
+                items.push(Item::Group(match e.group {
+                    Group::Origin => text::GROUP_ORIGIN,
+                    Group::Base => text::GROUP_BASE,
+                    Group::Child => text::GROUP_CHILD,
+                    Group::Unsure => text::GROUP_UNSURE,
+                    Group::Added => text::GROUP_ADDED,
+                }));
+            }
+            items.push(Item::Picked {
+                label,
+                depth: e.depth + 1,
+                note: Note::Why(e.why),
+            });
+        }
+        if view.hidden.is_empty() {
+            return;
+        }
+        items.push(Item::Hidden(view.hidden.len()));
+        if self.hidden_open {
+            items.extend(view.hidden.iter().filter_map(|(name, by_hand)| {
+                Some(Item::Picked {
+                    label: *by_name.get(name)?,
+                    depth: 1,
+                    note: if *by_hand {
+                        Note::ByHand
+                    } else {
+                        Note::LeftOut
+                    },
+                })
+            }));
+        }
+    }
+
+    /// リモート・タグ・スタッシュ。`names_only` なら、リモートはリモート名だけを並べる
+    /// （リモートブランチは、絞り込みの結果のほうに出ている）。
+    fn other_items(&self, names_only: bool, items: &mut Vec<Item>) {
+        let refs = &self.refs;
+        let open = |s: Section| !self.collapsed_sections.contains(&s);
+        let of_kind = |f: fn(&RefKind) -> bool| -> Vec<usize> {
+            (0..refs.labels.len())
+                .filter(|&i| f(&refs.labels[i].kind))
+                .collect()
+        };
         // リモート（リモートごとにまとめる）
         let remotes = of_kind(|k| matches!(k, RefKind::Remote { .. }));
         items.push(Item::Header {
             section: Section::Remote,
-            count: remotes.len(),
+            count: if names_only {
+                refs.remotes.len()
+            } else {
+                remotes.len()
+            },
         });
         if open(Section::Remote) {
             for (r, name) in refs.remotes.iter().enumerate() {
                 items.push(Item::Remote(r));
+                if names_only {
+                    continue;
+                }
                 items.extend(
                     remotes
                         .iter()
@@ -130,7 +233,6 @@ impl RepoView {
         if open(Section::Stashes) {
             items.extend((0..refs.stashes.len()).map(Item::Stash));
         }
-        items
     }
 
     fn sidebar_item(
@@ -165,10 +267,28 @@ impl RepoView {
                     &self.refs.labels[label],
                     current,
                     depth,
+                    None,
                     view,
                     cx,
                 )
                 .into_any_element(),
+            Item::Picked { label, depth, note } => {
+                let l = &self.refs.labels[label];
+                self.ref_row(("ref", label), l, current, depth, Some(note), view, cx)
+                    .into_any_element()
+            }
+            Item::Group(title) => div()
+                .flex()
+                .items_end()
+                .w_full()
+                .h(px(ROW_H))
+                .pl(px(12.))
+                .pb(px(4.))
+                .text_xs()
+                .text_color(hex(Palette::TEXT_DIM))
+                .child(title)
+                .into_any_element(),
+            Item::Hidden(count) => self.hidden_row(count, cx).into_any_element(),
             Item::Stash(i) => {
                 let s = self.refs.stashes[i].clone();
                 let v = view.clone();
@@ -192,6 +312,33 @@ impl RepoView {
                     .into_any_element()
             }
         }
+    }
+
+    /// 隠しているブランチの数の行。
+    fn hidden_row(&self, count: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let icon = if self.hidden_open {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        };
+        sidebar_row(("hidden-branches", 0), 1)
+            .border_t_1()
+            .border_color(shade(0.10))
+            .text_xs()
+            .text_color(hex(Palette::TEXT_DIM))
+            .child(Icon::new(icon).xsmall())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(text::HIDDEN_BRANCHES),
+            )
+            .child(text::branches_hidden(count))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.hidden_open = !this.hidden_open;
+                cx.notify();
+            }))
     }
 
     /// リモート名の行。乗せると URL と、自動フェッチの結果を出す。
@@ -296,12 +443,14 @@ impl RepoView {
             )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn ref_row(
         &self,
         id: (&'static str, usize),
         l: &RefLabel,
         current: Option<&str>,
         depth: usize,
+        note: Option<Note>,
         view: &WeakEntity<RepoView>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -312,6 +461,8 @@ impl RepoView {
         };
         let icon = match l.kind {
             RefKind::Branch if is_current => IconName::Check,
+            // 手元とリモートを混ぜて並べるときは、リモートにしかないことを印で示す
+            RefKind::Remote { .. } if note.is_some() => IconName::Globe,
             RefKind::Branch | RefKind::Remote { .. } => IconName::GitBranch,
             RefKind::Tag { .. } => IconName::Tag,
         };
@@ -324,7 +475,16 @@ impl RepoView {
         let current_s = current.map(str::to_string);
         let in_graph = self.index_of.contains_key(&l.target);
         let hidden = self.filter.hides(l);
-        let eye = self.eye_button(id.1, l, hidden, cx);
+        let eye = self.eye_button(id.1, l, hidden, note, cx);
+        let unsure = (note == Some(Note::Why(Why::Unsure)))
+            .then(|| self.unsure_mark(id.1, l.branch_key().unwrap_or_default(), cx));
+        let why = match note {
+            Some(Note::Why(Why::Fixed)) => Some(text::WHY_FIXED),
+            Some(Note::Why(Why::Record)) => Some(text::WHY_RECORD),
+            Some(Note::Why(Why::OnTop)) => Some(text::WHY_ON_TOP),
+            Some(Note::Why(Why::Trunk)) => Some(text::WHY_TRUNK),
+            _ => None,
+        };
         let mut row = sidebar_row(id, depth)
             .group(ROW_GROUP)
             .when(is_current, |d| {
@@ -367,6 +527,15 @@ impl RepoView {
                     .child(name),
             )
             .children(eye)
+            .children(unsure)
+            .when(note == Some(Note::ByHand), |d| {
+                d.child(div().flex_shrink_0().text_xs().child(text::HIDDEN_BY_HAND))
+            })
+            .when_some(why, |d, why| {
+                // 印や日付で名前が短く切れるので、名前も全部出す
+                let tip: SharedString = format!("{}\n{why}", l.name).into();
+                d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            })
             .when_some(track, |d, t| {
                 d.child(div().text_xs().text_color(hex(Palette::TEXT_DIM)).child(t))
             })
@@ -413,9 +582,12 @@ impl RepoView {
         id: usize,
         l: &RefLabel,
         hidden: bool,
+        note: Option<Note>,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let stays = match &l.kind {
+            // 条件で隠れているものは「隠しているブランチ」にまとまっているので、印は要らない
+            _ if note == Some(Note::LeftOut) => false,
             RefKind::Branch => hidden,
             RefKind::Remote { .. } => {
                 let local = format!("refs/heads/{}", l.remote_branch_name()?);
@@ -423,7 +595,9 @@ impl RepoView {
             }
             RefKind::Tag { .. } => return None,
         };
-        let (icon, tip) = if hidden {
+        let (icon, tip) = if note == Some(Note::LeftOut) {
+            (IconName::Eye, text::ADD_TO_VIEW)
+        } else if hidden {
             (IconName::EyeOff, text::SHOW_HIDDEN_BRANCH)
         } else {
             (IconName::Eye, text::HIDE_BRANCH)

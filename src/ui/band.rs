@@ -2,11 +2,12 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::filter::BranchFilter;
+use crate::filter::{BranchFilter, Rule};
 use crate::text;
 use crate::ui::repo_view::RepoView;
 use crate::ui::theme::{Palette, hex};
@@ -36,6 +37,37 @@ pub fn band(icon: IconName, body: impl IntoElement, actions: impl IntoElement) -
         .child(div().flex_shrink_0().child(actions))
 }
 
+/// 部品の多い帯。狭いときは文を折り返し、部品を次の段に送って、どちらも省かない。
+fn wrapping_band(icon: IconName, body: impl IntoElement, actions: impl IntoElement) -> Div {
+    let icon = Icon::new(icon).small().text_color(hex(Palette::ACCENT));
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_x(px(12.))
+        .gap_y(px(4.))
+        .min_h(px(40.))
+        .flex_shrink_0()
+        .px(px(12.))
+        .py(px(5.))
+        .bg(hex(Palette::SUBTLE))
+        .border_b_1()
+        .border_color(hex(Palette::BORDER))
+        .text_size(px(13.))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w(px(260.))
+                .items_center()
+                .gap(px(10.))
+                .child(icon)
+                .child(div().flex_1().min_w_0().child(body)),
+        )
+        .child(actions)
+}
+
 /// 帯に出す文と、太字にする範囲。`current` は隠しているいまのブランチ。
 fn filter_text(filter: &BranchFilter, current: Option<&str>) -> (String, usize) {
     let (mut s, bold) = match filter.only() {
@@ -54,6 +86,24 @@ fn filter_text(filter: &BranchFilter, current: Option<&str>) -> (String, usize) 
     (s, bold)
 }
 
+/// 条件で絞り込んでいるときに帯に出す文と、太字にする範囲。
+fn rule_text(filter: &BranchFilter, current: Option<&str>) -> Option<(String, usize)> {
+    let Rule::Related { base, .. } = filter.rule()?;
+    let bold = base.len();
+    let Some(view) = filter.view() else {
+        return Some((text::finding_related(base), bold));
+    };
+    let mut s = text::related_to(base, view.shown.len());
+    s += &text::hiding_count(view.hidden.len(), view.hidden_by_hand());
+    if view.narrowed {
+        s += text::NARROWED;
+    }
+    if let Some(current) = current {
+        s += &text::current_is_hidden(current);
+    }
+    Some((s, bold))
+}
+
 impl RepoView {
     /// 表示するブランチを絞り込んでいるときの帯。
     pub(super) fn render_filter_band(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -61,7 +111,9 @@ impl RepoView {
             return None;
         }
         let current = self.current_branch().filter(|c| self.filter.hides_name(c));
-        let (s, bold) = filter_text(&self.filter, current);
+        let by_rule = rule_text(&self.filter, current);
+        let wraps = by_rule.is_some();
+        let (s, bold) = by_rule.unwrap_or_else(|| filter_text(&self.filter, current));
         let tip: SharedString = s.clone().into();
         let strong = HighlightStyle {
             font_weight: Some(FontWeight::SEMIBOLD),
@@ -69,7 +121,7 @@ impl RepoView {
         };
         let body = div()
             .id("filter-text")
-            .truncate()
+            .when(!wraps, |d| d.truncate())
             .child(StyledText::new(s).with_highlights([(0..bold, strong)]))
             .tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
@@ -79,7 +131,35 @@ impl RepoView {
             .label(text::SHOW_ALL_BRANCHES)
             .small()
             .on_click(cx.listener(|this, _, _, cx| this.show_all_branches(cx)));
-        Some(band(IconName::Funnel, body, show_all).when(self.loading, |d| d.opacity(0.85)))
+        let band = match self.filter.rule() {
+            Some(rule) => {
+                let controls = self.rule_controls(rule, cx).child(show_all);
+                wrapping_band(IconName::Funnel, body, controls)
+            }
+            None => band(IconName::Funnel, body, show_all),
+        };
+        Some(band.when(self.loading, |d| d.opacity(0.85)))
+    }
+
+    /// 条件を変える部品。帯の右に置く。
+    fn rule_controls(&self, rule: &Rule, cx: &mut Context<Self>) -> Div {
+        let row = div().flex().flex_wrap().items_center().gap(px(10.));
+        let Rule::Related { base, children } = rule;
+        // 見ているブランチと今いるブランチが違うときだけ出す
+        let current = self.current_label().filter(|l| l.name != *base).cloned();
+        row.child(
+            Checkbox::new("related-children")
+                .label(text::SHOW_CHILDREN)
+                .checked(*children)
+                .small()
+                .on_click(cx.listener(|this, on: &bool, _, cx| this.set_related_children(*on, cx))),
+        )
+        .children(current.map(|l| {
+            Button::new("related-current")
+                .label(text::FOLLOW_CURRENT)
+                .small()
+                .on_click(cx.listener(move |this, _, _, cx| this.show_related_branches(&l, cx)))
+        }))
     }
 }
 

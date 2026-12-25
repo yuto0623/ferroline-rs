@@ -2,12 +2,18 @@
 //!
 //! 見た目だけの機能で、ブランチそのものには何もしない。ブランチは「リモート名を除いた名前」で
 //! 覚え、`feature/x` を隠すと、同じ名前のリモートブランチ（`origin/feature/x`）も一緒に隠す。
+//!
+//! どれを残すかを自動で決めるのが `Rule`。手で隠した分（`hidden`）は、その結果からさらに除く。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::git::lineage::Lineage;
 use crate::git::{RefKind, RefLabel, Refs};
+use crate::related::{Entry, Family, Group, Origins, Picks, Why};
 
 /// リポジトリごとの絞り込み。`state.json` にこの形のまま保存する。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,25 +23,109 @@ pub struct BranchFilter {
     only: Option<String>,
     /// 隠しているブランチ
     hidden: BTreeSet<String>,
+    /// 残すブランチを自動で決める条件（あるときは `only` を使わない）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule: Option<Rule>,
+    /// 条件では残らないが、加えて表示しているブランチ
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    added: BTreeSet<String>,
+    /// 使う人が直した分かれ元。すべて表示に戻しても残す
+    #[serde(skip_serializing_if = "Origins::is_empty")]
+    origins: Origins,
+    #[serde(skip)]
+    picked: Picked,
 }
 
-/// 絞り込みに使う名前。リモートブランチはリモート名を除く。タグには使わない。
-fn key(label: &RefLabel) -> Option<&str> {
-    match label.kind {
-        RefKind::Branch => Some(&label.name),
-        RefKind::Remote { .. } => label.remote_branch_name(),
-        RefKind::Tag { .. } => None,
+/// 残すブランチを自動で決める条件。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Rule {
+    /// `base` とつながりのあるブランチ。`children` は、そこから分かれたものも出すか
+    Related { base: String, children: bool },
+}
+
+/// 条件から求めた結果。
+#[derive(Debug, Clone, Default)]
+struct Picked(Option<Arc<Found>>);
+
+#[derive(Debug)]
+struct Found {
+    /// 何から求めたか。同じなら求め直さない
+    key: u64,
+    picks: Picks,
+    kept: HashSet<String>,
+    /// ブランチの名前の数（手元とリモートの同じ名前は 1 本）
+    total: usize,
+    rest: Vec<String>,
+    /// main など、多くのブランチの元になるブランチ
+    trunks: HashSet<String>,
+}
+
+/// 結果はリポジトリから求め直せるので、条件が同じなら同じ絞り込みとみなす。
+impl PartialEq for Picked {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for Picked {}
+
+/// 分かれ元の直し方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OriginFix {
+    /// 選んだブランチから分かれた
+    Child,
+    /// 選んだブランチの分かれ元
+    Origin,
+    Unrelated,
+    /// 直した内容を消して、自動に任せる
+    Auto,
+}
+
+/// 条件で絞り込んだ結果の並び。
+pub struct View<'a> {
+    pub shown: Vec<Entry>,
+    /// 隠しているブランチ。手で隠したものが先で、true が付く
+    pub hidden: Vec<(&'a str, bool)>,
+    pub narrowed: bool,
+}
+
+impl View<'_> {
+    pub fn hidden_by_hand(&self) -> usize {
+        self.hidden.iter().filter(|(_, by_hand)| *by_hand).count()
     }
 }
 
-fn all_names(refs: &Refs) -> BTreeSet<&str> {
+/// 絞り込みに使う名前。タグには使わない。
+fn key(label: &RefLabel) -> Option<&str> {
+    label.branch_key()
+}
+
+/// ブランチの名前。手元とリモートの同じ名前は 1 つにまとめる。
+pub fn all_names(refs: &Refs) -> BTreeSet<&str> {
     refs.labels.iter().filter_map(key).collect()
 }
 
 impl BranchFilter {
     /// 絞り込んでいるか。
     pub fn is_active(&self) -> bool {
-        self.only.is_some() || !self.hidden.is_empty()
+        self.only.is_some() || self.rule.is_some() || !self.hidden.is_empty()
+    }
+
+    /// 覚えておくものがないか。絞り込んでいなくても、直した分かれ元は覚えておく。
+    pub fn is_default(&self) -> bool {
+        *self == BranchFilter::default()
+    }
+
+    pub fn rule(&self) -> Option<&Rule> {
+        self.rule.as_ref()
+    }
+
+    /// 1 本だけ表示しているブランチか、つながりを見ているブランチ。
+    pub fn focus(&self) -> Option<&str> {
+        match &self.rule {
+            Some(Rule::Related { base, .. }) => Some(base),
+            None => self.only(),
+        }
     }
 
     pub fn only(&self) -> Option<&str> {
@@ -51,8 +141,179 @@ impl BranchFilter {
     pub fn hides_name(&self, name: &str) -> bool {
         match &self.only {
             Some(only) => only != name,
-            None => self.hidden.contains(name),
+            None => self.hidden.contains(name) || self.left_out(name),
         }
+    }
+
+    /// 条件で残らず、加えてもいないか。結果が出るまでは、何も除かない。
+    fn left_out(&self, name: &str) -> bool {
+        let found = self.found();
+        found.is_some_and(|f| !f.kept.contains(name) && !self.added.contains(name))
+    }
+
+    fn found(&self) -> Option<&Found> {
+        self.rule.as_ref().and(self.picked.0.as_deref())
+    }
+
+    /// 手で隠したのではなく、条件で隠れているか。
+    pub fn hidden_by_rule(&self, name: &str) -> bool {
+        self.left_out(name) && !self.hidden.contains(name)
+    }
+
+    /// 条件で絞り込んだ結果。条件がないときと、まだ求めていないときは None。
+    pub fn view(&self) -> Option<View<'_>> {
+        let found = self.found()?;
+        let by_hand = |name: &str| self.hidden.contains(name);
+        let mut shown: Vec<Entry> = (found.picks.entries.iter())
+            .filter(|e| !by_hand(&e.name))
+            .cloned()
+            .collect();
+        let added = (self.added.iter()).filter(|n| !found.kept.contains(*n) && !by_hand(n));
+        shown.extend(added.map(|n| Entry {
+            name: n.clone(),
+            group: Group::Added,
+            depth: 0,
+            why: Why::Fixed,
+        }));
+        let left = (found.rest.iter()).filter(|n| !by_hand(n) && !self.added.contains(*n));
+        let hidden = (self.hidden.iter().map(|n| (n.as_str(), true)))
+            .chain(left.map(|n| (n.as_str(), false)))
+            .collect();
+        Some(View {
+            shown,
+            hidden,
+            narrowed: found.picks.narrowed,
+        })
+    }
+
+    /// `view` の、表示している数とすべての数。
+    pub fn counts(&self) -> Option<(usize, usize)> {
+        let found = self.found()?;
+        let added = self.added.iter().filter(|n| !found.kept.contains(*n));
+        let shown = (found.kept.iter().chain(added))
+            .filter(|n| !self.hidden.contains(*n))
+            .count();
+        Some((shown, found.total))
+    }
+
+    /// `label` とつながりのあるブランチだけを表示する。手で隠した分は隠したままにする。
+    pub fn show_related(&mut self, label: &RefLabel) {
+        let Some(base) = key(label).map(str::to_string) else {
+            return;
+        };
+        self.hidden.remove(&base);
+        let children = match self.rule {
+            Some(Rule::Related { children, .. }) => children,
+            None => true,
+        };
+        self.set_rule(Rule::Related { base, children });
+    }
+
+    /// 「ここから分かれたものも出す」を切り替える。
+    pub fn set_children(&mut self, on: bool) {
+        if let Some(Rule::Related { children, .. }) = &mut self.rule {
+            *children = on;
+        }
+    }
+
+    fn set_rule(&mut self, rule: Rule) {
+        self.only = None;
+        self.added.clear();
+        self.rule = Some(rule);
+        self.picked = Picked::default();
+    }
+
+    /// すべて表示に戻す。直した分かれ元は残す。
+    pub fn show_all(&mut self) {
+        *self = BranchFilter {
+            origins: std::mem::take(&mut self.origins),
+            ..BranchFilter::default()
+        };
+    }
+
+    /// つながりを見ているブランチと `name` の関係を直す。
+    pub fn fix_origin(&mut self, name: &str, fix: OriginFix) {
+        let Some(Rule::Related { base, .. }) = &self.rule else {
+            return;
+        };
+        let (base, name) = (base.clone(), name.to_string());
+        // 分かれ元の側にあるなら、`name` のすぐ下にあるブランチの分かれ元が `name` になっている
+        let entries = self.found().map_or(&[][..], |f| &f.picks.entries);
+        let below = entries.windows(2).find_map(|e| {
+            let up = e[0].group == Group::Origin && e[0].name == name;
+            up.then(|| e[1].name.clone())
+        });
+        let points_at_name = |o: Option<&Option<String>>| o == Some(&Some(name.clone()));
+        match fix {
+            OriginFix::Child => {
+                if let Some(below) = &below
+                    && points_at_name(self.origins.get(below))
+                {
+                    self.origins.remove(below);
+                }
+                self.origins.insert(name, Some(base));
+            }
+            OriginFix::Origin => {
+                if self.origins.get(&name) == Some(&Some(base.clone())) {
+                    self.origins.remove(&name);
+                }
+                self.origins.insert(base, Some(name));
+            }
+            OriginFix::Unrelated => {
+                self.origins.insert(below.unwrap_or(name), None);
+            }
+            OriginFix::Auto => {
+                if points_at_name(self.origins.get(&base)) {
+                    self.origins.remove(&base);
+                }
+                self.origins.remove(&name);
+            }
+        }
+    }
+
+    /// 分かれ元を直せるブランチか。見ているブランチそのものと、main などの幹は直せない。
+    pub fn can_fix_origin(&self, name: &str) -> bool {
+        self.focus() != Some(name) && self.found().is_some_and(|f| !f.trunks.contains(name))
+    }
+
+    /// 残すブランチを求め直す必要があるか。
+    pub fn needs_pick(&self, refs: &Refs, now: i64) -> bool {
+        self.rule.is_some()
+            && self
+                .found()
+                .is_none_or(|f| f.key != self.pick_key(refs, now))
+    }
+
+    /// 結果を決めるもの全部をまとめた値。日数で数えるので、時刻は 1 時間ごとに丸める。
+    fn pick_key(&self, refs: &Refs, now: i64) -> u64 {
+        let mut h = DefaultHasher::new();
+        (&self.rule, &self.origins, &refs.head_branch, now / 3600).hash(&mut h);
+        for l in &refs.labels {
+            (&l.full_name, &l.target).hash(&mut h);
+        }
+        h.finish()
+    }
+
+    /// 条件に合うブランチを求める。
+    pub fn pick(&mut self, refs: &Refs, lineage: &Lineage, now: i64) {
+        let Some(rule) = &self.rule else { return };
+        let family = Family::new(refs, lineage);
+        let picks = match rule {
+            Rule::Related { base, children } => family.related(base, *children, &self.origins, now),
+        };
+        let kept: HashSet<String> = picks.entries.iter().map(|e| e.name.clone()).collect();
+        let names = all_names(refs);
+        self.picked = Picked(Some(Arc::new(Found {
+            key: self.pick_key(refs, now),
+            total: names.len(),
+            rest: (names.into_iter())
+                .filter(|n| !kept.contains(*n))
+                .map(str::to_string)
+                .collect(),
+            trunks: lineage.trunks.iter().map(|t| t.name.clone()).collect(),
+            picks,
+            kept,
+        })));
     }
 
     /// このラベルを隠しているか。タグは隠さない。
@@ -63,15 +324,13 @@ impl BranchFilter {
     /// このラベルのブランチだけを表示する。
     pub fn show_only(&mut self, label: &RefLabel) {
         if let Some(k) = key(label) {
-            *self = BranchFilter {
-                only: Some(k.to_string()),
-                hidden: BTreeSet::new(),
-            };
+            self.show_all();
+            self.only = Some(k.to_string());
         }
     }
 
     /// 隠す・表示するを切り替える。1 本だけの表示からは、今の見え方のまま
-    /// 「それ以外を隠している」に変えてから切り替える。
+    /// 「それ以外を隠している」に変えてから切り替える。条件で隠れているものは、条件に加える。
     pub fn toggle(&mut self, label: &RefLabel, refs: &Refs) {
         let Some(k) = key(label) else { return };
         if let Some(only) = self.only.take() {
@@ -81,8 +340,14 @@ impl BranchFilter {
                 .map(str::to_string)
                 .collect();
         }
-        if !self.hidden.remove(k) {
+        if !self.hides_name(k) {
+            self.added.remove(k);
             self.hidden.insert(k.to_string());
+            return;
+        }
+        self.hidden.remove(k);
+        if self.left_out(k) {
+            self.added.insert(k.to_string());
         }
     }
 
@@ -101,38 +366,68 @@ impl BranchFilter {
         if self.only.as_deref() == Some(old) {
             self.only = Some(new.to_string());
         }
-        if self.hidden.contains(old) {
-            self.hidden.insert(new.to_string());
+        for names in [&mut self.hidden, &mut self.added] {
+            if names.contains(old) {
+                names.insert(new.to_string());
+            }
+        }
+        if let Some(Rule::Related { base, .. }) = &mut self.rule
+            && base == old
+        {
+            *base = new.to_string();
+        }
+        if let Some(origin) = self.origins.get(old).cloned() {
+            self.origins.insert(new.to_string(), origin);
+        }
+        for origin in self.origins.values_mut().flatten() {
+            if origin == old {
+                *origin = new.to_string();
+            }
         }
     }
 
-    /// もうないブランチを外す。1 本だけ表示していたブランチが消えたら、すべて表示に戻る。
+    /// もうないブランチを外す。1 本だけ表示していたブランチや、つながりを見ていたブランチが
+    /// 消えたら、すべて表示に戻る。
     pub fn prune(&mut self, refs: &Refs) {
-        if !self.is_active() {
+        if self.is_default() {
             return;
         }
         let names = all_names(refs);
         if self.only.as_deref().is_some_and(|o| !names.contains(o)) {
             self.only = None;
         }
+        if let Some(Rule::Related { base, .. }) = &self.rule
+            && !names.contains(base.as_str())
+        {
+            self.rule = None;
+            self.added.clear();
+        }
         self.hidden.retain(|h| names.contains(h.as_str()));
+        self.added.retain(|a| names.contains(a.as_str()));
+        self.origins.retain(|name, origin| {
+            let exists = |n: &str| names.contains(n);
+            exists(name) && origin.as_deref().is_none_or(exists)
+        });
     }
 
     /// 一覧の起点にするブランチと、隠しているブランチのコミット。
     ///
     /// `include_remotes` が false なら、リモートブランチは起点にしない。ただし、リモートにしか
-    /// ないブランチを 1 本だけ表示しているときは、それを出す。
+    /// ないブランチを 1 本だけ表示しているときや、そのつながりを見ているときは、それを出す。
     pub fn tips<'a>(&self, refs: &'a Refs, include_remotes: bool) -> Tips<'a> {
         let (hidden, shown): (Vec<_>, Vec<_>) = refs
             .labels
             .iter()
             .filter(|l| !matches!(l.kind, RefKind::Tag { .. }))
             .partition(|l| self.hides(l));
-        let local = shown.iter().any(|l| l.kind == RefKind::Branch);
-        let remotes = include_remotes || (self.only.is_some() && !local);
+        let focus = self.focus();
+        let local = (shown.iter()).any(|l| l.kind == RefKind::Branch && key(l) == focus);
         let mut shown: Vec<&str> = shown
             .into_iter()
-            .filter(|l| l.kind == RefKind::Branch || remotes)
+            .filter(|l| {
+                let focused = !local && focus.is_some() && key(l) == focus;
+                l.kind == RefKind::Branch || include_remotes || focused
+            })
             .map(|l| l.target.as_str())
             .collect();
         // ブランチにいないとき（detached HEAD）のコミットには隠す印がないので、いつも出す
@@ -142,7 +437,7 @@ impl BranchFilter {
         Tips {
             shown,
             hidden: hidden.into_iter().map(|l| l.target.as_str()).collect(),
-            tags: self.only.is_none(),
+            tags: self.only.is_none() && self.rule.is_none(),
         }
     }
 }

@@ -6,6 +6,7 @@
 pub mod conflict;
 pub mod create;
 pub mod diff;
+pub mod lineage;
 pub mod ops;
 pub mod parse;
 pub mod pull_all;

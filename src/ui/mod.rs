@@ -23,6 +23,9 @@ mod new_repo_ui_tests;
 pub mod operations;
 mod platform;
 mod pull_all;
+mod related;
+#[cfg(all(test, windows))]
+mod related_ui_tests;
 mod remotes;
 pub mod repo_view;
 mod search_bar;

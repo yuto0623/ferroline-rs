@@ -808,7 +808,7 @@ impl Repo {
 }
 
 /// スレッドの結果を受け取る（中で落ちたらエラーにする）。
-fn join<T>(h: std::thread::ScopedJoinHandle<'_, GitResult<T>>) -> GitResult<T> {
+pub(super) fn join<T>(h: std::thread::ScopedJoinHandle<'_, GitResult<T>>) -> GitResult<T> {
     h.join().unwrap_or_else(|_| {
         Err(GitError {
             command: "git".into(),

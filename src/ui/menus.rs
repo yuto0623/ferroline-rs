@@ -4,6 +4,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
+use crate::filter::Rule;
 use crate::git::{RefKind, RefLabel, Side, StashEntry};
 use crate::settings::{ListColumn, ShownColumns};
 use crate::text;
@@ -28,9 +29,12 @@ fn filter_items(
     cx: &App,
 ) -> PopupMenu {
     let Some(v) = view.upgrade() else { return menu };
-    let filter = &v.read(cx).filter;
+    let v = v.read(cx);
+    let filter = &v.filter;
     let hidden = filter.hides(label);
     let is_only = filter.only().is_some() && !hidden;
+    let name = label.branch_key().unwrap_or_default();
+    let related = matches!(filter.rule(), Some(Rule::Related { .. }));
     let only = if is_only {
         item(view, text::SHOW_ALL_BRANCHES, |this, _, cx| {
             this.show_all_branches(cx)
@@ -44,14 +48,40 @@ fn filter_items(
         .icon(IconName::Funnel)
     };
     let (title, icon) = if hidden {
-        (text::SHOW_HIDDEN_BRANCH, IconName::Eye)
+        let by_rule = filter.hidden_by_rule(name);
+        let title = if by_rule {
+            text::ADD_TO_VIEW
+        } else {
+            text::SHOW_HIDDEN_BRANCH
+        };
+        (title, IconName::Eye)
     } else {
         (text::HIDE_BRANCH, IconName::EyeOff)
     };
-    let l = label.clone();
-    menu.separator()
+    let (l, l2) = (label.clone(), label.clone());
+    let mut menu = menu.separator();
+    // もうこのブランチのつながりを見ているなら出さない
+    if !(related && filter.focus() == Some(name)) {
+        menu = menu.item(
+            item(view, text::SHOW_RELATED, move |this, _, cx| {
+                this.show_related_branches(&l2, cx)
+            })
+            .icon(IconName::GitBranch),
+        );
+    }
+    menu = menu
         .item(only)
-        .item(item(view, title, move |this, _, cx| this.toggle_branch(&l, cx)).icon(icon))
+        .item(item(view, title, move |this, _, cx| this.toggle_branch(&l, cx)).icon(icon));
+    if related && filter.can_fix_origin(name) {
+        let name = name.to_string();
+        menu = menu.item(
+            item(view, text::FIX_ORIGIN, move |this, w, cx| {
+                this.ask_origin(name.clone(), w, cx)
+            })
+            .icon(IconName::Pencil),
+        );
+    }
+    menu
 }
 
 fn copy_item(label: &'static str, value: String) -> PopupMenuItem {

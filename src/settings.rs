@@ -554,10 +554,10 @@ impl AppState {
     /// 絞り込みを覚える。変わったら true。
     pub fn set_branch_filter(&mut self, root: &Path, filter: &BranchFilter) -> bool {
         let before = self.branch_filters.get(root);
-        if before == filter.is_active().then_some(filter) {
+        if before == (!filter.is_default()).then_some(filter) {
             return false;
         }
-        if filter.is_active() {
+        if !filter.is_default() {
             self.branch_filters
                 .insert(root.to_path_buf(), filter.clone());
         } else {

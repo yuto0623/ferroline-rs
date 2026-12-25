@@ -5,6 +5,7 @@ pub mod avatar;
 pub mod filter;
 pub mod git;
 pub mod graph;
+pub mod related;
 pub mod search;
 pub mod settings;
 pub mod text;

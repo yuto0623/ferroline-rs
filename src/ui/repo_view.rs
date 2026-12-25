@@ -170,6 +170,10 @@ pub struct RepoView {
     pub collapsed_sections: HashSet<Section>,
     /// 表示するブランチの絞り込み。`set_filter` で変える
     pub(super) filter: BranchFilter,
+    /// ブランチの名前の数（手元とリモートの同じ名前は 1 本と数える）
+    pub(super) branch_count: usize,
+    /// サイドバーで、隠しているブランチの並びを開いているか
+    pub(super) hidden_open: bool,
     /// 絞り込みを変えた直後か。選んでいたコミットが隠れたら、見えているものを選び直す
     filter_changed: bool,
     pub collapsed_dirs: HashSet<String>,
@@ -276,6 +280,8 @@ impl RepoView {
             diff_scroll: UniformListScrollHandle::new(),
             collapsed_sections: HashSet::new(),
             filter: BranchFilter::default(),
+            branch_count: 0,
+            hidden_open: false,
             filter_changed: false,
             collapsed_dirs: HashSet::new(),
             file_lists: FileLists::default(),
@@ -444,8 +450,9 @@ impl RepoView {
         self.search_index = l.search_index;
         self.index_of = graph::index_by_hash(self.commits.iter().map(|c| c.hash.as_str()));
         self.refs = l.refs;
-        if self.filter != l.filter {
-            self.filter = l.filter;
+        self.branch_count = crate::filter::all_names(&self.refs).len();
+        // 条件が同じでも、残すブランチの求め直した結果が入っている
+        if std::mem::replace(&mut self.filter, l.filter.clone()) != l.filter {
             cx.emit(RepoViewEvent::FilterChanged);
         }
         self.status = l.status;
@@ -723,22 +730,41 @@ impl RepoView {
     }
 
     pub fn show_all_branches(&mut self, cx: &mut Context<Self>) {
-        self.set_filter(BranchFilter::default(), cx);
+        let mut filter = self.filter.clone();
+        filter.show_all();
+        self.set_filter(filter, cx);
     }
 
-    /// 選んでいたコミットが絞り込みで隠れたとき、1 本だけ表示しているブランチか今のブランチの
+    /// このブランチとつながりのあるものだけを表示する。
+    pub fn show_related_branches(&mut self, label: &RefLabel, cx: &mut Context<Self>) {
+        let mut filter = self.filter.clone();
+        filter.show_related(label);
+        self.set_filter(filter, cx);
+    }
+
+    /// 「ここから分かれたものも出す」を切り替える。
+    pub(super) fn set_related_children(&mut self, on: bool, cx: &mut Context<Self>) {
+        let mut filter = self.filter.clone();
+        filter.set_children(on);
+        self.set_filter(filter, cx);
+    }
+
+    /// 今いるブランチのラベル。ブランチにいないときと、まだコミットがないときは None。
+    pub(super) fn current_label(&self) -> Option<&RefLabel> {
+        let current = self.current_branch()?;
+        self.refs.branches().find(|l| l.name == current)
+    }
+
+    /// 選んでいたコミットが絞り込みで隠れたとき、見ているブランチか今のブランチの
     /// 先頭を選ぶ。どちらも見えなければ、いちばん上のコミットを選ぶ。
     fn select_visible_tip(&mut self, cx: &mut Context<Self>) {
-        let of_only = self.filter.only().and_then(|only| {
-            let mut shown = self
-                .refs
-                .labels
-                .iter()
-                .filter(|l| !matches!(l.kind, RefKind::Tag { .. }) && !self.filter.hides(l));
-            let local = shown.clone().find(|l| l.name == only);
+        let of_focus = self.filter.focus().and_then(|focus| {
+            let mut shown = (self.refs.labels.iter())
+                .filter(|l| l.branch_key() == Some(focus) && !self.filter.hides(l));
+            let local = shown.clone().find(|l| l.kind == RefKind::Branch);
             local.or_else(|| shown.next()).map(|l| l.target.clone())
         });
-        let tip = of_only
+        let tip = of_focus
             .or_else(|| self.refs.head.clone())
             .filter(|h| self.index_of.contains_key(h))
             .or_else(|| self.commits.first().map(|c| c.hash.clone()));
@@ -1351,6 +1377,10 @@ fn load_all(
             let refs = repo.refs();
             let commits = refs.as_ref().map_err(GitError::clone).and_then(|refs| {
                 filter.prune(refs);
+                let now = chrono::Utc::now().timestamp();
+                if filter.needs_pick(refs, now) {
+                    filter.pick(refs, &repo.lineage(refs)?, now);
+                }
                 if filter.is_active() {
                     repo.log_tips(limit, order, &filter.tips(refs, remotes))
                 } else {

@@ -597,6 +597,79 @@ pub fn current_is_hidden(name: &str) -> String {
     format!("（今のブランチ {name} は隠れています）")
 }
 
+pub const VIEW_TOOLTIP: &str = "表示するブランチを選ぶ";
+pub const VIEW_ALL: &str = "すべてのブランチ";
+pub const VIEW_ONLY: &str = "1 本だけ";
+pub const VIEW_SOME_HIDDEN: &str = "一部を隠しています";
+pub const VIEW_RELATED: &str = "つながりだけ";
+pub const VIEW_RELATED_NO_BRANCH: &str =
+    "今はブランチにいません。見たいブランチを右クリックして選んでください";
+pub fn view_all_hint(total: usize) -> String {
+    format!("{total} 本を全部出す")
+}
+pub fn view_related_hint(current: &str) -> String {
+    format!("今のブランチ {current} と、その元、そこから分かれたもの")
+}
+pub fn shown_of(shown: usize, total: usize) -> String {
+    if shown == total {
+        format!("{total} 本")
+    } else {
+        format!("{shown} / {total} 本")
+    }
+}
+pub const SHOW_RELATED: &str = "つながりのあるブランチだけを表示";
+pub const ADD_TO_VIEW: &str = "この表示に加える";
+pub const FIX_ORIGIN: &str = "分かれ元を直す…";
+
+pub const GROUP_ORIGIN: &str = "分かれ元";
+pub const GROUP_BASE: &str = "選んだブランチ";
+pub const GROUP_CHILD: &str = "ここから分かれた";
+pub const GROUP_UNSURE: &str = "関係がはっきりしない";
+pub const GROUP_ADDED: &str = "自分で加えた";
+pub const HIDDEN_BRANCHES: &str = "隠しているブランチ";
+pub const HIDDEN_BY_HAND: &str = "手で隠した";
+pub const UNSURE_MARK: &str = "元が不明";
+pub const UNSURE_TOOLTIP: &str = "押すと、自分で決められます";
+pub const WHY_FIXED: &str = "自分で決めました";
+pub const WHY_RECORD: &str = "ブランチを作ったときの記録から";
+pub const WHY_ON_TOP: &str = "コミットのつながりからの推測";
+pub const WHY_TRUNK: &str =
+    "ほかのブランチの上にないので、おおもとのブランチから分かれたと見ています";
+
+/// 残っている数が決まる前の帯。
+pub fn finding_related(base: &str) -> String {
+    format!("{base} とつながるブランチを調べています…")
+}
+pub fn related_to(base: &str, shown: usize) -> String {
+    format!("{base} とつながる {shown} 本だけを表示")
+}
+/// 隠している数。手で隠した分があれば、それも書く。
+pub fn hiding_count(hidden: usize, by_hand: usize) -> String {
+    match by_hand {
+        0 => format!("（{hidden} 本を隠しています）"),
+        n => format!("（{hidden} 本を隠しています。うち {n} 本は手で隠したもの）"),
+    }
+}
+pub const NARROWED: &str = "多いので、30 日以内に動いたものだけです。";
+pub const SHOW_CHILDREN: &str = "ここから分かれたものも出す";
+pub const FOLLOW_CURRENT: &str = "今のブランチに合わせる";
+
+pub const TITLE_FIX_ORIGIN: &str = "分かれ元を直す";
+pub const ORIGIN_CHILD: &str = "選んだブランチから分かれた";
+pub const ORIGIN_ORIGIN: &str = "選んだブランチの分かれ元";
+pub const ORIGIN_UNRELATED: &str = "関係ない（この表示から外す）";
+pub const ORIGIN_AUTO: &str = "自動に任せる（自分で決めた内容を消す）";
+pub const ORIGIN_PROMISE: &str = "変わるのは ferroline の表示だけです。ブランチには何もしません。";
+pub const DECIDE: &str = "決める";
+pub fn origin_is_unsure(base: &str) -> String {
+    format!(
+        "選んだブランチ {base} と途中まで同じです。ただ、どちらが先にあったかは Git に残っていません。"
+    )
+}
+pub fn origin_question(base: &str) -> String {
+    format!("選んだブランチ {base} との関係を決めます。")
+}
+
 // ---- コミット一覧 ----
 pub const UNCOMMITTED: &str = "未コミットの変更";
 pub const COL_LABELS: &str = "ブランチ / タグ";
