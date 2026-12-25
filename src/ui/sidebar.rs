@@ -564,6 +564,11 @@ impl RepoView {
             Some(Note::Why(Why::Trunk)) => Some(text::WHY_TRUNK),
             _ => None,
         };
+        // 日付や印で名前が短く切れるので、名前も全部出す
+        let tip = note.map(|_| match why {
+            Some(why) => SharedString::from(format!("{}\n{why}", l.name)),
+            None => l.name.clone().into(),
+        });
         let mut row = sidebar_row(id, depth)
             .group(ROW_GROUP)
             .when(is_current, |d| {
@@ -588,13 +593,18 @@ impl RepoView {
             })
             .child(
                 div()
+                    .id("mark")
                     .flex_shrink_0()
                     .text_color(hex(if is_current {
                         Palette::ACCENT
                     } else {
                         Palette::TEXT_DIM
                     }))
-                    .child(icon),
+                    .child(icon)
+                    // 行全体に付けると、すぐ右クリックしたときにメニューの上に残る
+                    .when_some(tip, |d, tip| {
+                        d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    }),
             )
             .child(
                 div()
@@ -618,11 +628,6 @@ impl RepoView {
             })
             .when(note == Some(Note::ByHand), |d| {
                 d.child(div().flex_shrink_0().text_xs().child(text::HIDDEN_BY_HAND))
-            })
-            .when_some(why, |d, why| {
-                // 印や日付で名前が短く切れるので、名前も全部出す
-                let tip: SharedString = format!("{}\n{why}", l.name).into();
-                d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
             .when_some(track, |d, t| {
                 d.child(div().text_xs().text_color(hex(Palette::TEXT_DIM)).child(t))
