@@ -20,7 +20,7 @@ use super::parse::{Head, short};
 use super::{GitError, GitResult, Repo};
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// 覚えておく操作の数。
 const LIMIT: usize = 30;
@@ -663,6 +663,17 @@ impl Repo {
         let dropped = log.records.split_off(log.records.len().min(LIMIT));
         self.save_undo_log(&log)?;
         self.release(&dropped)
+    }
+
+    /// いちばん新しい記録が `ours` なら忘れる。
+    pub(super) fn forget_newest(&self, ours: impl Fn(&Record) -> bool) -> GitResult<()> {
+        let mut log = self.undo_log();
+        if !log.records.first().is_some_and(ours) {
+            return Ok(());
+        }
+        let gone = log.records.remove(0);
+        self.save_undo_log(&log)?;
+        self.release(&[gone])
     }
 
     /// 要らなくなった記録が押さえていたものを放す。
@@ -1452,7 +1463,7 @@ impl Repo {
 
     /// 電源が切れたときなどに残った、ステージの鍵のファイルをどける。
     /// 動いている git のものかもしれないので、しばらく変わっていないものだけにする。
-    fn clear_stale_lock(&self) -> GitResult<()> {
+    pub(super) fn clear_stale_lock(&self) -> GitResult<()> {
         let lock = self.git_dir().join("index.lock");
         let Ok(age) = std::fs::metadata(&lock)
             .and_then(|m| m.modified())

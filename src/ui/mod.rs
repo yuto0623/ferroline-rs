@@ -34,6 +34,7 @@ mod search_ui_tests;
 mod settings_view;
 pub mod sidebar;
 pub mod theme;
+mod tidy;
 mod undo;
 #[cfg(all(test, windows))]
 mod undo_ui_tests;
@@ -109,6 +110,8 @@ icon_assets!(
         GitMerge,
         Lock,
         Funnel,
+        GripVertical,
+        CornerDownLeft,
         Layers,
         X,
     ]

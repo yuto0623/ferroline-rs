@@ -129,6 +129,10 @@ pub fn commit_menu(
         .item(item(view, text::RESET_TO_HERE, {
             let h = h.clone();
             move |this, w, cx| this.ask_reset(h.clone(), w, cx)
+        }))
+        .item(item(view, text::TIDY_FROM_HERE, {
+            let h = h.clone();
+            move |this, w, cx| this.ask_tidy(h.clone(), w, cx)
         }));
     if selected_other {
         menu = menu

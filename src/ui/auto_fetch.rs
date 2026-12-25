@@ -28,6 +28,7 @@ impl RepoView {
             && !self.loading
             && self.loaded_once
             && self.in_progress.is_none()
+            && self.tidy_progress.is_none()
             && !self.status.conflicted();
         if !free {
             return;

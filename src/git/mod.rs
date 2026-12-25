@@ -12,6 +12,7 @@ pub mod parse;
 pub mod pull_all;
 pub mod remote;
 pub mod squash;
+pub mod tidy;
 pub mod undo;
 pub mod watched;
 

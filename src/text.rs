@@ -3,6 +3,7 @@
 //! git の用語はカタカナにし、ブランチ名・ファイル名などの git の中の名前は訳さない。
 //! git が返すエラー文は訳さずにそのまま見せ、ここでは見出しだけを用意する。
 
+use crate::git::tidy::{Below, TidyRefusal};
 use crate::git::undo::{Kind, Place as Head, Plan, Refusal, Reset, Undone};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -1398,6 +1399,211 @@ pub fn undone(u: &Undone, message_back: bool) -> (String, String) {
         detail.push_str("コミットしていなかった変更は、スタッシュにあります");
     }
     (title, detail)
+}
+
+// ---- コミットの整理 ----
+
+pub const TIDY_NO_STASH: &str = "コミットしていない変更をよけられませんでした。";
+pub const TIDY_KEPT_CHANGES: &str = "コミットの整理をやめたときの変更";
+pub const TIDY_FROM_HERE: &str = "ここから上のコミットを整理…";
+pub const TIDY_CHECK: &str = "コミットの整理の準備";
+pub const TIDY_HINT: &str = "上が新しい順。つまみを動かすと並べ替わります";
+pub const TIDY_CLOSE: &str = "やめる";
+pub const TIDY_ASK: &str = "整理する…";
+pub const TIDY_KEEP: &str = "そのまま";
+pub const TIDY_REWORD: &str = "メッセージを直す";
+pub const TIDY_FOLD: &str = "下にまとめる";
+pub const TIDY_DROP: &str = "削除";
+pub const TIDY_UP: &str = "上へ移動";
+pub const TIDY_DOWN: &str = "下へ移動";
+pub const TIDY_LOCKED: &str = "プッシュ済み";
+pub const TIDY_PUBLISHED: &str =
+    "ここから下はプッシュ済み。ほかの人が使っているかもしれないので、触りません";
+pub const TIDY_OPEN_PUBLISHED: &str = "プッシュ済みも整理する…";
+pub const TIDY_REWORDED: &str = "書き直し";
+pub const TIDY_HAS_PUBLISHED: &str = "プッシュ済みのコミットも書き換わります。";
+pub const TIDY_HAS_PUBLISHED_WHY: &str = "整理すると、次のプッシュは強制プッシュになります。";
+pub const TIDY_NOTHING_MINE: &str = "プッシュしていないコミットはありません。";
+pub const TIDY_NOT_ALL: &str = "全部のコミットは削除できません。まとめて取り消すときは、\
+右クリックの「現在のブランチをここへリセット」を使ってください。";
+pub const TIDY_UNDO_LATER: &str = "整理したあとも、ツールバーの「元に戻す」で今の状態に戻せます。";
+pub const TITLE_TIDY: &str = "コミットを整理";
+pub const TITLE_CANNOT_TIDY: &str = "コミットを整理できません";
+pub const TIDY_RUN: &str = "整理する";
+pub const TIDY_ONLY_MINE: &str = "プッシュしていないコミットだけなので、ほかの人には影響しません";
+pub const TIDY_CAN_UNDO: &str = "終わったあと「元に戻す」で、今の状態に戻せます";
+pub const TIDY_REWRITES: &str = "プッシュ済みのコミットを書き換えます。";
+pub const TIDY_REWRITES_WHY: [&str; 2] = [
+    "・次のプッシュは強制プッシュ（force-with-lease）になります。勝手には送りません。",
+    "・同じブランチを使っている人は、手元と食い違います。先に知らせてください。",
+];
+pub const TIDY_AGREE: &str = "ほかの人に影響することを確かめました";
+pub const TIDY_DONE: &str = "ツールバーの「元に戻す」で、整理する前に戻せます";
+pub const TIDY_LEFT_IN_STASH: &str =
+    "よけた変更は、整理した結果とぶつかるので、スタッシュに残しました";
+pub const TIDY_STOPPED: &str = "コミットの整理が途中で止まりました";
+pub const TIDY_CONFLICTED: &str =
+    "コミットの整理がコンフリクトで止まりました。解決して続けるか、中止して元に戻せます。";
+pub const TIDY_ABORT_OP: &str = "コミットの整理の中止";
+pub const TIDY_OP: &str = "コミットの整理";
+pub const TIDY_CONTINUE_OP: &str = "コミットの整理の続き";
+pub const TIDY_CONFIRM_SKIP: &str =
+    "このコミットの変更を入れずに、整理を続けます。「元に戻す」で、整理する前に戻せます。";
+pub const TIDY_ABORT: &str = "中止して元に戻す";
+pub const TITLE_ABORT_TIDY: &str = "コミットの整理を中止";
+pub const TIDY_CONFIRM_ABORT: &str = "整理をやめて、始める前の状態に戻します。\
+途中で解決した内容はなくなります。始める前の、コミットしていなかった変更は戻ります。";
+pub const TIDY_RESTORED: &str = "整理をやめて、始める前の状態に戻しました";
+pub const TIDY_LEFT_AS_IS: &str =
+    "ferroline の外で動いていたので、今の状態のまま、整理だけを終わりにしました";
+pub const TIDY_CHANGES_IN_STASH: &str = "戻せなかった変更は、スタッシュに残しました";
+pub const TIDY_CLOSED: &str =
+    "ブランチが動いたので、コミットの整理の画面を閉じました。整理は始めていません。";
+pub const TIDY_OPENED: &str = "コミットの整理の画面を開いています。「整理する」か「やめる」を選んでから、もう一度行ってください。";
+
+pub fn tidying(branch: &str) -> String {
+    format!("{branch} のコミットを整理")
+}
+pub fn tidy_end(below: Below) -> &'static str {
+    match below {
+        Below::Merge => "この下はマージしたコミットです。並べ替えられないので、ここまでにします",
+        Below::Root => "この下は最初のコミットです。書き換えられないので、ここまでにします",
+        Below::Signed => "この下は署名付きのコミットです。署名が外れるので、ここまでにします",
+        Below::More => "これより下は、そのままです",
+    }
+}
+pub fn tidy_after(from: usize, to: usize) -> String {
+    format!("整理したあと（{from} 件 → {to} 件）")
+}
+pub fn tidy_folded(n: usize) -> String {
+    format!("＋{n} 件")
+}
+pub fn tidy_unchanged_below(name: &str) -> String {
+    format!("{name}（ここから下は変わりません）")
+}
+pub fn tidy_dropping(n: usize) -> String {
+    format!("{n} 件を削除します。")
+}
+pub fn tidy_dropping_what(subjects: &[&str]) -> String {
+    let (first, rest) = subjects.split_first().unwrap_or((&"", &[]));
+    match rest.len() {
+        0 => format!("「{first}」で変えた内容もなくなります。"),
+        n => format!("「{first}」ほか {n} 件で変えた内容もなくなります。"),
+    }
+}
+pub fn tidy_sets_aside(n: usize) -> String {
+    format!("コミットしていない変更（{n} 件）は、整理の間だけよけて、終わったら戻します。")
+}
+pub fn tidy_other_refs(names: &[String]) -> String {
+    const MAX: usize = 3;
+    let shown = names[..names.len().min(MAX)].join("、");
+    let more = match names.len().saturating_sub(MAX) {
+        0 => String::new(),
+        n => format!(" ほか {n} 個"),
+    };
+    format!("{shown}{more} は、整理する前のコミットを指したままになります。")
+}
+pub fn confirm_tidy(branch: &str, from: usize, to: usize) -> String {
+    if from == to {
+        format!("「{branch}」のコミット {from} 件を整理します。")
+    } else {
+        format!("「{branch}」のコミット {from} 件を {to} 件にします。")
+    }
+}
+pub fn tidy_published_target(branch: &str, n: usize) -> String {
+    format!("{branch}（プッシュ済みのコミット {n} 件を含む）")
+}
+pub fn tidy_drops(n: usize) -> String {
+    format!("削除する {n} 件の変更は、なくなります")
+}
+pub fn tidied(from: usize, to: usize) -> String {
+    format!("コミットを整理しました（{from} 件 → {to} 件）")
+}
+pub fn tidy_in_progress(done: usize, total: usize) -> String {
+    format!("コミットの整理の途中です（{done} / {total}）")
+}
+/// 止まったところと、次にすること。`conflicts` は残っているコンフリクトの数。
+pub fn tidy_stopped_at(subject: &str, fold: bool, conflicts: usize) -> String {
+    let at = match fold {
+        true => format!("「{subject}」をまとめるところで止まりました。"),
+        false => format!("「{subject}」を積み直すところで止まりました。"),
+    };
+    match conflicts {
+        0 => format!("{at}コンフリクトは残っていません。続行できます。"),
+        n => format!("{at}{}", conflicts_remaining(n)),
+    }
+}
+pub fn tidy_interrupted(branch: &str) -> String {
+    format!(
+        "{branch} のコミットの整理が途中で止まっています。よけておいた変更は、選んだあとに戻ります"
+    )
+}
+
+/// 整理を始められない理由と、次にどうすればよいか。
+pub fn tidy_refused(why: &TidyRefusal) -> String {
+    match why {
+        TidyRefusal::Detached => {
+            "ブランチを開いていません。整理したいブランチに切り替えてから選んでください。".into()
+        }
+        TidyRefusal::NotOnBranch => {
+            "選んだコミットは、今のブランチの一続きの履歴にありません。\
+今のブランチのコミットを選んでください。".into()
+        }
+        TidyRefusal::Merge => "選んだコミットか、その上に、マージしたコミットがあります。\
+マージしたコミットは並べ替えられないので、それより上のコミットを選んでください。".into(),
+        TidyRefusal::Root => {
+            "最初のコミットは書き換えられません。その 1 つ上のコミットを選んでください。".into()
+        }
+        TidyRefusal::Signed => "選んだコミットか、その上に、署名付きのコミットがあります。\
+書き換えると署名が外れるので、整理できません。".into(),
+        TidyRefusal::TooMany => format!(
+            "一度に整理できるのは {} 件までです。もっと上のコミットを選んでください。",
+            crate::git::tidy::LIMIT
+        ),
+        TidyRefusal::Signing => "コミットに署名を付ける設定（commit.gpgsign）になっています。\
+ferroline は署名を付け直せないので、整理できません。".into(),
+        TidyRefusal::InProgress => {
+            "マージやリベースなどの途中です。終わらせるか、中止してから始めてください。".into()
+        }
+        TidyRefusal::Bisecting => {
+            "二分探索（git bisect）の途中です。終わらせてから始めてください。".into()
+        }
+        TidyRefusal::Unfinished => "前のコミットの整理が途中で止まっています。\
+続けるか、中止して元に戻してから始めてください。".into(),
+        TidyRefusal::Undoing => "「元に戻す」が途中で止まっています。\
+一覧の上の帯で、続けるか、やめるかを選んでください。".into(),
+        TidyRefusal::OtherWorktree(path) => {
+            format!("このブランチは、別の worktree でも使っています。そちらを閉じてから始めてください。\n{path}")
+        }
+        TidyRefusal::Conflicted => {
+            "コンフリクトが残っています。解決してから始めてください。".into()
+        }
+        TidyRefusal::IntentToAdd(files) => format!(
+            "追加する予定の印（git add -N）だけが付いたファイルは、整理の間よけておけません。\
+ステージするか、印を外してから始めてください。\n{}",
+            some_files(files)
+        ),
+        TidyRefusal::InTheWay(files) => format!(
+            "追跡していないファイルが、整理の途中で書くファイルと同じ場所にあります。\
+上書きしないように止めました。別の場所に移してから始めてください。\n{}",
+            some_files(files)
+        ),
+        TidyRefusal::Moved => {
+            "見ている間に、ブランチやファイルが動きました。画面を読み直したので、もう一度選んでください。".into()
+        }
+        TidyRefusal::Published => "見ている間に、整理するコミットがリモートに送られました。\
+ほかの人が使っているかもしれないので、止めました。".into(),
+        TidyRefusal::EmptyMessage => {
+            "メッセージが空のコミットがあります。メッセージを入れてください。".into()
+        }
+        TidyRefusal::Hook(out) => format!(
+            "このリポジトリの確かめ（commit-msg フック）が、直したメッセージを断りました。\n{}",
+            out.trim()
+        ),
+        TidyRefusal::BadPlan => {
+            "この並びには整理できません。変えたところがあるか、全部を削除していないかを確かめてください。".into()
+        }
+    }
 }
 
 pub const GIT_STILL_RUNNING: &str =

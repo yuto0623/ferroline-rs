@@ -94,7 +94,10 @@ impl RepoView {
         list_w: f32,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> AnyElement {
+        if let Some(list) = self.render_tidy_list(list_w, cx) {
+            return list.into_any_element();
+        }
         let row_h = self.settings(cx).graph.row_height.clamp(20.0, 60.0);
         let (dim, dimming) = dim_amount(self.dimmed_at, cx.reduce_motion());
         if dimming {
@@ -159,6 +162,7 @@ impl RepoView {
 
         let band = self
             .render_undo_band(cx)
+            .or_else(|| self.render_tidy_band(cx))
             .or_else(|| self.render_filter_band(cx));
         let body = if count == 0 {
             let msg = if self.loaded_once {
@@ -208,6 +212,7 @@ impl RepoView {
             .children(band)
             .child(header)
             .child(body)
+            .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]

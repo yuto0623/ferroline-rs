@@ -24,6 +24,7 @@ use crate::ui::new_repo_ui_tests::*;
 use crate::ui::related_ui_tests::*;
 use crate::ui::repo_view::{RepoView, Selection};
 use crate::ui::search_ui_tests::*;
+use crate::ui::tidy::ui_tests::*;
 use crate::ui::undo_ui_tests::*;
 use crate::ui::{AppAssets, SettingsGlobal};
 
@@ -662,6 +663,10 @@ fn views_in_a_real_window() {
                 clone_and_create_forms,
                 undo_takes_a_commit_back,
                 undo_stops_before_losing_changes,
+                tidying_rearranges_and_can_be_undone,
+                stopped_tidy_offers_a_way_out,
+                tidying_guards_published_and_moved,
+                filter_stays_through_undo_and_tidy,
             );
             *out.lock().unwrap() = errors;
             cx.update(|cx| cx.quit());

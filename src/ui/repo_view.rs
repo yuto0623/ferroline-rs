@@ -16,6 +16,7 @@ use crate::git::conflict::parse_conflicts;
 use crate::git::ops::{DiffTarget, InProgress, Order};
 use crate::git::pull_all::PullAllReport;
 use crate::git::squash::{PatchIds, Unmerged};
+use crate::git::tidy::TidyProgress;
 use crate::git::undo::{Kind, Log};
 use crate::git::{
     Commit, CommitDetail, ConflictFile, ConflictKind, FileChange, FileDiff, GitError, GitResult,
@@ -29,6 +30,7 @@ use crate::text;
 use crate::ui::SettingsGlobal;
 use crate::ui::dialogs;
 use crate::ui::file_list::FileLists;
+use crate::ui::tidy::Tidy;
 use crate::watch::RepoWatcher;
 
 /// 一覧の 1 行が何を表すか。
@@ -215,6 +217,12 @@ pub struct RepoView {
     pub(super) undo_log: Rc<Log>,
     pub(super) undo_open: bool,
 
+    /// 開いている整理の画面と、途中で止まっている整理
+    pub(super) tidy: Option<Tidy>,
+    pub(super) tidy_progress: Option<TidyProgress>,
+    /// ブランチが外で動いて、整理の画面を閉じた。帯で知らせるまで覚えておく
+    pub(super) tidy_closed: bool,
+
     /// 実行中の git 操作（その間はほかの操作を受け付けない）
     pub busy: Option<SharedString>,
 
@@ -239,6 +247,7 @@ struct Loaded {
     pull_blockers: Vec<String>,
     github: Option<crate::avatar::GitHubRepo>,
     undo_log: Log,
+    tidy_progress: Option<TidyProgress>,
 }
 
 pub enum RepoViewEvent {
@@ -318,6 +327,9 @@ impl RepoView {
             amend: false,
             undo_log: Rc::default(),
             undo_open: false,
+            tidy: None,
+            tidy_progress: None,
+            tidy_closed: false,
             busy: None,
             auto_fetch: AutoFetch::default(),
             unseen: false,
@@ -438,20 +450,23 @@ impl RepoView {
                         let blockers = s.spawn(|| Ok(current_pull_blockers(&repo, only_behind)));
                         (repo.status(), join(blockers))
                     });
-                    status.map(|s| (s, repo.in_progress(), blockers.unwrap_or_default()))
+                    let stopped = (repo.in_progress(), repo.tidy_progress());
+                    status.map(|s| (s, stopped, blockers.unwrap_or_default()))
                 })
                 .await;
             this.update(cx, |this, cx| {
                 if this.load_gen != generation {
                     return;
                 }
-                let Ok((status, ip, blockers)) = result else {
+                let Ok((status, (ip, tidy), blockers)) = result else {
                     return;
                 };
                 this.pull_blockers = blockers;
-                if status != this.status || ip != this.in_progress {
+                if status != this.status || ip != this.in_progress || tidy != this.tidy_progress {
                     this.status = status;
                     this.in_progress = ip;
+                    this.tidy_progress = tidy;
+                    this.close_stale_tidy();
                     this.close_stale_conflict();
                     this.rebuild_rows();
                     this.reload_open_diff(cx);
@@ -481,6 +496,8 @@ impl RepoView {
         self.pull_blockers = l.pull_blockers;
         self.github = l.github;
         self.undo_log = Rc::new(l.undo_log);
+        self.tidy_progress = l.tidy_progress;
+        self.close_stale_tidy();
         self.close_stale_conflict();
         self.rebuild_rows();
         let had_hits = !self.hits.is_empty();
@@ -993,7 +1010,7 @@ impl RepoView {
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
         if self.label_popup.take().is_some() {
             cx.notify();
-        } else {
+        } else if !self.dismiss_tidy(cx) {
             self.close_diff(cx);
         }
     }
@@ -1280,6 +1297,27 @@ impl RepoView {
             dialogs::notify_error(window, cx, text::BUSY);
             return;
         }
+        // ブランチが動くと、整理の画面で直しているものが使えなくなる
+        if self.is_tidying() {
+            dialogs::notify_error(window, cx, text::TIDY_OPENED);
+            return;
+        }
+        self.run_op_now(what, window, cx, op, done);
+    }
+
+    /// `run_op` の中身。整理の画面からだけ直に呼ぶ。
+    pub(super) fn run_op_now<T, F, D>(
+        &mut self,
+        what: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        op: F,
+        done: D,
+    ) where
+        T: Send + 'static,
+        F: FnOnce(&Repo) -> GitResult<T> + Send + 'static,
+        D: FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    {
         let what = what.to_string();
         self.busy = Some(text::running(&what).into());
         cx.emit(RepoViewEvent::Changed);
@@ -1508,6 +1546,7 @@ fn load_all(
         pull_blockers,
         github,
         undo_log: repo.undo_log(),
+        tidy_progress: repo.tidy_progress(),
     })
 }
 

@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use crate::git::ops::InProgress;
 use crate::git::parse::short;
+use crate::git::tidy::TidyAt;
 use crate::settings::FileView;
 use crate::text;
 use crate::ui::SettingsGlobal;
@@ -92,6 +93,9 @@ impl RepoView {
             .flex_col()
             .size_full()
             .overflow_y_scroll();
+        if let Some(after) = self.render_tidy_preview(cx) {
+            return panel.child(after).into_any_element();
+        }
         match self.selection.as_ref() {
             None => panel
                 .items_center()
@@ -295,17 +299,40 @@ impl RepoView {
         let mut col = div().flex().flex_col().gap_1().px(px(14.)).py(px(12.));
 
         // 途中で止まっている操作
-        if let Some(ip) = self.in_progress {
+        let tidy = self.tidy_progress.as_ref().map(|t| &t.at);
+        // 整理の途中でアプリが閉じたときは、一覧の上の帯で選ぶ
+        let broken = matches!(tidy, Some(TidyAt::Broken { .. }));
+        if let Some(ip) = self.in_progress.filter(|_| !broken) {
             let msg = match ip {
                 InProgress::Merge => text::MERGE_IN_PROGRESS,
                 InProgress::Rebase => text::REBASE_IN_PROGRESS,
                 InProgress::CherryPick => text::CHERRY_PICK_IN_PROGRESS,
                 InProgress::Revert => text::REVERT_IN_PROGRESS,
             };
-            let detail = if conflicts.is_empty() {
-                text::ALL_CONFLICTS_RESOLVED.to_string()
+            let (msg, detail, abort) = if let Some(TidyAt::Stopped {
+                done,
+                total,
+                subject,
+                fold,
+            }) = tidy
+            {
+                (
+                    text::tidy_in_progress(*done, *total),
+                    text::tidy_stopped_at(subject, *fold, conflicts.len()),
+                    text::TIDY_ABORT,
+                )
+            } else if conflicts.is_empty() {
+                (
+                    msg.into(),
+                    text::ALL_CONFLICTS_RESOLVED.to_string(),
+                    text::ABORT,
+                )
             } else {
-                text::conflicts_remaining(conflicts.len())
+                (
+                    msg.into(),
+                    text::conflicts_remaining(conflicts.len()),
+                    text::ABORT,
+                )
             };
             let idle = self.busy.is_none();
             col = col.child(
@@ -370,7 +397,7 @@ impl RepoView {
                             })
                             .child(
                                 Button::new("abort")
-                                    .label(text::ABORT)
+                                    .label(abort)
                                     .small()
                                     .danger()
                                     .disabled(!idle)

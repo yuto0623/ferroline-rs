@@ -620,7 +620,7 @@ impl FerrolineApp {
     /// - `FERROLINE_DEBUG_COMPARE` 選んだ行からこの行までを選び、両端を比べる
     /// - `FERROLINE_DEBUG_FILE`   開く変更ファイルの番号
     /// - `FERROLINE_DEBUG_SEARCH` 検索語
-    /// - `FERROLINE_DEBUG_DIALOG` 開くダイアログ（`settings` / `branch` / `push` / `discard` / `error` / `history` / `author` / `clone` / `init` / `undo` / `ask-undo`）
+    /// - `FERROLINE_DEBUG_DIALOG` 開くダイアログ（`settings` / `branch` / `push` / `discard` / `error` / `history` / `author` / `clone` / `init` / `undo` / `ask-undo` / `tidy`）
     /// - `FERROLINE_DEBUG_BUSY`   処理中の表示に出す操作名（例: `フェッチ`）。表示だけで、操作は実行しない
     fn schedule_debug_hooks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if debug_env("FERROLINE_DEBUG_OPEN").is_none() {
@@ -675,6 +675,11 @@ impl FerrolineApp {
                     Some("ask-undo") => {
                         this.with_active_window(window, cx, |t, w, cx| t.ask_undo(w, cx))
                     }
+                    Some("tidy") => this.with_active_window(window, cx, |t, w, cx| {
+                        if let Some(crate::ui::repo_view::Selection::Commit(h)) = &t.selection {
+                            t.ask_tidy(h.clone(), w, cx)
+                        }
+                    }),
                     Some("history") => this.with_active_window(window, cx, |t, w, cx| {
                         t.show_file_history("README.md".into(), w, cx)
                     }),
@@ -958,7 +963,7 @@ impl FerrolineApp {
                     Some(b) => t.sidebar_hidden.then(|| b.to_string()),
                     None => t.loaded_once.then(|| text::DETACHED_HEAD.to_string()),
                 };
-                (branch, t.busy.is_some(), ahead, behind)
+                (branch, t.busy.is_some() || t.is_tidying(), ahead, behind)
             }
             None => (None, false, 0, 0),
         };

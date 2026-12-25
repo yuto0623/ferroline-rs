@@ -394,6 +394,9 @@ impl RepoView {
     // ---- 途中で止まっている操作 ----
 
     pub fn ask_abort_in_progress(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tidy_progress.is_some() {
+            return self.ask_abort_tidy(window, cx);
+        }
         let Some(ip) = self.in_progress else { return };
         let run = Self::with_self(cx);
         Confirm::new(text::TITLE_ABORT, text::CONFIRM_ABORT)
@@ -408,6 +411,9 @@ impl RepoView {
     }
 
     pub fn continue_in_progress(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tidy_progress.is_some() {
+            return self.continue_tidy(window, cx);
+        }
         let Some(ip) = self.in_progress else { return };
         self.quick_op(text::CONTINUE, window, cx, move |r| {
             r.recorded_resume(|r| r.continue_in_progress(ip).map(drop))
@@ -415,6 +421,9 @@ impl RepoView {
     }
 
     pub fn ask_skip_in_progress(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tidy_progress.is_some() {
+            return self.ask_skip_tidy(window, cx);
+        }
         let Some(ip) = self.in_progress.filter(|ip| ip.can_skip()) else {
             return;
         };
