@@ -1390,6 +1390,15 @@ pub fn undone(u: &Undone, message_back: bool) -> (String, String) {
                 String::new()
             },
         ),
+        // 「前 → 後」のままだと、戻したのに「後」になったように読めるので、戻った先を書く。
+        k @ Kind::RenameBranch { old, .. } => (
+            format!("{}を元に戻しました", undo_name(k)),
+            format!("{old} に戻りました"),
+        ),
+        k @ Kind::Tidy { branch, from, .. } => (
+            format!("{}を元に戻しました", undo_name(k)),
+            format!("{branch} は、整理する前の {from} 件に戻りました"),
+        ),
         k => (format!("{}を元に戻しました", undo_name(k)), undo_detail(k)),
     };
     if u.stashed {
@@ -1699,6 +1708,30 @@ mod tests {
         assert_eq!(format_relative(1000, 1010), "たった今");
         assert_eq!(format_relative(0, 3 * 3600 + 5), "3 時間前");
         assert_eq!(format_relative(0, 2 * 86400), "2 日前");
+    }
+
+    /// 戻したあとの知らせは、「前 → 後」ではなく戻った先を書く。
+    #[test]
+    fn undone_says_where_it_went_back() {
+        let detail = |what| {
+            let undone = Undone {
+                what,
+                message: None,
+                stashed: false,
+            };
+            super::undone(&undone, false).1
+        };
+        let tidy = Kind::Tidy {
+            branch: "main".into(),
+            from: 4,
+            to: 2,
+        };
+        assert_eq!(detail(tidy), "main は、整理する前の 4 件に戻りました");
+        let rename = Kind::RenameBranch {
+            old: "前の名前".into(),
+            new: "新しい名前".into(),
+        };
+        assert_eq!(detail(rename), "前の名前 に戻りました");
     }
 
     #[test]
