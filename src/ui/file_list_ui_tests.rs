@@ -649,6 +649,7 @@ fn views_in_a_real_window() {
                 search_never_loads_the_whole_history,
                 search_field_opens_and_closes,
                 search_speed,
+                diff_speed,
                 hiding_branches_changes_only_the_list,
                 hiding_the_current_branch_keeps_the_app_usable,
                 filter_follows_vanished_and_renamed_branches,

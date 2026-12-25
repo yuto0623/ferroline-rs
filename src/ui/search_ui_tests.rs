@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, ensure};
 use gpui_kit::*;
 
-use crate::settings::Settings;
+use crate::git::ops::DiffTarget;
+use crate::settings::{DiffLayout, PanelDiffLayout, Settings};
 use crate::ui::SettingsGlobal;
 use crate::ui::app::{FerrolineApp, bind_keys};
-use crate::ui::repo_view::{RepoView, Selection};
+use crate::ui::repo_view::{OpenFile, RepoView, Selection};
 
 const DAY: i64 = 86_400;
 /// 2026-01-01 00:00 UTC
@@ -637,6 +638,69 @@ pub(super) async fn search_speed(cx: &AsyncApp) -> Result<()> {
         measure(&mut ui, "Enter で次へ移って描く", &mut |ui, _| {
             ui.press("enter")
         });
+    }
+    Ok(())
+}
+
+/// 差分を流して描く速さを測る。`PERF=1` のときだけ動かし、数を出す。
+pub(super) async fn diff_speed(cx: &AsyncApp) -> Result<()> {
+    if std::env::var_os("PERF").is_none() {
+        return Ok(());
+    }
+    let dir = repo(&[new("base", 0)]);
+    let p = dir.path();
+    git(p, &["reset", "-q", "--hard"]);
+    git(p, &["config", "core.autocrlf", "false"]);
+    let body = |edit: usize| -> String {
+        let line = |i: usize| match i % 4 {
+            0 => format!("    let 人数_{i} = check(form, {});\n", i * edit),
+            _ => format!("    errors.push(\"line {i}\");\n"),
+        };
+        (0..20_000).map(line).collect()
+    };
+    std::fs::write(p.join("a.rs"), body(1))?;
+    git(p, &["add", "."]);
+    git(p, &["commit", "-qm", "a"]);
+    std::fs::write(p.join("a.rs"), body(3))?;
+    let mut ui = Ui::open(cx, &[&dir], 1000).await?;
+    for (layout, name) in [
+        (DiffLayout::Inline, "1 列"),
+        (DiffLayout::SideBySide, "左右"),
+    ] {
+        ui.with(|_, cx| {
+            let diff = &mut cx.global_mut::<SettingsGlobal>().0.diff;
+            diff.layout = layout;
+            diff.panel_layout = PanelDiffLayout(layout);
+        });
+        ui.tab(|t, cx| {
+            t.selection = Some(Selection::Uncommitted);
+            t.open(
+                OpenFile {
+                    target: DiffTarget::Unstaged,
+                    path: "a.rs".into(),
+                    old_path: None,
+                },
+                cx,
+            )
+        });
+        while ui.tab(|t, _| t.diff.is_none()) {
+            ui.sleep(20).await;
+        }
+        ui.sleep(300).await;
+        let mut times: Vec<f64> = (0..60)
+            .map(|i| {
+                let to = (i * 797) % 24_000;
+                ui.tab(|t, _| t.diff_scroll.scroll_to_item(to, ScrollStrategy::Top));
+                let t = Instant::now();
+                ui.draw();
+                t.elapsed().as_secs_f64() * 1000.
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        println!(
+            "差分 25,000 行を流して描く（{name}）: 中央 {:.2} ms / 最大 {:.2} ms",
+            times[30], times[59]
+        );
     }
     Ok(())
 }
