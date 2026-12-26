@@ -150,12 +150,16 @@ fn a_stuck_fetch_can_be_stopped() {
     );
     assert!(e.unwrap_err().message.contains("時間がかかりすぎた"));
 
+    // 混んでいると、つなぐ前に打ち切られることもある。前の接続を数に入れない
+    listener.set_nonblocking(true).unwrap();
+    while listener.accept().is_ok() {}
+    listener.set_nonblocking(false).unwrap();
+
     let cancel = AtomicBool::new(false);
     let ended = std::thread::scope(|s| {
         let fetch = s.spawn(|| repo.fetch_quietly("origin", &cancel, LIMIT));
         // つないできたのを見てから止める
-        let _first = listener.accept().unwrap();
-        let _second = listener.accept().unwrap();
+        let _came = listener.accept().unwrap();
         cancel.store(true, Ordering::Relaxed);
         fetch.join().unwrap()
     });

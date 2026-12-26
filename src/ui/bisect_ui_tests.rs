@@ -76,8 +76,14 @@ pub(super) async fn bisect_finds_and_returns(cx: &AsyncApp) -> Result<()> {
     ask(&mut ui, "c12");
     wait_dialog(&mut ui, text::TITLE_BISECT).await?;
     // 数え終わるまでは始められない。タグ v1 がはじめから入っている
-    ui.sleep(800).await;
-    start(&mut ui).await?;
+    for _ in 0..40 {
+        ui.sleep(250).await;
+        // まだ数えていれば始まらず、エラーになる。始まったかは状態で見る
+        let _ = start(&mut ui).await;
+        if ui.tab(|t, _| t.bisect.is_some()) {
+            break;
+        }
+    }
     let (first, left) = testing(&mut ui)?;
     ensure!(left == 10 && first == head(p), "{first} {left}");
     ensure!(ui.selected() == Some(first), "調べるコミットを選んでいない");
