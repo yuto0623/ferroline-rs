@@ -16,6 +16,7 @@ pub mod ops;
 pub mod parse;
 pub mod picture;
 pub mod pull_all;
+pub mod pull_request;
 pub mod remote;
 pub mod squash;
 pub mod stage;
@@ -388,13 +389,7 @@ fn git_command() -> Command {
     let mut cmd = Command::new("git");
     if cfg!(target_os = "macos") {
         static SEARCH_PATH: OnceLock<OsString> = OnceLock::new();
-        cmd.env(
-            "PATH",
-            SEARCH_PATH.get_or_init(|| {
-                let current = std::env::var_os("PATH").unwrap_or_default();
-                with_mac_tool_dirs(&current, |dir| dir.is_dir())
-            }),
-        );
+        cmd.env("PATH", SEARCH_PATH.get_or_init(tool_path));
     }
     hide_console(&mut cmd);
     cmd
@@ -416,6 +411,16 @@ fn with_mac_tool_dirs(current: &OsStr, exists: impl Fn(&Path) -> bool) -> OsStri
         .filter(|dir| !current_dirs.contains(dir) && exists(dir));
     let dirs: Vec<PathBuf> = missing.chain(current_dirs.iter().cloned()).collect();
     std::env::join_paths(dirs).unwrap_or_else(|_| current.to_os_string())
+}
+
+/// git とほかの道具（gh）を探す PATH。
+pub(crate) fn tool_path() -> OsString {
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    if cfg!(target_os = "macos") {
+        with_mac_tool_dirs(&current, |dir| dir.is_dir())
+    } else {
+        current
+    }
 }
 
 /// git をコンソールなしで起動する。

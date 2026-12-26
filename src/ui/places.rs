@@ -47,7 +47,7 @@ pub struct Places {
 }
 
 /// 手放すと、裏で調べている git を止める（タブを閉じたとき）。
-struct Stopper(Arc<AtomicBool>);
+pub(super) struct Stopper(pub(super) Arc<AtomicBool>);
 
 impl Drop for Stopper {
     fn drop(&mut self) {

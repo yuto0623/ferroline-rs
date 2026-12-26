@@ -14,7 +14,7 @@ use crate::git::worktree::same_path;
 use crate::text;
 use crate::ui::repo_view::RepoView;
 
-fn act(ui: &mut Ui, f: impl FnOnce(&mut RepoView, &mut Window, &mut Context<RepoView>)) {
+pub(super) fn act(ui: &mut Ui, f: impl FnOnce(&mut RepoView, &mut Window, &mut Context<RepoView>)) {
     ui.app(|app, window, cx| {
         let tab = app.active_tab().unwrap().clone();
         tab.update(cx, |t, cx| f(t, window, cx))
@@ -22,7 +22,7 @@ fn act(ui: &mut Ui, f: impl FnOnce(&mut RepoView, &mut Window, &mut Context<Repo
 }
 
 /// 裏の確かめが終わるまで待つ。
-async fn wait_for(ui: &mut Ui, what: &str, f: impl Fn(&RepoView) -> bool) -> Result<()> {
+pub(super) async fn wait_for(ui: &mut Ui, what: &str, f: impl Fn(&RepoView) -> bool) -> Result<()> {
     for _ in 0..600 {
         if ui.tab(|t, _| f(t)) {
             return Ok(());

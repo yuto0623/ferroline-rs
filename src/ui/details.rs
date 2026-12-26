@@ -109,6 +109,9 @@ impl RepoView {
             Some(Selection::Commit(_) | Selection::Commits { .. }) => panel
                 .child(self.render_commit_detail(window, cx))
                 .into_any_element(),
+            Some(Selection::Pull { .. }) => {
+                panel.child(self.render_pull(window, cx)).into_any_element()
+            }
         }
     }
 
@@ -253,7 +256,7 @@ impl RepoView {
         col.into_any_element()
     }
 
-    fn files_header(&self, title: &str, cx: &mut Context<Self>) -> Div {
+    pub(super) fn files_header(&self, title: &str, cx: &mut Context<Self>) -> Div {
         let view = cx.global::<SettingsGlobal>().0.files.view;
         div()
             .flex()
@@ -489,7 +492,7 @@ impl RepoView {
     }
 }
 
-fn meta_row(label: &'static str, value: String) -> impl IntoElement {
+pub(super) fn meta_row(label: &'static str, value: String) -> impl IntoElement {
     div()
         .flex()
         .flex_row()

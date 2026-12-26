@@ -237,9 +237,10 @@ impl RepoView {
         let selected = match (&self.selection, kind) {
             (Some(Selection::Uncommitted), DisplayRow::Uncommitted) => true,
             (Some(Selection::Commit(h)), DisplayRow::Commit(i)) => self.commits[i].hash == *h,
-            (Some(Selection::Commits { hashes, .. }), DisplayRow::Commit(i)) => {
-                hashes.contains(&self.commits[i].hash)
-            }
+            (
+                Some(Selection::Commits { hashes, .. } | Selection::Pull { hashes, .. }),
+                DisplayRow::Commit(i),
+            ) => hashes.contains(&self.commits[i].hash),
             _ => false,
         };
         let compared = match (&self.compare_with, kind) {

@@ -6,11 +6,13 @@
 use crate::git::bisect::{BisectRefusal, steps};
 use crate::git::blame::Cannot;
 use crate::git::diff::Locked;
+use crate::git::pull_request::Opening;
 use crate::git::submodule::Held;
 use crate::git::tidy::{Below, TidyRefusal};
 use crate::git::undo::{Kind, Place as Head, Plan, Refusal, Reset, Undone};
 use crate::git::worktree::Stays;
 use crate::picture::Unreadable as NoPicture;
+use crate::pulls::{Check, Checks, Trouble, Verdict};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -2046,6 +2048,213 @@ pub fn submodule_held(why: &Held) -> String {
         Held::Occupied => {
             "取得する場所に、もうファイルがあります。別の場所に移してください。".into()
         }
+    }
+}
+
+// ---- プルリクエスト ----
+
+pub const SETTING_PULLS: &str = "GitHub のプルリクエストを出す";
+pub const SETTING_PULLS_HINT: &str = "サイドバーに一覧を出します。オンにすると GitHub と通信します";
+pub const PULLS_ON_MESSAGE: &str = "サイドバーに、受付中のプルリクエストを出しますか？";
+/// つなぐ先と送る内容。`repos` は、開いているタブの GitHub のリポジトリ（owner/repo）。
+pub fn pulls_details(repos: &[String]) -> Vec<(&'static str, String)> {
+    let sent = match repos {
+        [] => "見ているタブのリポジトリの名前（owner/repo）と、プルリクエストの番号".to_string(),
+        _ => format!(
+            "見ているタブのリポジトリの名前（{}）と、プルリクエストの番号",
+            repos.join("、")
+        ),
+    };
+    vec![
+        ("つなぐ先", "api.github.com".to_string()),
+        ("送る内容", sent),
+        (
+            "受け取る内容",
+            "題名・説明・作者・ブランチの名前・承認・自動テストの結果".to_string(),
+        ),
+    ]
+}
+pub const PULLS_PROMISE: &str = "コードやコミットしていない変更は送りません";
+pub const LOGIN: &str = "ログイン";
+pub const PULLS_LOGIN: &str = "GitHub CLI（gh）のログインを使う";
+pub const PULLS_LOGIN_ABOUT: &str = "このパソコンの gh が、ferroline の代わりに GitHub とやり取りします。ferroline は鍵を受け取らず、保存もしません。";
+pub const GH_FOUND: &str =
+    "gh が見つかりました。どのアカウントで見ているかは、オンにしたあとに出します";
+pub const GH_NOT_FOUND_YET: &str =
+    "gh が見つかりません。cli.github.com から入れて、端末で gh auth login を実行してください";
+
+pub const PULLS: &str = "プルリクエスト";
+pub const PULLS_REFRESH: &str = "プルリクエストを読み直す";
+pub const PULLS_LOADING: &str = "読み込んでいます…";
+pub const PULLS_STOPPED: &str = "読み込みをやめました";
+pub const PULLS_STOP: &str = "やめる";
+pub const PULLS_NONE: &str = "受付中のものはありません";
+pub const PULLS_NOT_GITHUB: &str = "GitHub のリモートがありません";
+pub const PULLS_NOT_GITHUB_TIP: &str = "プルリクエストを出せるのは、github.com のリモートがあるリポジトリだけです。GitLab や会社の中の GitHub（Enterprise Server）には対応していません。";
+pub fn pulls_more(n: usize) -> String {
+    format!("ほか {n} 件を GitHub で見る")
+}
+pub fn pulls_seen_by(account: &str) -> String {
+    format!("{account} で見ています")
+}
+pub fn pulls_seen_by_tip(repo: &str, account: &str, at: &str) -> String {
+    format!("{repo} を、gh にログインしている {account} で見ています（{at} に取得）")
+}
+pub fn pulls_from(repo: &str) -> String {
+    format!("{repo} を見る")
+}
+pub fn at_clock(unix: i64) -> String {
+    match Local.timestamp_opt(unix, 0).single() {
+        Some(t) => t.format("%H:%M").to_string(),
+        None => String::new(),
+    }
+}
+
+pub const PULL_OPEN: &str = "受付中";
+pub const PULL_DRAFT: &str = "下書き";
+pub const PULL_MERGED: &str = "マージ済み";
+pub const PULL_CLOSED: &str = "閉じています";
+pub fn pull_updated(time: i64, now: i64) -> String {
+    format!("{}に更新", format_relative(time, now))
+}
+pub const REVIEWERS: &str = "確かめ役";
+pub const REVIEW_TEAM: &str = "チーム";
+pub const NO_REVIEWERS: &str = "まだ決まっていません";
+pub fn verdict(v: Verdict) -> &'static str {
+    match v {
+        Verdict::Approved => "承認",
+        Verdict::Changes => "直してほしい",
+        Verdict::Commented => "コメント",
+        Verdict::Waiting => "まだ",
+    }
+}
+pub const AUTO_TESTS: &str = "自動テスト";
+pub const NO_TESTS: &str = "ありません";
+pub fn test_result(c: &Checks) -> String {
+    let Checks {
+        total,
+        failed,
+        waiting,
+        failed_names,
+    } = c;
+    let mut s = match (*failed, *waiting) {
+        (0, 0) => format!("{total} 件すべて成功"),
+        (0, w) => format!("{total} 件のうち {w} 件が終わっていません"),
+        (f, 0) => format!("{total} 件のうち {f} 件が失敗"),
+        (f, w) => format!("{total} 件のうち {f} 件が失敗、{w} 件が終わっていません"),
+    };
+    let names: Vec<&str> = failed_names.iter().map(String::as_str).collect();
+    let names: Vec<&str> = names
+        .into_iter()
+        .filter(|n| !n.is_empty())
+        .take(3)
+        .collect();
+    if !names.is_empty() {
+        s.push_str(&format!("（{}）", names.join("、")));
+    }
+    s
+}
+pub fn check_tip(c: Option<Check>) -> &'static str {
+    match c {
+        Some(Check::Passed) => "自動テストは成功",
+        Some(Check::Failed) => "自動テストが失敗",
+        Some(Check::Waiting) => "自動テストが終わっていません",
+        None => "自動テストはありません",
+    }
+}
+pub const PULL_NO_BODY: &str = "説明はありません";
+pub const PULL_BODY_CUT: &str = "長いので、続きは GitHub で見てください";
+pub const PULL_CHECK_OUT: &str = "手元で開く";
+pub const PULL_CHECK_OUT_MENU: &str = "手元で開く…";
+pub const PULL_ON_GITHUB: &str = "GitHub で開く";
+pub const PULL_COPY_LINK: &str = "リンクをコピー";
+pub const PULL_NOT_HERE: &str = "このプルリクエストのコミットは、まだ手元にありません。取得すると、変更ファイルを見られます。ブランチは変わりません。";
+pub const PULL_FETCH: &str = "取得する";
+pub const PULL_FETCH_OP: &str = "プルリクエストの取得";
+pub const PULL_OPEN_OP: &str = "プルリクエストの取得と切り替え";
+pub fn pull_footer(at: &str, account: &str) -> String {
+    format!("{at} に取得（{account} で見ています）\n承認やマージは GitHub の画面で行います")
+}
+pub const PULL_MOVED_ON: &str = "見ている間に、プルリクエストが新しくなりました。一覧を読み直してから、もう一度開いてください。";
+pub const PULL_BAD_NAME: &str = "このブランチの名前は、手元では使えません。";
+pub fn pull_opening(how: &Opening) -> String {
+    match how {
+        Opening::Switch { branch, same } if *same => {
+            format!("手元にあるブランチ「{branch}」に切り替えます。")
+        }
+        Opening::Switch { branch, .. } => format!(
+            "手元にあるブランチ「{branch}」に切り替えます。プルリクエストの今の位置とはちがいますが、中身は動かしません。新しい分は、切り替えてからプルで取り込めます。"
+        ),
+        Opening::Track { branch } => {
+            format!("ブランチ「{branch}」を取得して作り、切り替えます。")
+        }
+        Opening::New { branch } => {
+            format!("プルリクエストの今の位置に、新しいブランチ「{branch}」を作って切り替えます。")
+        }
+    }
+}
+pub fn pull_opening_details(url: Option<String>) -> Vec<(&'static str, String)> {
+    vec![(
+        "つなぐ先",
+        url.unwrap_or_else(|| "つなぎません（手元にあるものを使います）".to_string()),
+    )]
+}
+pub const PULL_OPEN_NOTE: &str =
+    "コミットしていない変更はそのまま残ります。上書きになるときは、切り替えずに止まります。";
+pub const PULL_ALREADY_HERE: &str = "もう手元で開いています";
+
+pub const TITLE_PULL_TROUBLE: &str = "プルリクエストを読めません";
+/// 読めなかった理由。1 つめは行に出す短い言葉、2 つめは何が起きてどうすればよいか。
+pub fn pull_trouble(why: &Trouble, repo: &str, account: Option<&str>) -> (&'static str, String) {
+    let who = match account {
+        Some(a) => format!("{a} "),
+        None => "今のアカウント".to_string(),
+    };
+    match why {
+        Trouble::NoGh => (
+            "gh が見つかりません",
+            "GitHub CLI（gh）が見つかりません。cli.github.com から入れて、端末で gh auth login を実行し、ferroline を開き直してください。".into(),
+        ),
+        Trouble::LoggedOut => (
+            "gh でログインしていません",
+            "gh でログインしていません。端末で gh auth login を実行してから、もう一度試してください。".into(),
+        ),
+        Trouble::BadLogin => (
+            "gh のログインが切れています",
+            "gh のログインの期限が切れたか、取り消されています。端末で gh auth login をやり直してください。".into(),
+        ),
+        Trouble::NeedsSso => (
+            "組織の許可が要ります",
+            format!("{repo} の組織は、SSO での許可を求めています。GitHub の画面で gh を許可するか、端末で gh auth refresh を実行してください。"),
+        ),
+        Trouble::NotFound => (
+            "見つからないか、権限がありません",
+            format!("{repo} か、そのプルリクエストが見つかりません。名前が変わったか、{who}に見る権限がありません。別のアカウントで見るときは、端末で gh auth switch を実行してください。"),
+        ),
+        Trouble::Forbidden => (
+            "権限が足りません",
+            format!("{who}のログインでは、{repo} のプルリクエストを見られません。端末で gh auth status を実行して、アカウントと許可を確かめてください。"),
+        ),
+        Trouble::Limited => (
+            "回数の上限に達しました",
+            "GitHub に問い合わせられる回数の上限に達しました。上限は 1 時間ごとに戻ります。しばらくしてから試してください。".into(),
+        ),
+        Trouble::Offline => (
+            "GitHub につながりません",
+            "api.github.com につながりません。ネットワークを確かめてから、もう一度試してください。".into(),
+        ),
+        Trouble::Slow => (
+            "GitHub から返事がありません",
+            "30 秒待ちましたが、返事がありませんでした。しばらくしてから試してください。".into(),
+        ),
+        Trouble::Server => (
+            "GitHub が不調です",
+            "GitHub の側でエラーが起きています。しばらくしてから試してください。".into(),
+        ),
+        Trouble::Other(said) => (
+            "読めませんでした",
+            format!("gh が次のように答えました。\n{said}"),
+        ),
     }
 }
 

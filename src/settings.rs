@@ -42,6 +42,8 @@ pub struct Settings {
 pub struct RemoteSettings {
     /// 自動でフェッチする間隔（分）。0 なら、しない
     pub auto_fetch_minutes: u32,
+    /// GitHub のプルリクエストを出す。オンにするまで `gh` は起動しない
+    pub pull_requests: bool,
 }
 
 /// 見た目。
@@ -1009,6 +1011,7 @@ mod tests {
         assert_eq!(v["commitList"]["dateFormat"], "absolute");
         assert_eq!(v["diff"]["layout"], "sideBySide");
         assert_eq!(v["diff"]["panelLayout"], "inline");
+        assert_eq!(v["remote"]["pullRequests"], false);
     }
 
     #[test]

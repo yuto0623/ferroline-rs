@@ -19,6 +19,7 @@ use crate::ui::commit_list::{DragPreview, DraggedBranch};
 use crate::ui::dialogs::icon_button;
 use crate::ui::menus;
 use crate::ui::platform::STYLE;
+use crate::ui::pulls::PullItem;
 use crate::ui::repo_view::{RepoView, Section};
 use crate::ui::theme::{Palette, hex, hexa, shade};
 
@@ -54,6 +55,7 @@ enum Item {
     Worktree(usize),
     /// `places.submodules` の添字
     Submodule(usize),
+    Pull(PullItem),
 }
 
 /// 隠しているブランチの 1 つの並び。
@@ -85,7 +87,7 @@ impl RepoView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let items = self.sidebar_items();
+        let items = self.sidebar_items(self.pulls_on(cx));
         div()
             .flex()
             .flex_col()
@@ -111,7 +113,8 @@ impl RepoView {
     }
 
     /// 畳んだ節の中身を除いた、サイドバーの行の並び。
-    fn sidebar_items(&self) -> Vec<Item> {
+    /// `pulls` なら、プルリクエストの区分も出す（設定でオンにしたとき）。
+    fn sidebar_items(&self, pulls: bool) -> Vec<Item> {
         let refs = &self.refs;
         let mut items = Vec::new();
         let open = |s: Section| !self.collapsed_sections.contains(&s);
@@ -123,7 +126,7 @@ impl RepoView {
 
         if let Some(view) = self.filter.view() {
             self.picked_items(view, &mut items);
-            self.other_items(true, &mut items);
+            self.other_items(true, pulls, &mut items);
             return items;
         }
 
@@ -141,7 +144,7 @@ impl RepoView {
             );
         }
 
-        self.other_items(false, &mut items);
+        self.other_items(false, pulls, &mut items);
         items
     }
 
@@ -233,7 +236,7 @@ impl RepoView {
 
     /// リモート・タグ・スタッシュ。`names_only` なら、リモートはリモート名だけを並べる
     /// （リモートブランチは、絞り込みの結果のほうに出ている）。
-    fn other_items(&self, names_only: bool, items: &mut Vec<Item>) {
+    fn other_items(&self, names_only: bool, pulls: bool, items: &mut Vec<Item>) {
         let refs = &self.refs;
         let open = |s: Section| !self.collapsed_sections.contains(&s);
         let of_kind = |f: fn(&RefKind) -> bool| -> Vec<usize> {
@@ -291,6 +294,16 @@ impl RepoView {
             }
         }
 
+        if pulls {
+            items.push(Item::Header {
+                section: Section::Pulls,
+                count: self.pull_count(),
+            });
+            if open(Section::Pulls) {
+                items.extend(self.pull_items().into_iter().map(Item::Pull));
+            }
+        }
+
         // タグ
         let tags = of_kind(|k| matches!(k, RefKind::Tag { .. }));
         items.push(Item::Header {
@@ -325,6 +338,7 @@ impl RepoView {
                     Section::Worktrees => (text::WORKTREES, IconName::FolderTree),
                     Section::Remote => (text::REMOTE, IconName::Globe),
                     Section::Submodules => (text::SUBMODULES, IconName::Boxes),
+                    Section::Pulls => (text::PULLS, IconName::GitPullRequest),
                     Section::Tags => (text::TAGS, IconName::Tag),
                     Section::Stashes => (text::STASHES, IconName::Archive),
                 };
@@ -334,12 +348,18 @@ impl RepoView {
                     header
                         .context_menu(move |m, _w, _cx| menus::remotes_menu(m, &v))
                         .into_any_element()
+                } else if section == Section::Pulls {
+                    let v = view.clone();
+                    header
+                        .context_menu(move |m, _w, cx| menus::pulls_menu(m, &v, cx))
+                        .into_any_element()
                 } else {
                     header.into_any_element()
                 }
             }
             Item::Worktree(i) => self.worktree_row(i, view, cx),
             Item::Submodule(i) => self.submodule_row(i, view, cx),
+            Item::Pull(item) => self.pull_item(item, view, cx),
             Item::Remote(r) => self.remote_row(r, view, cx).into_any_element(),
             Item::Ref { label, depth } => self
                 .ref_row(
@@ -532,13 +552,19 @@ impl RepoView {
                         .child(add),
                 )
             })
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(hex(Palette::TEXT_DIM))
-                    .child(count.to_string()),
-            )
+            .when(section == Section::Pulls, |d| {
+                d.group(ROW_GROUP).children(self.pulls_button(cx))
+            })
+            // まだ読めていないものを「0」と出すと、ないように見える
+            .when(section != Section::Pulls || self.pulls_known(), |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(hex(Palette::TEXT_DIM))
+                        .child(count.to_string()),
+                )
+            })
             .child(
                 div()
                     .text_color(hex(Palette::TEXT_DIM))
@@ -603,23 +629,7 @@ impl RepoView {
         });
         let mut row = sidebar_row(id, depth)
             .group(ROW_GROUP)
-            .when(is_current, |d| {
-                // 選択中の印は、Windows では行の左端の短い縦線、Mac では行を囲む角丸の面だけ
-                d.bg(shade(0.06))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .when(STYLE.selection_bar, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top(px((ROW_H - 16.0) / 2.0))
-                                .w(px(3.))
-                                .h(px(16.))
-                                .rounded_full()
-                                .bg(hex(Palette::ACCENT)),
-                        )
-                    })
-            })
+            .when(is_current, mark_current)
             .when(!in_graph || hidden, |d| {
                 d.text_color(hex(Palette::TEXT_FAINT))
             })
@@ -748,8 +758,26 @@ impl RepoView {
     }
 }
 
+/// 選んでいる行の印。Windows では行の左端の短い縦線、Mac では行を囲む角丸の面だけ。
+pub(super) fn mark_current(row: Stateful<Div>) -> Stateful<Div> {
+    row.bg(shade(0.06))
+        .font_weight(FontWeight::SEMIBOLD)
+        .when(STYLE.selection_bar, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px((ROW_H - 16.0) / 2.0))
+                    .w(px(3.))
+                    .h(px(16.))
+                    .rounded_full()
+                    .bg(hex(Palette::ACCENT)),
+            )
+        })
+}
+
 /// 行に乗せたときに、行の中の印を出すための名前。
-const ROW_GROUP: &str = "sidebar-row";
+pub(super) const ROW_GROUP: &str = "sidebar-row";
 
 pub(super) fn sidebar_row(id: (&'static str, usize), depth: usize) -> Stateful<Div> {
     div()

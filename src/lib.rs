@@ -6,6 +6,7 @@ pub mod filter;
 pub mod git;
 pub mod graph;
 pub mod picture;
+pub mod pulls;
 pub mod related;
 pub mod search;
 pub mod settings;

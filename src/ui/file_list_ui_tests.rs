@@ -25,6 +25,7 @@ use crate::ui::filter_ui_tests::*;
 use crate::ui::new_repo_ui_tests::*;
 use crate::ui::picture_view::ui_tests::*;
 use crate::ui::places_ui_tests::*;
+use crate::ui::pulls_ui_tests::*;
 use crate::ui::related_ui_tests::*;
 use crate::ui::repo_view::{RepoView, Selection};
 use crate::ui::search_ui_tests::*;
@@ -688,6 +689,9 @@ fn views_in_a_real_window() {
                 worktrees_open_beside_and_go_away,
                 waiting_can_be_stopped,
                 submodules_are_put_back_after_asking,
+                pulls_are_silent_until_turned_on,
+                pulls_show_and_open,
+                pulls_say_what_is_wrong,
             );
             *out.lock().unwrap() = errors;
             cx.update(|cx| cx.quit());

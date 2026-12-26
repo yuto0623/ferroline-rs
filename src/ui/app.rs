@@ -200,7 +200,10 @@ impl FerrolineApp {
         // ほかのアプリで作業して戻ってきたら、ほかの worktree の「変更あり」を調べ直す
         let back_sub = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
-                this.with_active(cx, |t, cx| t.check_places(cx));
+                this.with_active(cx, |t, cx| {
+                    t.check_places(cx);
+                    t.check_pulls(false, cx);
+                });
             }
         });
         let me = cx.entity().downgrade();
@@ -382,6 +385,10 @@ impl FerrolineApp {
                         this.save_state(cx);
                     }
                 }
+                // 見ているタブだけ。読み終えたところで始まり、読んだばかりなら何もしない
+                if this.active_tab() == Some(tab) {
+                    tab.update(cx, |t, cx| t.check_pulls(false, cx));
+                }
                 this.load_others_if_ready(cx);
                 this.keep_active_tab_visible();
                 cx.notify()
@@ -428,6 +435,7 @@ impl FerrolineApp {
                 t.update(cx, |t, cx| {
                     t.ensure_loaded(cx);
                     t.check_places(cx);
+                    t.check_pulls(false, cx);
                 });
             }
             self.save_state(cx);
@@ -620,6 +628,31 @@ impl FerrolineApp {
             }
         }
         all
+    }
+
+    /// 開いているタブの、GitHub のリポジトリ（owner/repo）。
+    pub(super) fn open_github_repos(&self, cx: &App) -> Vec<String> {
+        let mut all = Vec::new();
+        for t in &self.tabs {
+            for (_, r) in t.read(cx).pull_sources().into_iter().take(1) {
+                let name = format!("{}/{}", r.owner, r.repo);
+                if !all.contains(&name) {
+                    all.push(name);
+                }
+            }
+        }
+        all
+    }
+
+    /// プルリクエストの設定が変わった。オフなら、どのタブからも消して、動いている `gh` も止める。
+    pub(super) fn pulls_changed(&mut self, cx: &mut Context<Self>) {
+        for (i, t) in self.tabs.clone().into_iter().enumerate() {
+            t.update(cx, |t, cx| {
+                if i == self.active || !t.pulls_on(cx) {
+                    t.check_pulls(true, cx);
+                }
+            });
+        }
     }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {

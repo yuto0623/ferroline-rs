@@ -39,6 +39,7 @@ use crate::ui::diff_view::{DiffRows, LinePicks};
 use crate::ui::file_list::FileLists;
 use crate::ui::picture_view::{Mode, Pictures};
 use crate::ui::places::Places;
+use crate::ui::pulls::Pulls;
 use crate::ui::tidy::Tidy;
 use crate::watch::RepoWatcher;
 
@@ -57,6 +58,13 @@ pub enum Selection {
     Commits {
         hashes: HashSet<String>,
         anchor: String,
+    },
+    /// プルリクエスト。含まれるコミットに色を付ける（手元にあるとき）
+    Pull {
+        number: u64,
+        hashes: HashSet<String>,
+        /// 先頭のコミット
+        head: String,
     },
 }
 
@@ -138,6 +146,7 @@ pub enum Section {
     Worktrees,
     Remote,
     Submodules,
+    Pulls,
     Tags,
     Stashes,
 }
@@ -170,7 +179,7 @@ pub struct RepoView {
     // 選択
     pub selection: Option<Selection>,
     pub detail: Option<CommitDetail>,
-    detail_gen: u64,
+    pub(super) detail_gen: u64,
     pub open_file: Option<OpenFile>,
     pub diff: Option<Rc<FileDiff>>,
     diff_gen: u64,
@@ -259,6 +268,7 @@ pub struct RepoView {
 
     /// ほかの worktree と、サブモジュール
     pub(super) places: Places,
+    pub(super) pulls: Pulls,
 
     /// 実行中の git 操作（その間はほかの操作を受け付けない）
     pub busy: Option<SharedString>,
@@ -382,6 +392,7 @@ impl RepoView {
             tidy_closed: false,
             bisect: None,
             places: Places::default(),
+            pulls: Pulls::default(),
             busy: None,
             busy_stop: None,
             auto_fetch: AutoFetch::default(),
@@ -629,6 +640,7 @@ impl RepoView {
         }
         self.check_squashed(cx);
         self.check_places(cx);
+        self.recheck_pull_contents(cx);
     }
 
     /// 今動いているものとして残ったブランチが、まとめて（squash で）取り込まれていないかを裏で
@@ -718,7 +730,9 @@ impl RepoView {
     pub fn row_index_of_selection(&self) -> Option<usize> {
         match self.selection.as_ref()? {
             Selection::Uncommitted => self.rows.iter().position(|r| *r == DisplayRow::Uncommitted),
-            Selection::Commit(h) | Selection::Commits { anchor: h, .. } => {
+            Selection::Commit(h)
+            | Selection::Commits { anchor: h, .. }
+            | Selection::Pull { head: h, .. } => {
                 self.index_of.get(h).map(|i| self.row_of_commit(*i))
             }
         }
@@ -775,7 +789,7 @@ impl RepoView {
         cx.notify();
     }
 
-    fn clear_commit_selection(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn clear_commit_selection(&mut self, cx: &mut Context<Self>) {
         self.selection = None;
         self.detail_gen += 1;
         self.detail = None;

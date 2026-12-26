@@ -379,6 +379,23 @@ fn set_auto_fetch(app: &WeakEntity<FerrolineApp>, minutes: u32, window: &mut Win
         });
 }
 
+/// プルリクエストを出すかを切り替える。オンにするときは、つなぐ先と送る内容を見せて確かめる。
+fn set_pulls(app: &WeakEntity<FerrolineApp>, on: bool, window: &mut Window, cx: &mut App) {
+    let repos = app.read_with(cx, |app, cx| app.open_github_repos(cx));
+    let app = app.clone();
+    let set = move |on: bool, cx: &mut App| {
+        change(cx, |s| s.remote.pull_requests = on);
+        app.update(cx, |app, cx| app.pulls_changed(cx)).ok();
+    };
+    if !on {
+        set(false, cx);
+        return;
+    }
+    crate::ui::pulls::ask_turn_on(repos.unwrap_or_default(), window, cx, move |cx| {
+        set(true, cx)
+    });
+}
+
 /// コミットを読み直す設定（並べ方・リモートブランチ）を変える。同じ値なら読み直さない。
 fn change_and_reload(app: &WeakEntity<FerrolineApp>, cx: &mut App, f: impl FnOnce(&mut Settings)) {
     let before = cx.global::<SettingsGlobal>().0.graph.clone();
@@ -397,6 +414,7 @@ fn reset(app: &WeakEntity<FerrolineApp>, window: &mut Window, cx: &mut App) {
         .danger()
         .open(window, cx, move |window, cx| {
             change_and_reload(&app, cx, |s| *s = Settings::default());
+            app.update(cx, |app, cx| app.pulls_changed(cx)).ok();
             crate::ui::apply_appearance(window, cx);
             true
         });
@@ -753,7 +771,24 @@ impl SettingsView {
             interval,
             cx,
         );
-        div().child(section(text::REMOTE)).child(group(vec![row]))
+        let app = self.app.clone();
+        let pulls = switch(
+            "pulls",
+            text::SETTING_PULLS,
+            s.remote.pull_requests,
+            move |on, window, cx| set_pulls(&app, on, window, cx),
+        );
+        let pulls = self.row(
+            "pulls",
+            text::SETTING_PULLS,
+            Some(hint(text::SETTING_PULLS_HINT)),
+            false,
+            pulls,
+            cx,
+        );
+        div()
+            .child(section(text::REMOTE))
+            .child(group(vec![row, pulls]))
     }
 
     fn author(&mut self, s: &Settings, cx: &mut Context<Self>) -> Div {

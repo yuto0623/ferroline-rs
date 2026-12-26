@@ -87,6 +87,55 @@ fn filter_items(
     menu
 }
 
+/// プルリクエストの見出しのメニュー。GitHub のリモートが 2 つ以上あるときに、見る先を選ぶ。
+pub fn pulls_menu(menu: PopupMenu, view: &WeakEntity<RepoView>, cx: &App) -> PopupMenu {
+    let Some(v) = view.upgrade() else { return menu };
+    let sources = v.read(cx).pull_sources();
+    let mut menu = menu.item(
+        item(view, text::PULLS_REFRESH, |this, _, cx| {
+            this.check_pulls(true, cx)
+        })
+        .icon(IconName::RefreshCw),
+    );
+    if sources.len() > 1 {
+        menu = menu.separator();
+        // 先頭が、いま見ているもの
+        for (i, (remote, repo)) in sources.into_iter().enumerate() {
+            let label = text::pulls_from(&format!("{}/{}", repo.owner, repo.repo));
+            let pick = item(view, label, move |this, _, cx| {
+                this.choose_pull_source(remote.clone(), cx)
+            });
+            menu = menu.item(if i == 0 {
+                pick.icon(IconName::Check)
+            } else {
+                pick
+            });
+        }
+    }
+    menu
+}
+
+pub fn pull_menu(menu: PopupMenu, view: &WeakEntity<RepoView>, number: u64, cx: &App) -> PopupMenu {
+    let link = view.upgrade().and_then(|v| v.read(cx).pull_link(number));
+    let menu = menu
+        .item(
+            item(view, text::PULL_CHECK_OUT_MENU, move |this, w, cx| {
+                this.ask_open_pull(number, w, cx)
+            })
+            .icon(IconName::Download),
+        )
+        .item(
+            item(view, text::PULL_ON_GITHUB, move |this, _, cx| {
+                this.open_pull_page(Some(number), cx)
+            })
+            .icon(IconName::ExternalLink),
+        );
+    match link {
+        Some(link) => menu.item(copy_item(text::PULL_COPY_LINK, link)),
+        None => menu,
+    }
+}
+
 fn copy_item(label: &'static str, value: String) -> PopupMenuItem {
     PopupMenuItem::new(label).on_click(move |_, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));

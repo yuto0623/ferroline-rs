@@ -31,6 +31,9 @@ mod places;
 mod places_ui_tests;
 mod platform;
 mod pull_all;
+mod pulls;
+#[cfg(all(test, windows))]
+mod pulls_ui_tests;
 mod related;
 #[cfg(all(test, windows))]
 mod related_ui_tests;
@@ -135,6 +138,9 @@ icon_assets!(
         FolderTree,
         Boxes,
         Package,
+        GitPullRequest,
+        Clock,
+        Download,
     ]
 );
 

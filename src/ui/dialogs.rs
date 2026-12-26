@@ -211,6 +211,8 @@ pub struct Confirm {
     only_close: bool,
     /// 対象の枠だけを危険の色にする
     danger_target: bool,
+    /// いちばん下に出すもの
+    last: Option<Live>,
 }
 
 impl Confirm {
@@ -235,6 +237,7 @@ impl Confirm {
             agree: None,
             only_close: false,
             danger_target: false,
+            last: None,
         }
     }
     pub fn width(mut self, width: f32) -> Self {
@@ -243,6 +246,10 @@ impl Confirm {
     }
     pub fn figure(mut self, f: impl Fn(&App) -> AnyElement + 'static) -> Self {
         self.figure = Some(Box::new(f));
+        self
+    }
+    pub fn last(mut self, f: impl Fn(&App) -> AnyElement + 'static) -> Self {
+        self.last = Some(Box::new(f));
         self
     }
     pub fn facts(mut self, facts: Vec<String>) -> Self {
@@ -499,6 +506,9 @@ impl Confirm {
                         )
                         .child(promise),
                 );
+            }
+            if let Some(last) = &this.last {
+                body = body.child(last(cx));
             }
             if let Some(o) = &this.agree {
                 let v = o.value.clone();
