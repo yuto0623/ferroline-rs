@@ -81,6 +81,8 @@ struct Shown {
     stopped: bool,
     /// コミットが手元にない
     missing: bool,
+    /// 中身（コミットと変更ファイル）を求めている
+    reading: bool,
     /// 中身を求めた、先頭のコミット
     contents_of: Option<String>,
 }
@@ -351,6 +353,7 @@ impl RepoView {
         let generation = self.detail_gen;
         if let Some(s) = &mut self.pulls.shown {
             s.contents_of = Some(pull.head_commit.clone());
+            s.reading = true;
         }
         cx.spawn(async move |this, cx| {
             let found = cx
@@ -365,6 +368,7 @@ impl RepoView {
                 let found = found.ok().flatten();
                 if let Some(s) = &mut this.pulls.shown {
                     s.missing = found.is_none();
+                    s.reading = false;
                 }
                 if let Some(c) = found
                     && let Some(Selection::Pull { hashes, head, .. }) = &mut this.selection
@@ -386,10 +390,23 @@ impl RepoView {
 
     /// 読み直したあと。届いていなかったコミットが、届いているかもしれない。
     pub(super) fn recheck_pull_contents(&mut self, cx: &mut Context<Self>) {
-        let missing = self.pulls.shown.as_ref().is_some_and(|s| s.missing);
-        if missing && matches!(self.selection, Some(Selection::Pull { .. })) {
+        let reading = self.pulls.shown.as_ref().is_some_and(|s| s.reading);
+        let lacks = self.pull_missing() || (self.detail.is_none() && !reading);
+        if lacks && matches!(self.selection, Some(Selection::Pull { .. })) {
             self.load_pull_contents(cx);
         }
+    }
+
+    /// 取得が済んだ。中身はこのあとの読み直しで求めるので、それまで「手元にない」と出さない。
+    fn pull_arrived(&mut self, number: u64) {
+        if let Some(s) = self.pulls.shown.as_mut().filter(|s| s.number == number) {
+            s.missing = false;
+        }
+    }
+
+    /// 見ているもののコミットが、手元にないか。
+    pub(super) fn pull_missing(&self) -> bool {
+        self.pulls.shown.as_ref().is_some_and(|s| s.missing)
     }
 
     // ---------------------------------------------------------------
@@ -417,6 +434,7 @@ impl RepoView {
         ) else {
             return;
         };
+        let number = pull.number;
         let settle = self.after_auto_fetch(|_| Ok(()));
         // 終わったあとの読み直しで、中身も求め直す
         self.run_stoppable(
@@ -427,7 +445,7 @@ impl RepoView {
                 settle(r)?;
                 r.fetch_pull(&pull, &remote, cancel)
             },
-            |_, _, _, _| {},
+            move |this, _, _, _| this.pull_arrived(number),
         );
     }
 
@@ -482,7 +500,7 @@ impl RepoView {
                             settle(r)?;
                             r.open_pull(&pull, &remote, &how, cancel)
                         },
-                        |_, _, _, _| {},
+                        move |this, _, _, _| this.pull_arrived(number),
                     );
                 });
                 true
@@ -852,7 +870,7 @@ impl RepoView {
                         ),
                 ),
         );
-        let missing = s.missing;
+        let (missing, reading) = (s.missing, s.reading);
         let at = (s.detail.as_ref()).map(|d| (text::at_clock(s.at), d.account.clone()));
         if missing {
             col = col.child(
@@ -880,6 +898,13 @@ impl RepoView {
             let title = format!("{}（{}）", text::CHANGED_FILES, files.len());
             col = col.child(self.files_header(&title, cx));
             col = col.child(self.render_file_list(FileGroup::Commit, files, cx));
+        } else if reading {
+            col = col.child(
+                div()
+                    .text_xs()
+                    .text_color(hex(Palette::TEXT_DIM))
+                    .child(text::PULLS_LOADING),
+            );
         }
         if let Some((at, account)) = at {
             col = col.child(

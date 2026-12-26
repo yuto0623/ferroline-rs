@@ -246,12 +246,20 @@ pub(super) async fn pulls_show_and_open(cx: &AsyncApp) -> Result<()> {
     ui.tab(|t, cx| t.show_pull(21, cx));
     ui.sleep(800).await;
     ensure!(
-        ui.tab(|t, _| t.detail.is_none()),
+        ui.tab(|t, _| t.detail.is_none() && t.pull_missing()),
         "ないはずのものが出ている"
     );
     act(&mut ui, |t, w, cx| t.fetch_shown_pull(w, cx));
     ensure!(ui.tab(|t, _| t.busy.is_some()));
-    wait_for(&mut ui, "取得した状態", |t| t.detail.is_some()).await?;
+    wait_for(&mut ui, "取得した状態", |t| t.busy.is_none()).await?;
+    ensure!(
+        !ui.tab(|t, _| t.pull_missing()),
+        "取得したのに「ない」と出ている"
+    );
+    wait_for(&mut ui, "変更ファイルが出た状態", |t| {
+        t.detail.is_some()
+    })
+    .await?;
     ensure!(!text_of(p, &["for-each-ref"]).contains("pr-21"));
 
     // キャンセルでは何も起きない。「開く」で、名前のぶつからないブランチに切り替わる
