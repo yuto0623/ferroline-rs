@@ -24,6 +24,7 @@ use crate::ui::blame_view::ui_tests::*;
 use crate::ui::filter_ui_tests::*;
 use crate::ui::new_repo_ui_tests::*;
 use crate::ui::picture_view::ui_tests::*;
+use crate::ui::places_ui_tests::*;
 use crate::ui::related_ui_tests::*;
 use crate::ui::repo_view::{RepoView, Selection};
 use crate::ui::search_ui_tests::*;
@@ -684,6 +685,9 @@ fn views_in_a_real_window() {
                 svg_can_be_read_as_text,
                 bisect_finds_and_returns,
                 bisect_guards_unfinished_work,
+                worktrees_open_beside_and_go_away,
+                waiting_can_be_stopped,
+                submodules_are_put_back_after_asking,
             );
             *out.lock().unwrap() = errors;
             cx.update(|cx| cx.quit());

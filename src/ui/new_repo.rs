@@ -677,7 +677,7 @@ fn heading(icon: IconName, color: Tone, title: String) -> Div {
         .child(div().min_w_0().child(title))
 }
 
-fn new_name_is_ok(path: &Path) -> bool {
+pub(super) fn new_name_is_ok(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|n| create::is_folder_name(&n.to_string_lossy()))
 }
@@ -693,7 +693,10 @@ fn redraw_on_change(state: &Entity<InputState>, window: &mut Window, cx: &mut Ap
 }
 
 /// 入力欄の右に「選ぶ…」を付け、選んだフォルダを欄に入れる。
-fn with_folder_picker(field: Field, picked: impl Fn(&mut Window, &mut App) + 'static) -> Field {
+pub(super) fn with_folder_picker(
+    field: Field,
+    picked: impl Fn(&mut Window, &mut App) + 'static,
+) -> Field {
     let state = field.state.clone();
     let picked = Rc::new(picked);
     field.button(text::CHOOSE, move |window, cx| {

@@ -25,7 +25,8 @@ mod tests;
 pub const LIMIT: usize = 100;
 /// 選んだところより下に、続けて見せるプッシュ済みのコミットの数。
 const MORE: usize = 8;
-const REFS: &str = "refs/ferroline/tidy";
+/// 要るコミットを指す参照の名前（`own_refs` に渡す）。
+const REFS: &str = "tidy";
 /// よけた変更に付ける説明の頭。
 const STASH_PREFIX: &str = "コミットの整理の前の変更";
 /// 改行コードの控えを取るファイルの大きさの上限。
@@ -360,7 +361,11 @@ impl Repo {
 
     /// 終わったので、控えと印を消す。
     fn clear_tidy(&self) -> GitResult<()> {
-        let refs = self.run(["for-each-ref", "--format=delete %(refname)", REFS])?;
+        let refs = self.run([
+            "for-each-ref",
+            "--format=delete %(refname)",
+            &self.own_refs(REFS),
+        ])?;
         if !refs.is_empty() {
             self.run_with_input(["update-ref", "--stdin"], Some(&refs))?;
         }
@@ -799,12 +804,13 @@ impl Repo {
 
     /// 要るコミットを、片づけられないように指しておく。
     fn keep_for_tidy(&self, s: &State) -> GitResult<()> {
-        let mut input = format!("create {REFS}/orig\0{}\0", s.orig);
+        let refs = self.own_refs(REFS);
+        let mut input = format!("create {refs}/orig\0{}\0", s.orig);
         for (i, l) in s.lines.iter().enumerate() {
-            input += &format!("create {REFS}/{i}\0{}\0", l.hash);
+            input += &format!("create {refs}/{i}\0{}\0", l.hash);
         }
         if let Some(tree) = &s.before.place.tree {
-            input += &format!("create {REFS}/index\0{tree}\0");
+            input += &format!("create {refs}/index\0{tree}\0");
         }
         self.run_with_input(["update-ref", "-z", "--stdin"], Some(&input))
             .map(drop)
@@ -925,7 +931,11 @@ impl Repo {
             }
         }
         if let Some(stash) = &s.stash {
-            self.run(["update-ref", &format!("{REFS}/stash"), stash])?;
+            self.run([
+                "update-ref",
+                &format!("{}/stash", self.own_refs(REFS)),
+                stash,
+            ])?;
         }
         Ok(())
     }

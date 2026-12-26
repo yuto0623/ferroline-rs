@@ -71,6 +71,10 @@ impl ResetMode {
     }
 }
 
+/// フェッチのついでに、サブモジュールの先へつながない（git は初めの設定で、必要ならつなぐ）。
+/// サブモジュールは、利用者がサイドバーで選んだときだけ取りに行く。
+pub(super) const NOT_INTO_SUBMODULES: &str = "fetch.recurseSubmodules=false";
+
 impl Repo {
     // ---- 読み取り ----
 
@@ -693,7 +697,7 @@ impl Repo {
     // ---- リモート ----
 
     pub fn fetch(&self, prune: bool) -> GitResult<String> {
-        let mut args = vec!["fetch", "--all"];
+        let mut args = vec!["-c", NOT_INTO_SUBMODULES, "fetch", "--all"];
         if prune {
             args.push("--prune");
         }
@@ -701,7 +705,8 @@ impl Repo {
     }
 
     pub fn pull(&self, rebase: bool) -> GitResult<String> {
-        self.run(["pull", if rebase { "--rebase" } else { "--no-rebase" }])
+        let how = if rebase { "--rebase" } else { "--no-rebase" };
+        self.run(["-c", NOT_INTO_SUBMODULES, "pull", how])
     }
 
     pub fn push(&self, opts: &PushOptions) -> GitResult<String> {

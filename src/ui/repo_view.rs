@@ -3,7 +3,9 @@
 //! 描画は `commit_list` / `sidebar` / `details` / `diff_view` に分けている。
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -17,8 +19,10 @@ use crate::git::conflict::parse_conflicts;
 use crate::git::ops::{DiffTarget, InProgress, Order};
 use crate::git::pull_all::PullAllReport;
 use crate::git::squash::{PatchIds, Unmerged};
+use crate::git::submodule::Submodule;
 use crate::git::tidy::TidyProgress;
 use crate::git::undo::{Kind, Log};
+use crate::git::worktree::Worktree;
 use crate::git::{
     ChangeKind, Commit, CommitDetail, ConflictFile, ConflictKind, FileChange, FileDiff, GitError,
     GitResult, Pick, RefKind, RefLabel, Refs, Repo, Status, StatusEntry,
@@ -34,6 +38,7 @@ use crate::ui::dialogs;
 use crate::ui::diff_view::{DiffRows, LinePicks};
 use crate::ui::file_list::FileLists;
 use crate::ui::picture_view::{Mode, Pictures};
+use crate::ui::places::Places;
 use crate::ui::tidy::Tidy;
 use crate::watch::RepoWatcher;
 
@@ -130,7 +135,9 @@ pub enum Resizing {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Section {
     Local,
+    Worktrees,
     Remote,
+    Submodules,
     Tags,
     Stashes,
 }
@@ -250,8 +257,13 @@ pub struct RepoView {
     /// 途中の不具合探し
     pub(super) bisect: Option<Bisect>,
 
+    /// ほかの worktree と、サブモジュール
+    pub(super) places: Places,
+
     /// 実行中の git 操作（その間はほかの操作を受け付けない）
     pub busy: Option<SharedString>,
+    /// 途中でやめられる操作なら、やめさせるための印
+    pub(super) busy_stop: Option<Arc<AtomicBool>>,
 
     pub(super) auto_fetch: AutoFetch,
     /// 裏で届いて、まだこのタブを開いて見ていない変更がある
@@ -276,6 +288,8 @@ struct Loaded {
     undo_log: Log,
     tidy_progress: Option<TidyProgress>,
     bisect: Option<Bisect>,
+    worktrees: Vec<Worktree>,
+    submodules: Vec<Submodule>,
 }
 
 pub enum RepoViewEvent {
@@ -283,6 +297,8 @@ pub enum RepoViewEvent {
     Changed,
     /// 表示するブランチの絞り込みが変わった（覚えておくため）
     FilterChanged,
+    /// このフォルダをタブで開く
+    OpenPath(PathBuf),
 }
 
 impl EventEmitter<RepoViewEvent> for RepoView {}
@@ -293,7 +309,7 @@ impl RepoView {
         let commit_message = cx
             .new(|cx| TextareaState::new(window, cx).placeholder(text::COMMIT_MESSAGE_PLACEHOLDER));
         let sub = cx.subscribe(&commit_message, |_this, _, _e: &InputEvent, cx| cx.notify());
-        let watcher = RepoWatcher::new(repo.root(), &repo.git_dir()).ok();
+        let watcher = RepoWatcher::new(repo.root(), &repo.git_dir(), repo.common_dir()).ok();
         let mut view = RepoView {
             repo,
             focus: cx.focus_handle(),
@@ -365,7 +381,9 @@ impl RepoView {
             tidy_progress: None,
             tidy_closed: false,
             bisect: None,
+            places: Places::default(),
             busy: None,
+            busy_stop: None,
             auto_fetch: AutoFetch::default(),
             unseen: false,
             watcher,
@@ -497,6 +515,9 @@ impl RepoView {
                     return;
                 };
                 this.pull_blockers = blockers;
+                if !this.places.submodules.is_empty() {
+                    this.check_places(cx);
+                }
                 if status != this.status || ip != this.in_progress || tidy != this.tidy_progress {
                     this.status = status;
                     this.in_progress = ip;
@@ -537,6 +558,8 @@ impl RepoView {
         self.undo_log = Rc::new(l.undo_log);
         self.tidy_progress = l.tidy_progress;
         self.bisect = l.bisect;
+        self.places.worktrees = l.worktrees;
+        self.places.submodules = l.submodules;
         self.close_stale_tidy();
         self.close_stale_conflict();
         self.follow_open_file();
@@ -605,6 +628,7 @@ impl RepoView {
             self.blame_may_close();
         }
         self.check_squashed(cx);
+        self.check_places(cx);
     }
 
     /// 今動いているものとして残ったブランチが、まとめて（squash で）取り込まれていないかを裏で
@@ -1423,6 +1447,7 @@ impl RepoView {
                 .await;
             this.update_in(cx, |this, window, cx| {
                 this.busy = None;
+                this.busy_stop = None;
                 match result {
                     Ok(v) => done(this, v, window, cx),
                     Err(_) if conflicted => {
@@ -1584,7 +1609,10 @@ fn load_all(
     mut filter: BranchFilter,
 ) -> GitResult<Loaded> {
     // git の起動は 1 回ごとに時間がかかるので、互いに関係のない読み込みは同時に走らせる
+    let mut places = (Vec::new(), Vec::new());
     let (refs, commits, status) = std::thread::scope(|s| {
+        // 使っていなければ git は起動しない
+        s.spawn(|| places = Places::read(repo));
         // 絞り込んでいるときだけは、ブランチを読んでからコミットの起点を決める
         if filter.is_active() {
             let status = s.spawn(|| repo.status());
@@ -1636,6 +1664,8 @@ fn load_all(
         tidy_progress: repo.tidy_progress(),
         // 途中でなければ git は起動しない
         bisect: repo.bisect()?,
+        worktrees: places.0,
+        submodules: places.1,
     })
 }
 

@@ -19,6 +19,7 @@ use crate::ui::SettingsGlobal;
 use crate::ui::dialogs::{self, icon_button};
 use crate::ui::new_repo::CloneTab;
 use crate::ui::picture_view;
+use crate::ui::places::OpenTabs;
 use crate::ui::pull_all;
 use crate::ui::repo_view::{RepoView, RepoViewEvent};
 use crate::ui::search_bar::{self, SearchBar};
@@ -196,6 +197,12 @@ impl FerrolineApp {
                 InputEvent::Focus | InputEvent::Blur => cx.notify(),
             },
         );
+        // ほかのアプリで作業して戻ってきたら、ほかの worktree の「変更あり」を調べ直す
+        let back_sub = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.with_active(cx, |t, cx| t.check_places(cx));
+            }
+        });
         let me = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             me.update(cx, |app, cx| app.may_close(window, cx))
@@ -218,7 +225,7 @@ impl FerrolineApp {
             search,
             search_bar: SearchBar::default(),
             focus: cx.focus_handle(),
-            _subscriptions: vec![sub, theme_sub],
+            _subscriptions: vec![sub, theme_sub, back_sub],
         };
 
         // 起動時に開くもの: 確認用の環境変数 → 前回のタブ
@@ -361,8 +368,13 @@ impl FerrolineApp {
             view.filter = filter.unwrap_or_default();
             view
         });
-        self._subscriptions
-            .push(cx.subscribe(&view, |this, tab, e: &RepoViewEvent, cx| {
+        self._subscriptions.push(cx.subscribe_in(
+            &view,
+            window,
+            |this, tab, e: &RepoViewEvent, window, cx| {
+                if let RepoViewEvent::OpenPath(path) = e {
+                    this.open_path(path, true, window, cx);
+                }
                 if matches!(e, RepoViewEvent::FilterChanged) {
                     let t = tab.read(cx);
                     let (root, filter) = (t.repo.root().to_path_buf(), t.filter.clone());
@@ -373,14 +385,23 @@ impl FerrolineApp {
                 this.load_others_if_ready(cx);
                 this.keep_active_tab_visible();
                 cx.notify()
-            }));
+            },
+        ));
         // 後ろに並ぶクローンのタブは、1 つ右へずれる
         if self.active_clone().is_some() {
             self.active += 1;
         }
         self.tabs.push(view);
         self.state.touch_recent(&root);
+        self.note_open_tabs(cx);
         Some(self.tabs.len() - 1)
+    }
+
+    /// 開いているフォルダを、どのタブからも分かるようにする。
+    fn note_open_tabs(&self, cx: &mut Context<Self>) {
+        let all = self.tabs.iter();
+        let all = all.map(|t| t.read(cx).repo.root().to_path_buf()).collect();
+        cx.set_global(OpenTabs(all));
     }
 
     pub(super) fn activate(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -404,14 +425,17 @@ impl FerrolineApp {
         self.apply_panel_state(cx);
         if !self.starting {
             if let Some(t) = tab {
-                t.update(cx, |t, cx| t.ensure_loaded(cx));
+                t.update(cx, |t, cx| {
+                    t.ensure_loaded(cx);
+                    t.check_places(cx);
+                });
             }
             self.save_state(cx);
         }
         cx.notify();
     }
 
-    fn close_tab(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_tab(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         if i >= self.tabs.len() {
             self.close_clone(i - self.tabs.len(), window, cx);
             return;
@@ -419,6 +443,7 @@ impl FerrolineApp {
         let t = self.tabs.remove(i);
         let root = t.read(cx).repo.root().to_path_buf();
         self.state.touch_recent(&root);
+        self.note_open_tabs(cx);
         self.after_tab_removed(i, window, cx);
     }
 
@@ -479,6 +504,7 @@ impl FerrolineApp {
         }
         self.state.touch_recent(kept.read(cx).repo.root());
         self.tabs = vec![kept];
+        self.note_open_tabs(cx);
         // クローン中のものは、途中でやめさせない
         self.clones.retain(CloneTab::is_running);
         self.activate(0, window, cx);
@@ -1106,7 +1132,9 @@ impl FerrolineApp {
     /// git の処理中は、ツールバーのボタンの右に進行状況を出す（仕様書 6 章）。
     /// もともと空いている所に出すので、出たり消えたりしても画面はずれない。
     fn render_busy(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let busy = self.active_tab().and_then(|t| t.read(cx).busy.clone());
+        let tab = self.active_tab().map(|t| t.read(cx));
+        let busy = tab.and_then(|t| t.busy.clone());
+        let stops = tab.is_some_and(|t| t.busy_stop.is_some());
         div().when_some(busy, |d, label| {
             d.flex()
                 .flex_row()
@@ -1136,6 +1164,15 @@ impl FerrolineApp {
                         .text_ellipsis()
                         .child(label),
                 )
+                .when(stops, |d| {
+                    d.child(
+                        icon_button("stop-busy", IconName::X, text::STOP)
+                            .xsmall()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.with_active(cx, |t, cx| t.stop_busy(cx))
+                            })),
+                    )
+                })
         })
     }
 

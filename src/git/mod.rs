@@ -19,9 +19,11 @@ pub mod pull_all;
 pub mod remote;
 pub mod squash;
 pub mod stage;
+pub mod submodule;
 pub mod tidy;
 pub mod undo;
 pub mod watched;
+pub mod worktree;
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;

@@ -5,6 +5,8 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
 use crate::filter::Rule;
+use crate::git::submodule::Submodule;
+use crate::git::worktree::Worktree;
 use crate::git::{RefKind, RefLabel, Side, StashEntry};
 use crate::settings::{ListColumn, ShownColumns};
 use crate::text;
@@ -193,6 +195,26 @@ pub fn ref_menu_items(
                     let l = l.clone();
                     move |this, w, cx| this.ask_checkout(&l, w, cx)
                 }));
+                if let Some(v) = view.upgrade() {
+                    let v = v.read(cx);
+                    let n = name.clone();
+                    if v.can_open_beside(&l) {
+                        menu = menu.item(
+                            item(view, text::OPEN_IN_WORKTREE, move |this, w, cx| {
+                                this.ask_add_worktree(n.clone(), w, cx)
+                            })
+                            .icon(IconName::FolderTree),
+                        );
+                    } else if let Some(t) = v.worktree_of(&n).filter(|t| !t.missing) {
+                        let path = t.path.clone();
+                        menu = menu.item(
+                            item(view, text::OPEN_WORKTREE_TAB, move |this, _, cx| {
+                                this.open_in_tab(path.clone(), cx)
+                            })
+                            .icon(IconName::FolderGit2),
+                        );
+                    }
+                }
                 if let Some(cur) = current {
                     let cur = cur.to_string();
                     menu = menu
@@ -288,6 +310,87 @@ pub fn remotes_menu(menu: PopupMenu, view: &WeakEntity<RepoView>) -> PopupMenu {
             this.ask_add_remote(w, cx)
         })
         .icon(IconName::Plus),
+    )
+}
+
+/// サイドバーの worktree のメニュー。
+pub fn worktree_menu(
+    mut menu: PopupMenu,
+    view: &WeakEntity<RepoView>,
+    w: &Worktree,
+    here: bool,
+) -> PopupMenu {
+    let [p1, p2, p3] = [(); 3].map(|_| w.path.clone());
+    if !here && !w.missing && !w.bare {
+        menu = menu.item(
+            item(view, text::OPEN_IN_TAB, move |this, _, cx| {
+                this.open_in_tab(p1.clone(), cx)
+            })
+            .icon(IconName::FolderGit2),
+        );
+    }
+    if !w.missing {
+        menu = menu.item(
+            item(view, text::SHOW_IN_FILE_MANAGER, move |_, _, cx| {
+                cx.open_with_system(&p2)
+            })
+            .icon(IconName::FolderOpen),
+        );
+    }
+    menu = menu.item(copy_item(text::COPY_PATH, w.path.display().to_string()));
+    // もとの作業フォルダは消せないので、出さない
+    if w.main {
+        return menu;
+    }
+    let title = if w.missing {
+        text::FORGET_WORKTREE
+    } else {
+        text::REMOVE_WORKTREE
+    };
+    menu.separator().item(
+        item(view, title, move |this, w, cx| {
+            this.ask_remove_worktree(p3.clone(), w, cx)
+        })
+        .icon(IconName::X)
+        .danger(),
+    )
+}
+
+/// サイドバーのサブモジュールのメニュー。
+pub fn submodule_menu(
+    mut menu: PopupMenu,
+    view: &WeakEntity<RepoView>,
+    s: &Submodule,
+    moved: bool,
+) -> PopupMenu {
+    if moved || !s.fetched {
+        let title = if s.fetched {
+            text::ALIGN_SUBMODULE
+        } else {
+            text::GET_SUBMODULE
+        };
+        let path = s.path.clone();
+        menu = menu.item(
+            item(view, title, move |this, w, cx| {
+                this.ask_align_submodule(path.clone(), w, cx)
+            })
+            .icon(IconName::RefreshCw),
+        );
+    }
+    let [p1, p2] = [(); 2].map(|_| s.path.clone());
+    if s.fetched {
+        menu = menu.item(
+            item(view, text::OPEN_IN_TAB, move |this, _, cx| {
+                this.open_in_tab(this.repo.submodule_dir(&p1), cx)
+            })
+            .icon(IconName::FolderGit2),
+        );
+    }
+    menu.item(
+        item(view, text::SHOW_IN_FILE_MANAGER, move |this, _, cx| {
+            cx.open_with_system(&this.repo.submodule_dir(&p2))
+        })
+        .icon(IconName::FolderOpen),
     )
 }
 

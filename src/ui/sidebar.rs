@@ -1,4 +1,5 @@
-//! サイドバー: ローカル・リモート・タグ・スタッシュの一覧（仕様書 4 章）。
+//! サイドバー: ローカル・リモート・タグ・スタッシュの一覧（仕様書 4 章）。worktree と
+//! サブモジュールの行は `places` にある。
 
 use std::collections::HashMap;
 
@@ -49,6 +50,10 @@ enum Item {
     HiddenTotal(usize),
     /// `refs.stashes` の添字
     Stash(usize),
+    /// `places.worktrees` の添字
+    Worktree(usize),
+    /// `places.submodules` の添字
+    Submodule(usize),
 }
 
 /// 隠しているブランチの 1 つの並び。
@@ -236,6 +241,18 @@ impl RepoView {
                 .filter(|&i| f(&refs.labels[i].kind))
                 .collect()
         };
+        // worktree とサブモジュールは、使っているリポジトリでだけ出す
+        let trees = self.places.worktrees.len();
+        if trees > 0 {
+            items.push(Item::Header {
+                section: Section::Worktrees,
+                count: trees,
+            });
+            if open(Section::Worktrees) {
+                items.extend((0..trees).map(Item::Worktree));
+            }
+        }
+
         // リモート（リモートごとにまとめる）
         let remotes = of_kind(|k| matches!(k, RefKind::Remote { .. }));
         items.push(Item::Header {
@@ -260,6 +277,17 @@ impl RepoView {
                         })
                         .map(|&label| Item::Ref { label, depth: 2 }),
                 );
+            }
+        }
+
+        let submodules = self.places.submodules.len();
+        if submodules > 0 {
+            items.push(Item::Header {
+                section: Section::Submodules,
+                count: submodules,
+            });
+            if open(Section::Submodules) {
+                items.extend((0..submodules).map(Item::Submodule));
             }
         }
 
@@ -294,7 +322,9 @@ impl RepoView {
             Item::Header { section, count } => {
                 let (title, icon) = match section {
                     Section::Local => (text::LOCAL, IconName::Monitor),
+                    Section::Worktrees => (text::WORKTREES, IconName::FolderTree),
                     Section::Remote => (text::REMOTE, IconName::Globe),
+                    Section::Submodules => (text::SUBMODULES, IconName::Boxes),
                     Section::Tags => (text::TAGS, IconName::Tag),
                     Section::Stashes => (text::STASHES, IconName::Archive),
                 };
@@ -308,6 +338,8 @@ impl RepoView {
                     header.into_any_element()
                 }
             }
+            Item::Worktree(i) => self.worktree_row(i, view, cx),
+            Item::Submodule(i) => self.submodule_row(i, view, cx),
             Item::Remote(r) => self.remote_row(r, view, cx).into_any_element(),
             Item::Ref { label, depth } => self
                 .ref_row(
@@ -719,7 +751,7 @@ impl RepoView {
 /// 行に乗せたときに、行の中の印を出すための名前。
 const ROW_GROUP: &str = "sidebar-row";
 
-fn sidebar_row(id: (&'static str, usize), depth: usize) -> Stateful<Div> {
+pub(super) fn sidebar_row(id: (&'static str, usize), depth: usize) -> Stateful<Div> {
     div()
         .id(id)
         .relative()

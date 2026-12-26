@@ -180,7 +180,7 @@ fn show(p: &Path, at: &str) -> String {
 fn no_leftovers(p: &Path) {
     assert!(!p.join(".git/ferroline/tidy.json").exists());
     assert!(!p.join(".git/ferroline/tidy").exists());
-    assert_eq!(git(p, &["for-each-ref", REFS]), "");
+    assert_eq!(git(p, &["for-each-ref", "refs/ferroline/tidy"]), "");
     assert!(!p.join(".git/rebase-merge").exists());
 }
 
@@ -320,7 +320,7 @@ fn unreadable_state_keeps_the_way_back() {
     FAIL.set(Some(("stashed", true)));
     assert!(repo.tidy(&plan).is_err());
     FAIL.set(None);
-    let kept = || git(p, &["for-each-ref", REFS]);
+    let kept = || git(p, &["for-each-ref", "refs/ferroline/tidy"]);
     let (refs, state) = (kept(), fs::read(&file).unwrap());
     assert!(!refs.is_empty());
 

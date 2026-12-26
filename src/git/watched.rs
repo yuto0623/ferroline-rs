@@ -5,9 +5,9 @@ use std::ffi::OsStr;
 use std::io::{Read, Write as _};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, channel, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel, sync_channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{GitError, GitResult, Repo, describe, git_command, remote};
@@ -203,6 +203,92 @@ pub(super) fn stream(
     }))
 }
 
+/// 最後まで読んだ出力。
+pub struct Captured {
+    pub ended: Ended,
+    pub status: i32,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// `cmd` を動かし、出力を全部受け取る。`cancel` を立てるか `limit` を過ぎると、`cmd` から
+/// 生まれたものごと止める。窓を出さない指定は、呼ぶ側が付けておく。
+pub fn capture(
+    mut cmd: Command,
+    cancel: &AtomicBool,
+    limit: Option<Duration>,
+) -> std::io::Result<Captured> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    own_group(&mut cmd);
+    let mut child = cmd.spawn()?;
+    let group = Group::of(&child);
+    let stdout = child.stdout.take().map(collect);
+    let stderr = child.stderr.take().map(collect);
+    let started = Instant::now();
+    let (ended, status) = loop {
+        if let Some(status) = child.try_wait()? {
+            break (Ended::Done, status.code().unwrap_or(-1));
+        }
+        let ended = if cancel.load(Ordering::Relaxed) {
+            Ended::Cancelled
+        } else if limit.is_some_and(|l| started.elapsed() > l) {
+            Ended::TimedOut
+        } else {
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        };
+        group.stop(&mut child);
+        break (ended, -1);
+    };
+    let take = |out: Option<Collected>| out.map(Collected::take).unwrap_or_default();
+    Ok(Captured {
+        ended,
+        status,
+        stdout: take(stdout),
+        stderr: take(stderr),
+    })
+}
+
+/// 別のスレッドで読み溜めている出力。
+struct Collected {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    closed: Receiver<()>,
+}
+
+fn collect(mut from: impl Read + Send + 'static) -> Collected {
+    let bytes = Arc::new(Mutex::new(Vec::new()));
+    let (tx, closed) = channel();
+    let to = bytes.clone();
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; 64 << 10];
+        while let Ok(n @ 1..) = from.read(&mut buf) {
+            let mut to = to.lock().unwrap_or_else(|e| e.into_inner());
+            to.extend_from_slice(&buf[..n]);
+        }
+        let _ = tx.send(());
+    });
+    Collected { bytes, closed }
+}
+
+impl Collected {
+    /// 残りを読み終えるのを待って取り出す。残された常駐のものが出力をつかんだままなら、
+    /// 新しく届かなくなったところで切り上げる。
+    fn take(self) -> Vec<u8> {
+        let len = || self.bytes.lock().unwrap_or_else(|e| e.into_inner()).len();
+        let mut before = len();
+        while let Err(RecvTimeoutError::Timeout) = self.closed.recv_timeout(DRAIN) {
+            let now = len();
+            if now == before {
+                break;
+            }
+            before = now;
+        }
+        std::mem::take(&mut self.bytes.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
 /// git の出力を行に分ける。進み具合は `\r` で上書きされるので、それも区切りにする。
 #[derive(Default)]
 struct Lines(Vec<u8>);
@@ -324,7 +410,49 @@ pub enum QuietFetch {
     Stopped,
 }
 
+/// `dir` で読み取りの git を動かす。`cancel` を立てるとやめて、None を返す。
+pub(super) fn run_until(
+    dir: &Path,
+    args: &[&str],
+    cancel: &AtomicBool,
+) -> GitResult<Option<String>> {
+    let error = |message: String| {
+        let args: Vec<_> = args.iter().map(std::ffi::OsString::from).collect();
+        GitError {
+            command: describe(&args),
+            message,
+        }
+    };
+    let mut cmd = git_command();
+    cmd.current_dir(dir)
+        .args(["-c", "core.quotepath=false", "-c", "color.ui=false"])
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0");
+    let out = capture(cmd, cancel, None).map_err(|e| error(e.to_string()))?;
+    if out.ended != Ended::Done {
+        return Ok(None);
+    }
+    if out.status == 0 {
+        return Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()));
+    }
+    let message = String::from_utf8_lossy(&out.stderr);
+    Err(error(match message.trim() {
+        "" => format!("exit code {}", out.status),
+        m => remote::redact(m),
+    }))
+}
+
 impl Repo {
+    /// 読み取りの git を動かす。`cancel` を立てるとやめて、None を返す。
+    pub(super) fn run_until(
+        &self,
+        args: &[&str],
+        cancel: &AtomicBool,
+    ) -> GitResult<Option<String>> {
+        run_until(self.root(), args, cancel)
+    }
+
     /// 自動フェッチの対象にするリモート。まとめてのフェッチから外してあるものは除く。
     pub fn auto_fetch_remotes(&self) -> GitResult<Vec<String>> {
         let out = self.run_raw([

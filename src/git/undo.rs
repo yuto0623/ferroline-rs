@@ -5,7 +5,8 @@
 //! 差のあるものだけを「前」に戻す。手元で動かしたあとの変更を上書きすることはない。
 //!
 //! 記録は `.git/ferroline/undo.json` に置く。戻すのに要るコミットとステージの中身は、git が
-//! 片づけてしまわないよう `refs/ferroline/undo/<記録の番号>/<連番>` で指しておく。
+//! 片づけてしまわないよう `refs/ferroline/undo/<記録の番号>/<連番>` で指しておく
+//! （worktree では、番号がほかとぶつからないよう `refs/worktree/ferroline/undo/…`）。
 //! 戻している途中の印（`undoing`）も同じファイルに書くので、途中でアプリが閉じても、次に開いた
 //! ときに続けるか、戻す前の状態にするかを選べる。
 
@@ -24,7 +25,6 @@ pub(super) mod tests;
 
 /// 覚えておく操作の数。
 const LIMIT: usize = 30;
-const REF_PREFIX: &str = "refs/ferroline/undo";
 const NO_OBJECT: &str = "0000000000000000000000000000000000000000";
 
 /// 記録する操作。
@@ -428,6 +428,16 @@ impl Repo {
         self.git_dir().join("ferroline")
     }
 
+    /// ferroline だけが使う参照の置き場所。記録は作業フォルダごとに持つので、worktree では、
+    /// git が作業フォルダごとに分けて持つ `refs/worktree/` に置く。
+    pub(super) fn own_refs(&self, what: &str) -> String {
+        if self.git_dir() == self.common_dir() {
+            format!("refs/ferroline/{what}")
+        } else {
+            format!("refs/worktree/ferroline/{what}")
+        }
+    }
+
     fn undo_file(&self) -> PathBuf {
         self.own_dir().join("undo.json")
     }
@@ -680,9 +690,10 @@ impl Repo {
         }
         let mut seen = HashSet::new();
         keep.retain(|h| seen.insert(*h));
+        let refs = self.own_refs("undo");
         let mut input = String::new();
         for (i, hash) in keep.iter().enumerate() {
-            input += &format!("create {REF_PREFIX}/{}/{i}\0{hash}\0", r.id);
+            input += &format!("create {refs}/{}/{i}\0{hash}\0", r.id);
         }
         let kept = keep.len();
         if !input.is_empty() {
@@ -709,9 +720,11 @@ impl Repo {
 
     /// 要らなくなった記録が押さえていたものを放す。
     fn release(&self, dropped: &[Record]) -> GitResult<()> {
+        let refs = self.own_refs("undo");
         let input: String = dropped
             .iter()
-            .flat_map(|r| (0..r.kept).map(|i| format!("delete {REF_PREFIX}/{}/{i}\0\0", r.id)))
+            .flat_map(|r| (0..r.kept).map(|i| (r.id, i)))
+            .map(|(id, i)| format!("delete {refs}/{id}/{i}\0\0"))
             .collect();
         if input.is_empty() {
             return Ok(());

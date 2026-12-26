@@ -26,6 +26,9 @@ mod new_repo;
 mod new_repo_ui_tests;
 pub mod operations;
 mod picture_view;
+mod places;
+#[cfg(all(test, windows))]
+mod places_ui_tests;
 mod platform;
 mod pull_all;
 mod related;
@@ -129,6 +132,9 @@ icon_assets!(
         Bug,
         CirclePlay,
         SkipForward,
+        FolderTree,
+        Boxes,
+        Package,
     ]
 );
 

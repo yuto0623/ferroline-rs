@@ -290,7 +290,7 @@ impl Repo {
     }
 
     /// ほかの操作の途中でないか。
-    fn nothing_else_running(&self) -> Checked<()> {
+    pub(super) fn nothing_else_running(&self) -> Checked<()> {
         if self.tidy_unfinished()? {
             return Ok(Err(BisectRefusal::Tidying));
         }

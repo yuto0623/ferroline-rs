@@ -6,8 +6,10 @@
 use crate::git::bisect::{BisectRefusal, steps};
 use crate::git::blame::Cannot;
 use crate::git::diff::Locked;
+use crate::git::submodule::Held;
 use crate::git::tidy::{Below, TidyRefusal};
 use crate::git::undo::{Kind, Place as Head, Plan, Refusal, Reset, Undone};
+use crate::git::worktree::Stays;
 use crate::picture::Unreadable as NoPicture;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -265,6 +267,8 @@ pub const REMOVE_FROM_RECENT: &str = "一覧から外す";
 // ---- サイドバー ----
 pub const LOCAL: &str = "ローカル";
 pub const REMOTE: &str = "リモート";
+pub const WORKTREES: &str = "worktree";
+pub const SUBMODULES: &str = "サブモジュール";
 pub const TAGS: &str = "タグ";
 pub const STASHES: &str = "スタッシュ";
 
@@ -1874,6 +1878,175 @@ pub fn some_files(files: &[String]) -> String {
         s.push_str(&format!("\n…ほか {} 件", files.len() - MAX));
     }
     s
+}
+
+// ---- worktree ----
+pub const OPEN_IN_WORKTREE: &str = "別のフォルダで開く（worktree）…";
+pub const TITLE_ADD_WORKTREE: &str = "別のフォルダで開く（worktree）";
+pub const ADD_WORKTREE_ABOUT: &str =
+    "ブランチを、今のフォルダとは別の場所に開きます。今の作業はそのまま続けられます。";
+pub const ADD_WORKTREE_NOTE: &str = "片付けるときは、サイドバーの worktree を右クリックして「削除…」。\
+コミットしていない変更が残っていれば、消さずに止まります。";
+pub const OPEN_AFTER_ADD: &str = "作ったらタブで開く";
+pub const MAKE: &str = "作る";
+pub const WORKTREE_WITH_TROUBLE: &str = "worktree はできましたが、途中で失敗したものがあります";
+pub const WORKTREE_IS_MISSING: &str = "そのフォルダが見つかりません。要らなければ、サイドバーの worktree を右クリックして、登録を外してください。";
+pub const STOPPING: &str = "やめています…";
+pub const ADD_WORKTREE_OP: &str = "worktree の作成";
+pub const REMOVE_WORKTREE_OP: &str = "worktree の削除";
+pub const CHECK_WORKTREE_OP: &str = "worktree の中の確認";
+pub const WORKTREE_INSIDE_REPO: &str = "このリポジトリのフォルダの中には作れません。\
+外の場所か、Git が無視しているフォルダの中にしてください。";
+pub const HERE_NOW: &str = "今ここ";
+pub const HAS_CHANGES: &str = "変更あり";
+pub const WORKTREE_LOCKED: &str = "ロック中";
+pub const FOLDER_MISSING: &str = "フォルダなし";
+pub const OPEN_IN_TAB: &str = "タブで開く";
+pub const OPEN_WORKTREE_TAB: &str = "開いている worktree をタブで開く";
+pub const FORGET_WORKTREE: &str = "登録を外す…";
+pub const REMOVE_WORKTREE: &str = "削除…";
+pub const TITLE_REMOVE_WORKTREE: &str = "worktree を削除";
+pub const TITLE_FORGET_WORKTREE: &str = "worktree の登録を外す";
+pub const TITLE_CANNOT_REMOVE_WORKTREE: &str = "この worktree は消せません";
+pub const TITLE_WORKTREE_LEFT: &str = "フォルダが残りました";
+pub const FORGET: &str = "登録を外す";
+pub const NOTHING_REMOVED: &str = "まだ何も消していません。";
+pub const AGREE_REMOVE_IGNORED: &str = "上のファイルも一緒に消す（元に戻せません）";
+pub const WORKTREE_CHANGED: &str =
+    "確かめたあとに、フォルダの中が変わりました。もう一度確かめてください。";
+pub const WORKTREE_GONE: &str = "この worktree は、もう登録されていません";
+pub const HALF_MADE_LEFT: &str = "作りかけのフォルダを片づけられませんでした";
+pub const TITLE_OPEN_ELSEWHERE: &str = "ほかのフォルダで開いているブランチです";
+pub const DROP_OPEN_ELSEWHERE: &str = "このブランチは、別の worktree で開いています。\
+1 つのブランチは、同時に 1 か所でしか開けません。";
+pub const NOT_WHILE_OPEN_ELSEWHERE: &str = "このブランチは、別の worktree で開いています。\
+消すと、そのフォルダの作業が宙に浮きます。先に、サイドバーの worktree から片付けてください。";
+
+pub fn worktree_added(branch: &str) -> String {
+    format!("{branch} を別のフォルダで開きました")
+}
+pub fn worktree_removed(name: &str) -> String {
+    format!("worktree「{name}」を削除しました")
+}
+pub fn confirm_remove_worktree(branch: Option<&str>) -> String {
+    match branch {
+        Some(b) => format!(
+            "このフォルダを消します。コミットしていない変更はありません。\
+ブランチ「{b}」とコミットは、このリポジトリに残ります。"
+        ),
+        None => "このフォルダを消します。コミットしていない変更はありません。\
+コミットは、このリポジトリに残ります。"
+            .into(),
+    }
+}
+pub const CONFIRM_FORGET_WORKTREE: &str = "この場所にフォルダが見つからないので、登録だけを外します。\
+外したドライブにあるときや、フォルダを移しただけのときは、外さないでください。";
+pub fn ignored_leftovers(n: usize) -> String {
+    format!(
+        "Git が無視しているものが {n} 件残っています。Git には入っていないので、消すと元に戻せません。"
+    )
+}
+pub fn worktree_left(path: &std::path::Path) -> String {
+    format!(
+        "worktree の登録は外しましたが、ほかのアプリが使っているファイルがあり、フォルダを消しきれませんでした。\
+使っているアプリを閉じてから、フォルダを消してください。\n{}",
+        path.display()
+    )
+}
+pub fn worktree_stays(why: &Stays) -> String {
+    match why {
+        Stays::Main => "リポジトリの本体があるフォルダなので、消せません。".into(),
+        Stays::Here => "今このタブで開いているフォルダです。\
+ほかの worktree のタブを開いて、そこから消してください。"
+            .into(),
+        Stays::Locked(reason) if reason.trim().is_empty() => {
+            "ロックされています。ロックした人が、端末の git worktree unlock で外すと消せます。"
+                .into()
+        }
+        Stays::Locked(reason) => format!(
+            "ロックされています。ロックした人が、端末の git worktree unlock で外すと消せます。\n理由: {}",
+            reason.trim()
+        ),
+        Stays::Replaced => {
+            "この場所に、別のものがあります。登録と合わないので、触りません。".into()
+        }
+        Stays::Busy => "マージ・リベース・整理・不具合探しなどの途中です。\
+タブで開いて、終えるか中止してください。"
+            .into(),
+        Stays::Changed(_) => {
+            "コミットしていない変更か、Git に追加していないファイルが残っています。\
+タブで開いて、コミットするか、要らなければ捨ててください。"
+                .into()
+        }
+        Stays::Commits(n) => format!(
+            "どのブランチにも入っていないコミットが {n} 件あります。消すとたどれなくなります。\
+タブで開いて、ブランチを作ってください。"
+        ),
+        Stays::Submodules(_) => "中でサブモジュールを使っています。\
+サブモジュールの中だけにあるコミットも一緒に消えるので、ここからは消せません。"
+            .into(),
+    }
+}
+pub const OPEN_IN_ANOTHER_TAB: &str = "別のタブで開いています。先に、そのタブを閉じてください。";
+
+// ---- サブモジュール ----
+pub const SUBMODULE_MOVED_AWAY: &str = "位置がちがう";
+pub const SUBMODULE_NOT_FETCHED: &str = "未取得";
+pub const ALIGN_SUBMODULE: &str = "記録された位置に合わせる…";
+pub const GET_SUBMODULE: &str = "取得する…";
+pub const TITLE_ALIGN_SUBMODULE: &str = "サブモジュールを記録された位置に合わせる";
+pub const TITLE_GET_SUBMODULE: &str = "サブモジュールを取得する";
+pub const TITLE_CANNOT_ALIGN: &str = "今は合わせられません";
+pub const ALIGN_ABOUT: &str =
+    "このリポジトリが覚えている位置に、サブモジュールの中のファイルを入れ替えます。";
+pub const GET_ABOUT: &str = "サブモジュールの中身を、つなぐ先から取得します。";
+pub const ALIGN: &str = "合わせる";
+pub const GET: &str = "取得する";
+pub const ALIGN_OP: &str = "サブモジュールの更新";
+pub const CHECK_SUBMODULE_OP: &str = "サブモジュールの確認";
+pub const POSITION: &str = "位置";
+pub const CONNECTS_TO: &str = "つなぐ先";
+pub const NO_CONNECTION: &str = "つなぎません（記録された位置は、手元にあります）";
+pub const ALREADY_THERE: &str = "もう記録された位置にいます";
+pub const SUBMODULE_GONE: &str = "このサブモジュールは、もう登録されていません";
+pub const SUBMODULE_BROKEN: &str = "サブモジュールの .git が壊れているので、触りません";
+pub const SUBMODULE_MOVED: &str =
+    "確かめたあとに、記録された位置かつなぐ先が変わりました。もう一度開いてください。";
+pub const RECORDED_NOT_FOUND: &str = "記録された位置のコミットが、つなぐ先に見つかりません。\
+サブモジュールの側で、まだプッシュされていないのかもしれません。";
+
+pub fn submodule_aligned(name: &str) -> String {
+    format!("{name} を記録された位置に合わせました")
+}
+pub fn stopped_midway(what: &str) -> String {
+    format!("{what}をやめました")
+}
+pub fn submodule_held(why: &Held) -> String {
+    match why {
+        Held::Changed(_) => {
+            "サブモジュールの中に、コミットしていない変更があります。上書きしないように止めました。\
+タブで開いて、先にコミットするか、スタッシュにしまってください。"
+                .into()
+        }
+        Held::InTheWay(_) => {
+            "サブモジュールの中の、Git に入れていないファイルが上書きされてしまいます。\
+別の場所に移してから、もう一度選んでください。"
+                .into()
+        }
+        Held::Busy => "サブモジュールの中で、マージ・リベース・不具合探しなどの途中です。\
+タブで開いて、終えるか中止してください。"
+            .into(),
+        Held::Loose(n) => format!(
+            "サブモジュールの中に、どのブランチにも入っていないコミットが {n} 件あります。移ると見失います。\
+タブで開いて、ブランチを作ってください。"
+        ),
+        Held::Conflicted => {
+            "このサブモジュールの位置がコンフリクトしています。先に解決してください。".into()
+        }
+        Held::Occupied => {
+            "取得する場所に、もうファイルがあります。別の場所に移してください。".into()
+        }
+    }
 }
 
 // ---- 日時 ----

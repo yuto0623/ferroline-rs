@@ -46,6 +46,8 @@ src/
     undo.rs       元に戻す（操作の前後の記録と、戻す前の確認・戻し方・途中で止まったときの後始末）
     tidy.rs       コミットの整理（始められるかの確かめ・`git rebase -i` の動かし方・止まったときの続け方と、始める前への戻し方）
     bisect.rs     不具合探し（始められるかの確かめ・今の状態の読み取り・答え・元の場所への戻し方）
+    worktree.rs   worktree の一覧・作成・削除（消してよいかの確かめ。`Stays` が消せない理由）
+    submodule.rs  サブモジュールの一覧・ずれの見分け・記録された位置へ合わせる（`Held` が進めない理由）
     diff.rs       差分の解析（バイト列のまま読み、画面には `encoding.rs` で文字にして渡す）
     stage.rs      選んだ行だけのステージと取り消し（`git apply` は使わず、中身を組み立ててステージに直に置く）
     blame.rs      行ごとの作者（`git blame --incremental` を読みながら渡す。途中でやめられる）
@@ -80,6 +82,7 @@ src/
     undo.rs       ツールバーの矢印と最近の操作の一覧、戻す前の確認、途中で止まったときの帯
     tidy.rs       コミットの整理の画面（並べ替える一覧・「整理したあと」・確認・途中で止まったときの帯）
     bisect.rs     不具合探し（始めるダイアログ・一覧の上の帯・行の印・やめる確認）
+    places.rs     サイドバーの「worktree」「サブモジュール」と、その作成・削除・位置合わせの確認。途中でやめられる操作（`run_stoppable`）もここ
     menus.rs      右クリックメニュー（対象ごと）
     settings_view.rs 設定画面（1 枚のカード。変えたらすぐ反映）
     dialogs.rs    確認ダイアログ・エラー表示
@@ -90,6 +93,7 @@ docs/MACOS.md     Mac 向けに変えた所、未確認の所、実機のチェ�
 tests/git_ops.rs  一時リポジトリで git 操作の層を確かめる結合テスト
 tests/pull_all.rs  全ブランチのプルの結合テスト
 tests/bisect.rs    不具合探しの結合テスト
+tests/worktree.rs / tests/submodule.rs  worktree とサブモジュールの結合テスト
 examples/bench.rs 読み込み時間の計測
 scripts/          Windows インストーラー（Inno Setup）
 ```
@@ -106,6 +110,8 @@ scripts/          Windows インストーラー（Inno Setup）
 - **元に戻す**: 履歴・ブランチ・タグ・スタッシュ・ファイルを変える操作は、`Repo::recorded(Kind::…, |r| …)` で包んで呼ぶ（包み忘れると一覧に出ない）。続行は `recorded_resume`、中止は `recorded_abort`。記録は `.git/ferroline/undo.json`、要るコミットは `refs/ferroline/undo/*` で押さえる（見張り `watch.rs` とグラフは、どちらも見ない）。判断や書き換えには `read_undo_log`（読めなければエラー）を使い、画面に出すときだけ `undo_log`（読めなければ空）を使う。空と見なして保存すると、前の記録が消える
 - **コミットの整理**: `git rebase -i` に、作っておいた手順のファイルを渡して動かす。状態は `.git/ferroline/tidy.json`（控えは `.git/ferroline/tidy/`）、要るコミットは `refs/ferroline/tidy/*`。始める前に全部を控えるので、どの段階で落ちても `tidy_abort` で始める前に戻る。止まっている間は `RepoView::tidy_progress` があり、続行・飛ばす・中止はリベース用ではなく整理用のものを呼ぶ。画面を開いている間は `run_op` がほかの操作を断る（整理からは `run_op_now`）
 - **不具合探し**: 動かすのは `git bisect` そのもので、ferroline は何も覚えない。状態は読み込みのたびに `.git/BISECT_*` と `refs/bisect/*` から求める（端末で始めた・終えた場合も合う）。途中で場所を動かす操作は、画面では `stops_for_bisect`、git の層では `refuse_while_bisecting` で止める。答えるたびに git がファイルを書き換えるので、移っている最中は途中でやめられない（作業フォルダが中途半端になる）
+- **worktree とサブモジュール**: 一覧は読み込みのたびに読む（`.git/worktrees` や `.gitmodules` がなければ git を起動しない）。変更の有無は `check_places` が裏で調べ、タブを閉じると止まる。**`git worktree remove` は無視しているファイルを黙って消す**ので、先に `worktree_removal` で全部を調べ、消す直前にもう一度確かめる。`refs/ferroline/*` は worktree の間で共有され番号がぶつかるので、worktree では `refs/worktree/ferroline/*` に書く（`Repo::own_refs`）。フェッチとプルには `fetch.recurseSubmodules=false` を渡し、押していないのにサブモジュールの先へつながないようにしている
+- **途中でやめられる操作は `run_stoppable`**。ツールバーの札に × が出る。`op` は `&AtomicBool` を見て、やめたら `Ok(None)` を返す。ファイルを書き換え始めたら、半端に残さないために最後まで進める
 - **設定は `SettingsGlobal`（gpui の Global）**。変えたら `ui::save_settings(cx)`（保存の失敗や、読めないファイルを残したことを知らせる）と `cx.refresh_windows()`
 - 取り返しのつかない操作（削除・hard reset・破棄・force push・版を選んでの解決）は確認ダイアログで対象名を見せる（仕様書 6 章）
 
@@ -190,8 +196,8 @@ Start-Process $dst -WorkingDirectory (Split-Path $dst)
 
 利用者の関心は「GitKraken にある機能をそろえる」こと。次の候補（仕様書 5 章の優先度つき）:
 
-- サブモジュール、PR 一覧 — C
-- 仕様書にないもの: worktree、LFS、署名、reflog、パッチの作成・適用、GitHub 以外の連携
+- PR 一覧 — C
+- 仕様書にないもの: LFS、署名、reflog、パッチの作成・適用、GitHub 以外の連携
 
 画面の案を出すときは、利用者は**画像（図）で複数案を並べて**見せると選びやすいようだった。
 

@@ -247,7 +247,7 @@ impl Repo {
     /// 1 つのリモートだけをフェッチする。手元のブランチは動かさない。
     pub fn fetch_remote(&self, remote: &str, prune: bool) -> GitResult<()> {
         self.refuse_mirror(remote)?;
-        let mut args = vec!["fetch"];
+        let mut args = vec!["-c", super::ops::NOT_INTO_SUBMODULES, "fetch"];
         if prune {
             args.push("--prune");
         }

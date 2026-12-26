@@ -79,6 +79,9 @@ impl RepoView {
             crate::git::RefKind::Remote { .. } => self.ask_checkout_remote(label, window, cx),
             _ => {
                 let name = label.name.clone();
+                if self.stops_for_worktree(&name, window, cx) {
+                    return;
+                }
                 let run = Self::with_self(cx);
                 Confirm::new(text::TITLE_CHECKOUT, text::confirm_checkout(&name))
                     .target(name.clone())
@@ -207,6 +210,9 @@ impl RepoView {
     }
 
     pub fn ask_delete_branch(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keeps_worktree_branch(&name, window, cx) {
+            return;
+        }
         let force = Opt::new(text::FORCE_DELETE, false);
         let run = Self::with_self(cx);
         let f = force.clone();
@@ -283,6 +289,9 @@ impl RepoView {
         if self.stops_for_bisect(window, cx) {
             return;
         }
+        if self.stops_for_worktree(&target, window, cx) {
+            return;
+        }
         let no_ff = Opt::new(text::NO_FF, false);
         let squash = Opt::new(text::SQUASH, false);
         let run = Self::with_self(cx);
@@ -338,6 +347,9 @@ impl RepoView {
         cx: &mut Context<Self>,
     ) {
         if self.stops_for_bisect(window, cx) {
+            return;
+        }
+        if self.stops_for_worktree(&branch, window, cx) {
             return;
         }
         let run = Self::with_self(cx);

@@ -201,7 +201,7 @@ fn has_history(target: &Path) -> bool {
 
 /// 自分で作ったフォルダを片づける。リンクの先は消さない（`remove_dir_all` はたどらない）。
 /// 止めたばかりの git やウイルス対策がファイルをつかんでいることがあるので、少し待ってやり直す。
-fn remove_created(target: &Path) -> std::io::Result<()> {
+pub(super) fn remove_created(target: &Path) -> std::io::Result<()> {
     let mut result = Ok(());
     for wait in [0, 100, 300, 600, 1000, 2000] {
         std::thread::sleep(Duration::from_millis(wait));
