@@ -48,6 +48,9 @@ pub mod sidebar;
 mod stage_ui_tests;
 pub mod theme;
 mod tidy;
+mod toolbar;
+#[cfg(all(test, windows))]
+mod toolbar_ui_tests;
 mod undo;
 #[cfg(all(test, windows))]
 mod undo_ui_tests;

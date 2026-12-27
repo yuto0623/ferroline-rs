@@ -3,7 +3,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -15,6 +15,7 @@ use crate::ui::band::band;
 use crate::ui::dialogs::{self, Confirm, MONO};
 use crate::ui::repo_view::{RepoView, Selection};
 use crate::ui::theme::{Palette, hex, hexa, lane_color};
+use crate::ui::toolbar::ToolButton;
 
 const LIST_WIDTH: Pixels = px(400.);
 const DIALOG_WIDTH: f32 = 560.;
@@ -229,22 +230,13 @@ impl RepoView {
 
 // ---- ツールバーの矢印と一覧 ----
 
-pub(super) fn render_button(
+pub(super) fn render_list(
+    button: ToolButton,
     view: Option<&Entity<RepoView>>,
     enabled: bool,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
-    let icon = Icon::new(IconName::Undo2);
-    let button = Button::new("undo")
-        .icon(if enabled {
-            icon.text_color(hex(Palette::ACCENT))
-        } else {
-            icon
-        })
-        .ghost()
-        .disabled(!enabled)
-        .tooltip(text::UNDO);
     let Some(view) = view else {
         return button.into_any_element();
     };

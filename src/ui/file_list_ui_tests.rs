@@ -31,6 +31,7 @@ use crate::ui::repo_view::{RepoView, Selection};
 use crate::ui::search_ui_tests::*;
 use crate::ui::stage_ui_tests::*;
 use crate::ui::tidy::ui_tests::*;
+use crate::ui::toolbar_ui_tests::*;
 use crate::ui::undo_ui_tests::*;
 use crate::ui::{AppAssets, SettingsGlobal};
 
@@ -692,6 +693,9 @@ fn views_in_a_real_window() {
                 pulls_are_silent_until_turned_on,
                 pulls_show_and_open,
                 pulls_say_what_is_wrong,
+                toolbar_buttons_never_move,
+                toolbar_buttons_work,
+                search_hides_buttons_only_when_it_needs_room,
             );
             *out.lock().unwrap() = errors;
             cx.update(|cx| cx.quit());

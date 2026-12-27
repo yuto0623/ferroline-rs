@@ -22,11 +22,14 @@ use crate::text;
 use crate::ui::app::FerrolineApp;
 use crate::ui::dialogs::icon_button;
 use crate::ui::theme::{Palette, hex, hexa, shade};
+use crate::ui::toolbar::{CENTER_W, DebugProbe as _, SEARCH_GAP};
 
-/// 縮めたときの幅。帯を下の段に出す狭い窓では、広げてもこの幅にする
+/// 縮めたときの幅
 const CLOSED_W: f32 = 280.0;
-/// 場所がこれより狭いと、帯を欄の下の段に出す
+/// 伸ばしてもこれより狭いと、帯を欄の下の段に出す
 const WIDE_MIN: f32 = 560.0;
+/// 検索欄の場所の左端から、真ん中のボタンの左端まで
+const TOOLS_W: f32 = SEARCH_GAP + CENTER_W;
 const LINE_H: f32 = 32.0;
 const WIDE_H: f32 = 36.0;
 /// 下の段の帯まで入れた高さ
@@ -87,16 +90,21 @@ struct Sizes {
     closed: f32,
     open: f32,
     open_h: f32,
+    /// 伸びると、ツールバーの真ん中のボタンを全部おおうか
+    covers_tools: bool,
 }
 
 fn sizes(slot_w: f32) -> Sizes {
-    let wide = slot_w > WIDE_MIN;
+    // 自分の場所で足りなければ、真ん中のボタンの左端まで使う。ボタンを半分だけ隠すことはしない
+    let covers_tools = slot_w <= WIDE_MIN;
+    let open = slot_w + if covers_tools { TOOLS_W } else { 0.0 };
+    let wide = open > WIDE_MIN;
     Sizes {
         wide,
         closed: slot_w.clamp(110.0, CLOSED_W),
-        // 場所が足りない窓では、左のボタンの上に重ねる
-        open: if wide { slot_w } else { CLOSED_W },
+        open,
         open_h: if wide { WIDE_H } else { NARROW_H },
+        covers_tools,
     }
 }
 
@@ -191,7 +199,8 @@ impl FerrolineApp {
     pub(super) fn search_slot(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let app = cx.entity().downgrade();
         let drawn = self.search_bar.slot;
-        div().flex_1().min_w(px(110.)).h_full().ml(px(10.)).child(
+        let place = div().flex_1().min_w(px(110.)).h(px(LINE_H));
+        place.ml(px(SEARCH_GAP)).debug_probe("search").child(
             canvas(
                 move |bounds, window, cx| {
                     let slot = Slot {
@@ -262,6 +271,22 @@ impl FerrolineApp {
 
     pub(super) fn search_focused(&self, window: &Window, cx: &App) -> bool {
         self.search.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    /// 検索欄が伸びているか。
+    fn search_open(&self, window: &Window, cx: &App) -> bool {
+        self.search_focused(window, cx) || !self.search.read(cx).value().is_empty()
+    }
+
+    fn search_sizes(&self, slot: Slot, window: &Window) -> Sizes {
+        sizes(window.viewport_size().width / px(1.) - slot.left - slot.right)
+    }
+
+    /// 伸びた検索欄が、ツールバーの真ん中のボタンをおおっているか。
+    pub(super) fn search_covers_tools(&self, window: &Window, cx: &App) -> bool {
+        self.search_open(window, cx)
+            && (self.search_bar.slot)
+                .is_some_and(|slot| self.search_sizes(slot, window).covers_tools)
     }
 
     /// 棒の動きを今の集計に合わせ、棒の高さ（灰色・青）を返す。
@@ -348,9 +373,8 @@ impl FerrolineApp {
         let slot = self.search_bar.slot?;
         let shown = self.shown(cx);
         let window_w = window.viewport_size().width / px(1.);
-        let size = sizes(window_w - slot.left - slot.right);
-        let focused = self.search_focused(window, cx);
-        let open = focused || !self.search.read(cx).value().is_empty();
+        let size = self.search_sizes(slot, window);
+        let open = self.search_open(window, cx);
         let has_query = !shown.query.is_empty();
         let wide = open && size.wide;
         let field_w = if open { size.open } else { size.closed };
@@ -361,7 +385,16 @@ impl FerrolineApp {
         let field_bottom = open_top + size.open_h;
 
         // ---- 右側: 件数とボタン ----
+        // 縮めた欄が狭いときは、キーをしまって「コミットを検索」を最後まで見せる
+        let width = |s: &'static str, size, weight| text_width(&s.into(), px(size), weight, window);
+        let shows_key = open
+            || INPUT_X
+                + width(text::SEARCH_PLACEHOLDER, 14., FontWeight::NORMAL)
+                + width(text::SEARCH_KEY, 12., FontWeight::SEMIBOLD)
+                + 20.0
+                <= size.closed;
         let count: SharedString = match (&shown.current, shown.hits) {
+            _ if !has_query && !shows_key => "".into(),
             _ if !has_query => text::SEARCH_KEY.into(),
             (_, 0) if !shown.loaded => "".into(),
             (_, 0) => text::SEARCH_NONE.into(),
@@ -370,13 +403,20 @@ impl FerrolineApp {
             }
             (None, all) => format!("– / {}", text::thousands(all)).into(),
         };
-        let count_w = text_width(&count, px(12.), FontWeight::SEMIBOLD, window) + 12.0;
+        let count_w = match count.is_empty() {
+            true => 0.0,
+            false => text_width(&count, px(12.), FontWeight::SEMIBOLD, window) + 12.0,
+        };
         let buttons = match (has_query, shown.hits) {
             (false, _) => 0.0,
             (true, 0) => 1.0,
             (true, _) => 3.0,
         };
-        let right_w = count_w + buttons * (BUTTON + 2.0) + 4.0;
+        // 右に何も出さないときは、その分も文字に使う（いちばん狭い窓で、薄い文字の最後が欠けない）
+        let right_w = match count_w + buttons * (BUTTON + 2.0) {
+            0.0 => -2.0,
+            w => w + 4.0,
+        };
         let none = has_query && shown.loaded && shown.hits == 0;
         let right = div()
             .absolute()
@@ -838,18 +878,23 @@ pub(super) fn new_input(window: &mut Window, cx: &mut Context<FerrolineApp>) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{Bars, CLOSED_W, MAX_PITCH, bar_progress, sizes};
+    use super::{Bars, CLOSED_W, MAX_PITCH, TOOLS_W, bar_progress, sizes};
     use crate::search::MAX_BINS;
 
     #[test]
     fn field_opens_to_the_left_or_downwards() {
         let wide = sizes(765.0);
         assert!(wide.wide && wide.open == 765.0 && wide.closed == CLOSED_W);
-        // 狭い窓では横に伸びず、下の段に帯を出す
-        let narrow = sizes(300.0);
-        assert!(!narrow.wide && narrow.open == CLOSED_W && narrow.open_h > wide.open_h);
-        // もっと狭ければ、縮めたときだけ場所に収める
-        assert_eq!((sizes(150.0).closed, sizes(150.0).open), (150.0, CLOSED_W));
+        assert!(!wide.covers_tools);
+        // 自分の場所で足りなければ、真ん中のボタンの左端まで伸びる
+        let over = sizes(300.0);
+        assert!(over.wide && over.covers_tools && over.open == 300.0 + TOOLS_W);
+        // 狭い窓でもボタンは全部隠し、帯は下の段に出す
+        let narrow = sizes(120.0);
+        assert!(narrow.covers_tools && narrow.open == 120.0 + TOOLS_W);
+        assert!(!narrow.wide && narrow.open_h > wide.open_h);
+        // 縮めたときは場所に収める
+        assert_eq!(narrow.closed, 120.0);
     }
 
     #[test]

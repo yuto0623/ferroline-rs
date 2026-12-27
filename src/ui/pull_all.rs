@@ -15,10 +15,10 @@ use crate::git::parse::ahead_behind;
 use crate::git::pull_all::{Hold, PullAllReport, hold_reason};
 use crate::git::undo::Kind;
 use crate::text;
-use crate::ui::app::count_badge;
 use crate::ui::dialogs::icon_button;
 use crate::ui::repo_view::RepoView;
 use crate::ui::theme::{Palette, hex, hexa, shade};
+use crate::ui::toolbar::{DebugProbe as _, count_badge};
 
 const MENU_WIDTH: Pixels = px(360.);
 const RESULT_WIDTH: Pixels = px(370.);
@@ -177,6 +177,7 @@ pub fn render_result(view: &Entity<RepoView>, window: &Window, cx: &App) -> Opti
         .ghost()
         .xsmall()
         .h(px(24.))
+        .max_w_full()
         .px_2()
         .rounded(px(6.))
         .bg(hexa(tone, 0.15))
@@ -186,14 +187,27 @@ pub fn render_result(view: &Entity<RepoView>, window: &Window, cx: &App) -> Opti
             div()
                 .flex()
                 .items_center()
+                .min_w_0()
                 .gap(px(6.))
                 .text_xs()
                 .text_color(hex(Palette::TEXT))
-                .child(Icon::new(icon).xsmall().text_color(hex(tone)))
-                .child(text::pull_all_summary(&report))
+                .child(
+                    Icon::new(icon)
+                        .xsmall()
+                        .flex_shrink_0()
+                        .text_color(hex(tone)),
+                )
+                // 場所が足りないときは途中で切る（押せば、一覧で全部が分かる）
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(text::pull_all_summary(&report)),
+                )
                 .child(
                     Icon::new(IconName::ChevronDown)
                         .xsmall()
+                        .flex_shrink_0()
                         .text_color(hex(Palette::TEXT_DIM)),
                 ),
         );
@@ -202,8 +216,8 @@ pub fn render_result(view: &Entity<RepoView>, window: &Window, cx: &App) -> Opti
     let max_height = window.viewport_size().height - px(110.);
     Some(
         div()
-            .ml_2()
-            .flex_shrink_0()
+            .min_w_0()
+            .debug_probe("result")
             .child(
                 Popover::new("pull-result-popover")
                     .trigger(chip)
