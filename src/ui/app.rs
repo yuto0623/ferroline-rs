@@ -3,12 +3,12 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -54,7 +54,7 @@ gpui_kit::actions!(
     ]
 );
 
-const CONTEXT: &str = "Ferroline";
+pub(super) const CONTEXT: &str = "Ferroline";
 
 /// キーの割り当て（独自）。検索・再読み込み・上下移動・Esc は最初の版から入れる。
 pub fn bind_keys(cx: &mut App) {
@@ -81,6 +81,7 @@ fn windows_keys() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-r", Reload, Some(CONTEXT)),
         KeyBinding::new("ctrl-o", OpenRepository, Some(CONTEXT)),
         KeyBinding::new("ctrl-w", CloseTab, Some(CONTEXT)),
+        KeyBinding::new("ctrl-b", ToggleSidebar, Some(CONTEXT)),
     ]
 }
 
@@ -91,6 +92,7 @@ fn mac_keys() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-r", Reload, Some(CONTEXT)),
         KeyBinding::new("cmd-o", OpenRepository, Some(CONTEXT)),
         KeyBinding::new("cmd-w", CloseTab, Some(CONTEXT)),
+        KeyBinding::new("cmd-b", ToggleSidebar, Some(CONTEXT)),
         KeyBinding::new("cmd-,", OpenSettings, Some(CONTEXT)),
     ]
 }
@@ -604,6 +606,17 @@ impl FerrolineApp {
         });
     }
 
+    /// 文字を変換している間と、ダイアログやメニューが出ている間は、うしろの画面を動かさない。
+    fn key_must_wait(&self, window: &mut Window, cx: &mut App) -> bool {
+        let composing = self.composing(cx)
+            || self
+                .active_tab()
+                .is_some_and(|t| t.read(cx).commit_message.read(cx).is_composing());
+        let menu = (window.context_stack().iter())
+            .any(|c| c.contains("PopupMenu") || c.contains("PopoverContent"));
+        composing || menu || window.has_active_dialog(cx)
+    }
+
     pub(super) fn toggle_panel(&mut self, sidebar: bool, cx: &mut Context<Self>) {
         if sidebar {
             self.state.sidebar_hidden = !self.state.sidebar_hidden;
@@ -978,8 +991,19 @@ impl Render for FerrolineApp {
             .on_action(cx.listener(|this, _: &StashChanges, window, cx| {
                 this.with_active_window(window, cx, |t, w, cx| t.ask_stash(w, cx))
             }))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_panel(true, cx)))
-            .on_action(cx.listener(|this, _: &ToggleDetail, _, cx| this.toggle_panel(false, cx)))
+            // 開け閉めするものがないときは受け付けない（Mac のメニューでも、押せない見た目になる）
+            .when(self.active_tab().is_some(), |d| {
+                d.on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
+                    if this.key_must_wait(window, cx) {
+                        cx.propagate();
+                    } else {
+                        this.toggle_panel(true, cx);
+                    }
+                }))
+                .on_action(
+                    cx.listener(|this, _: &ToggleDetail, _, cx| this.toggle_panel(false, cx)),
+                )
+            })
             // タブ列のスクロールバーのつまみは、窓のどこまで動かしても追従させる
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                 let Some((start_x, start_offset)) = this.tabs_scrollbar_drag else {

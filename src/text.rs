@@ -111,6 +111,10 @@ pub const RELOAD: &str = "再読み込み";
 pub const OPEN_REPO: &str = "リポジトリを開く";
 pub const TOGGLE_SIDEBAR: &str = "サイドバーを表示/非表示";
 pub const TOGGLE_DETAIL: &str = "右パネルを表示/非表示";
+pub const CLOSE_SIDEBAR: &str = "サイドバーを閉じる";
+pub const OPEN_SIDEBAR: &str = "サイドバーを開く";
+pub const CLOSE_DETAIL: &str = "右の欄を閉じる";
+pub const OPEN_DETAIL: &str = "右の欄を開く";
 
 // ---- すべてのブランチをプル ----
 pub const PULL_MENU: &str = "プルの範囲を選ぶ";

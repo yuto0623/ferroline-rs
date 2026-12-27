@@ -1,4 +1,5 @@
-//! タブの下の操作の列（ツールバー）。左に今の状態、真ん中に操作、右に検索と表示の切り替えを置く。
+//! タブの下の操作の列（ツールバー）。左に今の状態、真ん中に操作、右に検索を置く。
+//! 左右の端には、その側の欄（サイドバー・右の欄）を開け閉めするボタンを置く。
 //!
 //! 真ん中のボタンは幅を決めてあるので、件数や札が出たり消えたりしても動かない。
 
@@ -11,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::text;
-use crate::ui::app::FerrolineApp;
+use crate::ui::app::{CONTEXT, FerrolineApp, ToggleSidebar};
 use crate::ui::dialogs::icon_button;
 use crate::ui::theme::{Palette, chrome, hex, hexa};
 use crate::ui::{pull_all, undo};
@@ -30,6 +31,11 @@ const PUSH_W: f32 = 64.0;
 const BRANCH_W: f32 = 70.0;
 const STASH_W: f32 = 62.0;
 const UNDO_W: f32 = 56.0;
+/// 左右の端のボタン。窓の端まで押せるようにし、見える面は端から少し離す
+const EDGE_W: f32 = 38.0;
+const EDGE_FACE: f32 = 30.0;
+/// 左右の端のボタンと、その隣との間
+const EDGE_GAP: f32 = 4.0;
 /// 区切りの縦線と、その左右の余白
 const LINE_W: f32 = 9.0;
 
@@ -49,6 +55,8 @@ pub(super) struct ToolButton {
     icon: IconName,
     /// 下に出す名前。読み上げの名前にもなる
     label: Option<&'static str>,
+    /// 左右の端に置く、アイコンだけのボタン
+    edge: bool,
     width: f32,
     count: usize,
     disabled: bool,
@@ -61,10 +69,19 @@ impl ToolButton {
             id,
             icon,
             label: None,
+            edge: false,
             width,
             count: 0,
             disabled: false,
         }
+    }
+
+    /// 左右の端に置くボタン。`name` は乗せたときの説明と、読み上げの名前になる。
+    fn edge(id: &'static str, icon: IconName, name: &'static str) -> Self {
+        let mut this = Self::new(id, icon, EDGE_W).tooltip(name);
+        this.button = this.button.accessibility_label(name);
+        this.edge = true;
+        this
     }
 
     fn label(mut self, label: &'static str) -> Self {
@@ -80,6 +97,12 @@ impl ToolButton {
 
     fn tooltip(mut self, tooltip: &'static str) -> Self {
         self.button = self.button.tooltip(tooltip);
+        self
+    }
+
+    /// 説明の横に、今の割り当てのキーも出す。
+    fn tooltip_with_key(mut self, tooltip: &'static str, action: &dyn Action) -> Self {
+        self.button = (self.button).tooltip_with_action(tooltip, action, Some(CONTEXT));
         self
     }
 
@@ -137,6 +160,7 @@ impl RenderOnce for ToolButton {
             id,
             icon,
             label,
+            edge,
             width,
             count,
             disabled,
@@ -154,7 +178,12 @@ impl RenderOnce for ToolButton {
             Some(_) => Icon::new(icon)
                 .size(px(18.))
                 .when(!disabled, |i| i.text_color(hex(Palette::ACCENT))),
-            None => Icon::new(icon).size(px(14.)),
+            None => Icon::new(icon).size(px(if edge { 16. } else { 14. })),
+        };
+        let (face_w, face_h) = match label {
+            _ if edge => (EDGE_FACE, EDGE_FACE),
+            Some(_) => (width - FACE_INSET * 2., FACE_H),
+            None => (width - FACE_INSET, FACE_H),
         };
         let face = div()
             .id("face")
@@ -165,10 +194,8 @@ impl RenderOnce for ToolButton {
             .items_center()
             .justify_center()
             .gap(px(2.))
-            .w(px(
-                width - FACE_INSET * if label.is_some() { 2. } else { 1. }
-            ))
-            .h(px(FACE_H))
+            .w(px(face_w))
+            .h(px(face_h))
             .rounded(px(6.))
             .when(held && !disabled, |d| d.bg(pressed))
             .when(!held && !disabled, |d| {
@@ -247,6 +274,7 @@ fn line() -> Div {
 
 impl FerrolineApp {
     /// 左・真ん中・右の 3 つに分ける。左右を同じ幅にして、真ん中を窓の真ん中に置く。
+    /// 端のボタンが窓の端まで押せるように、左右に余白は付けない。
     pub(super) fn render_toolbar(
         &mut self,
         window: &Window,
@@ -259,7 +287,6 @@ impl FerrolineApp {
             .items_center()
             .h(px(HEIGHT))
             .flex_shrink_0()
-            .px(px(10.))
             .bg(chrome())
             .border_b_1()
             .border_color(hex(Palette::BORDER))
@@ -268,7 +295,7 @@ impl FerrolineApp {
             .child(self.render_tools(cx))
     }
 
-    /// 左: 今いるブランチ（ほかの所に出ていないとき）と、進行状況か結果の札。
+    /// 左: サイドバーのボタン、今いるブランチ（ほかの所に出ていないとき）と、進行状況か結果の札。
     /// 長いものは途中で切り、真ん中のボタンを押し出さない。
     fn render_status(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         // ブランチ名はふだんサイドバーで分かるので、隠しているときと、
@@ -285,9 +312,11 @@ impl FerrolineApp {
             .and_then(|t| pull_all::render_result(t, window, cx));
         let status = div()
             .flex()
-            .w_full()
+            .flex_1()
+            .min_w_0()
             .items_center()
             .gap(px(8.))
+            .pl(px(EDGE_GAP))
             .pr(px(12.))
             .when_some(branch, |d, b| {
                 let full = b.clone();
@@ -312,7 +341,39 @@ impl FerrolineApp {
             .children(self.render_busy(cx))
             .children(result);
         // 余白は内側に付ける。外側に付けると右より広くなり、真ん中のボタンがずれる
-        div().flex_1().min_w_0().child(status).debug_probe("left")
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .child(self.render_sidebar_button(cx))
+            .child(status)
+            .debug_probe("left")
+    }
+
+    /// 左端: サイドバーの開け閉め。閉じても同じ所に残るので、同じ所を押せばまた開く。
+    fn render_sidebar_button(&self, cx: &mut Context<Self>) -> ToolButton {
+        let (icon, name) = if self.state.sidebar_hidden {
+            (IconName::PanelLeftOpen, text::OPEN_SIDEBAR)
+        } else {
+            (IconName::PanelLeftClose, text::CLOSE_SIDEBAR)
+        };
+        ToolButton::edge("toggle-sidebar", icon, name)
+            .tooltip_with_key(name, &ToggleSidebar)
+            .disabled(self.active_tab().is_none())
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(true, cx)))
+    }
+
+    /// 右端: 右の欄の開け閉め。
+    fn render_detail_button(&self, cx: &mut Context<Self>) -> ToolButton {
+        let (icon, name) = if self.state.detail_hidden {
+            (IconName::PanelRightOpen, text::OPEN_DETAIL)
+        } else {
+            (IconName::PanelRightClose, text::CLOSE_DETAIL)
+        };
+        ToolButton::edge("toggle-detail", icon, name)
+            .disabled(self.active_tab().is_none())
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(false, cx)))
     }
 
     /// 真ん中: よく使う git の操作。
@@ -403,7 +464,7 @@ impl FerrolineApp {
             .debug_probe("center")
     }
 
-    /// 右: 検索欄の場所と、表示を切り替える小さなボタン。
+    /// 右: 検索欄の場所と小さなボタン、右の欄のボタン。
     fn render_tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
@@ -420,17 +481,10 @@ impl FerrolineApp {
                     ),
             )
             .child(
-                icon_button("toggle-sidebar", IconName::PanelLeft, text::TOGGLE_SIDEBAR)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(true, cx))),
-            )
-            .child(
-                icon_button("toggle-detail", IconName::PanelRight, text::TOGGLE_DETAIL)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(false, cx))),
-            )
-            .child(
                 icon_button("settings", IconName::Settings, text::SETTINGS)
                     .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
             )
+            .child(self.render_detail_button(cx))
             .debug_probe("right")
     }
 

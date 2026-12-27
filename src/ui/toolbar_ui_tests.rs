@@ -112,15 +112,27 @@ fn check(at: &Places, w: f32) -> Result<()> {
     };
     let slack = px(0.6);
     let (left, center, right) = (get("left")?, get("center")?, get("right")?);
+    // 端のボタンは、窓の端までと、ツールバーの高さいっぱいが押せる
+    let (first, last) = (get("toggle-sidebar")?, get("toggle-detail")?);
     ensure!(
-        left.left() >= px(10.) - slack,
-        "左が窓からはみ出す: {left:?}"
+        left.left().abs() <= slack && first.left().abs() <= slack,
+        "左端に付いていない: {first:?}"
     );
+    ensure!(
+        (right.right() - px(w)).abs() <= px(1.) && (last.right() - right.right()).abs() <= slack,
+        "右端に付いていない: {last:?}"
+    );
+    for b in [first, last] {
+        ensure!(
+            (b.size.width - px(38.)).abs() <= slack && b.size.height >= px(46.),
+            "端のボタンの大きさ: {b:?}"
+        );
+    }
     ensure!(left.right() <= center.left() + slack, "左と真ん中が重なる");
     ensure!(center.right() <= right.left() + slack, "真ん中と右が重なる");
     ensure!(
-        right.right() <= px(w) - px(10.) + slack,
-        "右が窓からはみ出す: {right:?}"
+        get("search")?.right() <= last.left(),
+        "検索欄が右端のボタンに重なる"
     );
     ensure!(
         (center.center().x - px(w / 2.)).abs() <= px(1.),
@@ -139,7 +151,7 @@ fn check(at: &Places, w: f32) -> Result<()> {
     }
     ensure!(before <= center.right() + slack);
     // 左の札とブランチ名。札の右端のボタンも切れない
-    let mut before = left.left();
+    let mut before = first.right();
     for name in ["branch-name", "busy", "result"] {
         if let Some(b) = at.get(name) {
             ensure!(b.left() >= before - slack, "{name} が左のものに重なる");
@@ -261,7 +273,11 @@ pub(super) async fn toolbar_buttons_never_move(cx: &AsyncApp) -> Result<()> {
                         "{what}: ブランチ名"
                     );
                     let first = first.get_or_insert_with(|| at.clone());
-                    for b in TOOLS.iter().chain(&["search", "right"]) {
+                    for b in
+                        TOOLS
+                            .iter()
+                            .chain(&["search", "right", "toggle-sidebar", "toggle-detail"])
+                    {
                         ensure!(first[b] == at[b], "{what}: {b} が {:?} へ動いた", at[b]);
                     }
                     ui.tab(|t, cx| {
@@ -284,7 +300,7 @@ pub(super) async fn toolbar_buttons_never_move(cx: &AsyncApp) -> Result<()> {
         });
         check(&at, w).with_context(|| format!("{w}×{scale} リポジトリなし"))?;
         let first = first.unwrap();
-        for b in TOOLS {
+        for b in TOOLS.into_iter().chain(["toggle-sidebar", "toggle-detail"]) {
             ensure!(
                 first[b] == at[b],
                 "{w}×{scale} リポジトリなし: {b} が動いた"
@@ -384,5 +400,181 @@ pub(super) async fn search_hides_buttons_only_when_it_needs_room(cx: &AsyncApp) 
         opened(&mut ui, text::TITLE_STASH).await?;
         closes_without_running(&mut ui, "escape").await?;
     }
+    Ok(())
+}
+
+/// 左のサイドバーと右の欄が隠れているか。覚える設定と、開いているタブの両方を見る。
+fn hidden(ui: &mut Ui) -> Result<(bool, bool)> {
+    let saved = ui.app(|app, _, _| (app.state.sidebar_hidden, app.state.detail_hidden));
+    let shown = ui.tab(|t, _| (t.sidebar_hidden, t.detail_hidden));
+    ensure!(saved == shown, "設定 {saved:?} と画面 {shown:?} が違う");
+    Ok(shown)
+}
+
+/// 端のボタンは窓の端まで押せて、閉じたあとも同じ所を押せば開く。動いている途中でも効く。
+pub(super) async fn panels_open_and_close_at_one_place(cx: &AsyncApp) -> Result<()> {
+    let (dir, _remote) = sample();
+    let mut ui = Ui::open(cx, &[&dir], 1000).await?;
+    ensure!(hidden(&mut ui)? == (false, false));
+    let widths = ui.tab(|t, _| (t.sidebar_width, t.right_width));
+    for (w, scale) in [(900., 1.), (900., 1.5), (1200., 1.25)] {
+        resize(&mut ui, w, scale).await?;
+        let first = places(&mut ui).await;
+        let (l, r) = (first["toggle-sidebar"], first["toggle-detail"]);
+        let spots = [
+            (point(px(0.5), l.top() + px(1.)), (true, false)),
+            (point(px(0.5), l.bottom() - px(1.)), (true, false)),
+            (l.center(), (true, false)),
+            (point(px(w - 1.5), r.top() + px(1.)), (false, true)),
+            (point(px(w - 1.5), r.bottom() - px(1.)), (false, true)),
+            (r.center(), (false, true)),
+        ];
+        for (at, closed) in spots {
+            for wait in [0, 60, 400] {
+                for want in [closed, (false, false)] {
+                    ui.click(at);
+                    let now = hidden(&mut ui)?;
+                    ensure!(now == want, "{w}×{scale} {at:?}: {now:?}");
+                    ui.sleep(wait).await;
+                    let now = places(&mut ui).await;
+                    for b in TOOLS.iter().chain(&["toggle-sidebar", "toggle-detail"]) {
+                        ensure!(now[b] == first[b], "{w}×{scale} {at:?}: {b} が動いた");
+                    }
+                }
+            }
+        }
+        // 検索欄が伸びていても押せる
+        ui.search("c1");
+        ui.sleep(400).await;
+        for (at, closed) in [(l.center(), (true, false)), (r.center(), (false, true))] {
+            ui.click(at);
+            ensure!(hidden(&mut ui)? == closed, "{w}: 検索中に押せない");
+            ui.click(at);
+            ensure!(hidden(&mut ui)? == (false, false));
+        }
+        ui.press("ctrl-f");
+        ui.press("escape");
+        ui.sleep(300).await;
+    }
+    ensure!(widths == ui.tab(|t, _| (t.sidebar_width, t.right_width)));
+    Ok(())
+}
+
+/// Ctrl+B は左だけを開け閉めする。文字の入力・変換・ダイアログ・メニューのじゃまをしない。
+pub(super) async fn ctrl_b_opens_and_closes_the_sidebar(cx: &AsyncApp) -> Result<()> {
+    let (dir, _remote) = sample();
+    std::fs::write(dir.path().join("new.txt"), "x")?;
+    let mut ui = Ui::open(cx, &[&dir], 1000).await?;
+    let taken = ui.with(|_, cx| {
+        let key = [Keystroke::parse("ctrl-b").unwrap()];
+        let all = cx.key_bindings();
+        let all = all.borrow();
+        let hits = all
+            .bindings()
+            .filter(|b| b.match_keystrokes(&key).is_some());
+        hits.map(|b| b.action().name()).collect::<Vec<_>>()
+    });
+    ensure!(taken.len() == 1, "ほかの割り当てとぶつかる: {taken:?}");
+
+    let toggles = |ui: &mut Ui, what: &str| -> Result<()> {
+        for want in [(true, false), (false, false)] {
+            ui.press("ctrl-b");
+            let now = hidden(ui)?;
+            ensure!(now == want, "{what}: {now:?}");
+        }
+        Ok(())
+    };
+    let stays = |ui: &mut Ui, what: &str| -> Result<()> {
+        ui.press("ctrl-b");
+        ensure!(hidden(ui)? == (false, false), "{what}なのに動いた");
+        Ok(())
+    };
+    toggles(&mut ui, "ふだん")?;
+
+    // 検索欄。文字も、打つ場所も変わらない
+    ui.search("c1");
+    toggles(&mut ui, "検索欄")?;
+    ensure!(ui.value() == "c1" && ui.focused(), "検索欄が変わった");
+    ui.input("めーる", true);
+    let typed = ui.value();
+    stays(&mut ui, "変換中")?;
+    ensure!(ui.app(|app, _, cx| app.composing(cx)), "変換が切れた");
+    ensure!(ui.value() == typed);
+    ui.input("メール", false);
+    toggles(&mut ui, "変換のあと")?;
+    ui.press("escape");
+    ui.sleep(300).await;
+
+    // コミットメッセージ
+    ui.tab(|t, cx| t.select_row(0, cx));
+    ui.sleep(60).await;
+    let message = ui.tab(|t, _| t.commit_message.clone());
+    let enter = |ui: &mut Ui, text: &str, composing: bool| {
+        ui.with(|w, cx| {
+            message.update(cx, |s, cx| {
+                s.focus(w, cx);
+                match composing {
+                    true => s.replace_and_mark_text_in_range(None, text, None, w, cx),
+                    false => s.replace_text_in_range(None, text, w, cx),
+                }
+            })
+        });
+        ui.draw();
+    };
+    let value = |ui: &mut Ui| ui.with(|_, cx| message.read(cx).value().to_string());
+    enter(&mut ui, "件名", false);
+    toggles(&mut ui, "コミットメッセージ")?;
+    ensure!(value(&mut ui) == "件名");
+    enter(&mut ui, "へん", true);
+    stays(&mut ui, "コミットメッセージの変換中")?;
+    ensure!(value(&mut ui) == "件名へん");
+    ensure!(ui.with(|_, cx| message.read(cx).is_composing()));
+    enter(&mut ui, "変", false);
+    ensure!(value(&mut ui) == "件名変");
+
+    // ダイアログ・設定・メニュー
+    let at = places(&mut ui).await;
+    ui.click(at["stash"].center());
+    opened(&mut ui, text::TITLE_STASH).await?;
+    ui.sleep(100).await;
+    stays(&mut ui, "確認が出ている")?;
+    closes_without_running(&mut ui, "escape").await?;
+    ui.sleep(300).await;
+    ui.app(|app, window, cx| app.open_settings(window, cx));
+    ui.sleep(150).await;
+    ensure!(dialog_open(&mut ui));
+    stays(&mut ui, "設定が出ている")?;
+    ensure!(dialog_open(&mut ui), "設定が閉じた");
+    ui.press("escape");
+    ui.sleep(400).await;
+    for (name, what) in [
+        ("undo", "最近の操作が出ている"),
+        ("pull-menu", "メニューが出ている"),
+    ] {
+        ui.click(at[name].center());
+        ui.sleep(150).await;
+        stays(&mut ui, what)?;
+        ui.press("escape");
+        ui.sleep(300).await;
+    }
+    toggles(&mut ui, "閉じたあと")?;
+
+    // リポジトリを開いていないときは、ボタンもキーも効かない
+    let tabs = ui.app(|app, _, cx| {
+        cx.notify();
+        std::mem::take(&mut app.tabs)
+    });
+    ui.sleep(30).await;
+    let state =
+        |ui: &mut Ui| ui.app(|app, _, _| (app.state.sidebar_hidden, app.state.detail_hidden));
+    ui.press("ctrl-b");
+    for name in ["toggle-sidebar", "toggle-detail"] {
+        ui.click(at[name].center());
+    }
+    ensure!(state(&mut ui) == (false, false), "開いていないのに動いた");
+    ui.app(|app, _, cx| {
+        app.tabs = tabs;
+        cx.notify();
+    });
     Ok(())
 }

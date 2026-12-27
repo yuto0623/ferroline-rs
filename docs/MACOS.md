@@ -9,7 +9,7 @@
 | 書体 | システムの書体・Hiragino Sans・Menlo | Segoe UI・Yu Gothic UI・Consolas | `src/ui/platform.rs` |
 | 差し色・角丸 | `#0062D1` / `#5AA9FF`、カード 10・部品 6・行 7 | `#005FB8` / `#6CB4F2`、8・4・4 | 同上 |
 | サイドバーの選択 | 角丸の面だけ | 面と、左の短い縦線 | `src/ui/sidebar.rs` |
-| ショートカット | ⌘F ⌘R ⌘O ⌘W ⌘, ⌘Q ⌘H ⌥⌘H ⌘M ⌃⌘F | Ctrl+F / R / O / W | `src/ui/app.rs`、`src/ui/menu_bar.rs` |
+| ショートカット | ⌘F ⌘R ⌘O ⌘W ⌘B ⌘, ⌘Q ⌘H ⌥⌘H ⌘M ⌃⌘F | Ctrl+F / R / O / W / B | `src/ui/app.rs`、`src/ui/menu_bar.rs` |
 | メニューバー | あり | なし | `src/ui/menu_bar.rs` |
 | 文言 | 「Finder で開く」、`~/.config/ferroline` | 「エクスプローラーで開く」、`%APPDATA%\Ferroline` | `src/text.rs` |
 | アプリの形 | `Ferroline.app`。日本語のアプリだと OS に伝え、フォルダ選択のボタンなどを日本語にする | exe とインストーラー | `assets/Info.plist`、`scripts/build-app.sh` |
@@ -45,7 +45,7 @@
 
 操作
 
-- [ ] ⌘F ⌘R ⌘O ⌘W ⌘, ⌘Q ⌘H ⌥⌘H ⌘M ⌃⌘F、⌃Tab、⌃⇧Tab が動く
+- [ ] ⌘F ⌘R ⌘O ⌘W ⌘B ⌘, ⌘Q ⌘H ⌥⌘H ⌘M ⌃⌘F、⌃Tab、⌃⇧Tab が動く
 - [ ] 検索欄を開き、履歴の帯・「⌘F」・消すボタンが重ならない。日本語の変換中の return と esc で、移動したり閉じたりしない
 - [ ] 検索欄とコミットメッセージで ⌘C ⌘V ⌘X ⌘A ⌘Z ⇧⌘Z が、キーでもメニューでも動く
 - [ ] 日本語入力の変換中に Enter・Esc・矢印を押しても、アプリの操作にならない
