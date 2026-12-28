@@ -3,7 +3,7 @@
 //! 件数・札・ブランチ名・窓の幅・画面の拡大率を変えて、ボタンが動かないこと、はみ出さないこと、
 //! 重ならないことを、並べ終えた位置（`toolbar::probe`）で見る。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -474,9 +474,13 @@ pub(super) async fn ctrl_b_opens_and_closes_the_sidebar(cx: &AsyncApp) -> Result
         let hits = all
             .bindings()
             .filter(|b| b.match_keystrokes(&key).is_some());
-        hits.map(|b| b.action().name()).collect::<Vec<_>>()
+        // ほかのテストが窓を開くたびに同じ割り当てが重なるので、数ではなく種類を見る
+        hits.map(|b| b.action().name()).collect::<HashSet<_>>()
     });
-    ensure!(taken.len() == 1, "ほかの割り当てとぶつかる: {taken:?}");
+    ensure!(
+        taken == HashSet::from([ToggleSidebar.name()]),
+        "ほかの割り当てとぶつかる: {taken:?}"
+    );
 
     let toggles = |ui: &mut Ui, what: &str| -> Result<()> {
         for want in [(true, false), (false, false)] {
