@@ -698,6 +698,7 @@ fn views_in_a_real_window() {
                 search_hides_buttons_only_when_it_needs_room,
                 panels_open_and_close_at_one_place,
                 ctrl_b_opens_and_closes_the_sidebar,
+                holding_ctrl_b_moves_the_sidebar_once,
             );
             *out.lock().unwrap() = errors;
             cx.update(|cx| cx.quit());

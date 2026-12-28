@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::text;
-use crate::ui::app::{CONTEXT, FerrolineApp, ToggleSidebar};
+use crate::ui::app::{FerrolineApp, SIDEBAR_KEY, ToggleSidebar};
 use crate::ui::dialogs::icon_button;
 use crate::ui::theme::{Palette, chrome, hex, hexa};
 use crate::ui::{pull_all, undo};
@@ -102,7 +102,7 @@ impl ToolButton {
 
     /// 説明の横に、今の割り当てのキーも出す。
     fn tooltip_with_key(mut self, tooltip: &'static str, action: &dyn Action) -> Self {
-        self.button = (self.button).tooltip_with_action(tooltip, action, Some(CONTEXT));
+        self.button = (self.button).tooltip_with_action(tooltip, action, Some(SIDEBAR_KEY));
         self
     }
 

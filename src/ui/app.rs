@@ -54,7 +54,12 @@ gpui_kit::actions!(
     ]
 );
 
-pub(super) const CONTEXT: &str = "Ferroline";
+const CONTEXT: &str = "Ferroline";
+
+/// サイドバーのキーの割り当てに付ける、画面のどこにもない場所の名前。
+/// 割り当てからの操作には、キーを押し続けているかが届かない。割り当ては説明とメニューに
+/// キーを出すためだけに使い、押されたキーは `sidebar_key` で受ける。
+pub(super) const SIDEBAR_KEY: &str = "FerrolineSidebarKey";
 
 /// キーの割り当て（独自）。検索・再読み込み・上下移動・Esc は最初の版から入れる。
 pub fn bind_keys(cx: &mut App) {
@@ -81,7 +86,7 @@ fn windows_keys() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-r", Reload, Some(CONTEXT)),
         KeyBinding::new("ctrl-o", OpenRepository, Some(CONTEXT)),
         KeyBinding::new("ctrl-w", CloseTab, Some(CONTEXT)),
-        KeyBinding::new("ctrl-b", ToggleSidebar, Some(CONTEXT)),
+        KeyBinding::new("ctrl-b", ToggleSidebar, Some(SIDEBAR_KEY)),
     ]
 }
 
@@ -92,7 +97,7 @@ fn mac_keys() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-r", Reload, Some(CONTEXT)),
         KeyBinding::new("cmd-o", OpenRepository, Some(CONTEXT)),
         KeyBinding::new("cmd-w", CloseTab, Some(CONTEXT)),
-        KeyBinding::new("cmd-b", ToggleSidebar, Some(CONTEXT)),
+        KeyBinding::new("cmd-b", ToggleSidebar, Some(SIDEBAR_KEY)),
         KeyBinding::new("cmd-,", OpenSettings, Some(CONTEXT)),
     ]
 }
@@ -617,6 +622,21 @@ impl FerrolineApp {
         composing || menu || window.has_active_dialog(cx)
     }
 
+    /// Ctrl+B（Mac は ⌘B）。押し続けている間は、最初の 1 回だけ動かす。
+    fn sidebar_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ours = (cx.key_bindings().borrow())
+            .bindings_for_action(&ToggleSidebar)
+            .any(|b| b.match_keystrokes(std::slice::from_ref(&ev.keystroke)) == Some(false));
+        if !ours || self.key_must_wait(window, cx) {
+            return;
+        }
+        // くり返しも受け取っておく。流すと、Mac ではメニューのキーとして動いてしまう
+        cx.stop_propagation();
+        if !ev.is_held {
+            self.toggle_panel(true, cx);
+        }
+    }
+
     pub(super) fn toggle_panel(&mut self, sidebar: bool, cx: &mut Context<Self>) {
         if sidebar {
             self.state.sidebar_hidden = !self.state.sidebar_hidden;
@@ -993,16 +1013,17 @@ impl Render for FerrolineApp {
             }))
             // 開け閉めするものがないときは受け付けない（Mac のメニューでも、押せない見た目になる）
             .when(self.active_tab().is_some(), |d| {
-                d.on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
-                    if this.key_must_wait(window, cx) {
-                        cx.propagate();
-                    } else {
-                        this.toggle_panel(true, cx);
-                    }
-                }))
-                .on_action(
-                    cx.listener(|this, _: &ToggleDetail, _, cx| this.toggle_panel(false, cx)),
-                )
+                d.on_key_down(cx.listener(Self::sidebar_key))
+                    .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
+                        if this.key_must_wait(window, cx) {
+                            cx.propagate();
+                        } else {
+                            this.toggle_panel(true, cx);
+                        }
+                    }))
+                    .on_action(
+                        cx.listener(|this, _: &ToggleDetail, _, cx| this.toggle_panel(false, cx)),
+                    )
             })
             // タブ列のスクロールバーのつまみは、窓のどこまで動かしても追従させる
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {

@@ -9,10 +9,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, ensure};
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::*;
 
 use crate::git::pull_all::{BranchResult, FetchFailure, Hold, Outcome, PullAllReport};
 use crate::text;
+use crate::ui::app::{SIDEBAR_KEY, ToggleSidebar};
 use crate::ui::repo_view::RepoView;
 use crate::ui::search_ui_tests::{Ui, git, new, repo};
 use crate::ui::toolbar::probe;
@@ -576,5 +578,40 @@ pub(super) async fn ctrl_b_opens_and_closes_the_sidebar(cx: &AsyncApp) -> Result
         app.tabs = tabs;
         cx.notify();
     });
+    Ok(())
+}
+
+/// Ctrl+B を押し続けても 1 回だけ動く。離してもう一度押せば、また動く。
+pub(super) async fn holding_ctrl_b_moves_the_sidebar_once(cx: &AsyncApp) -> Result<()> {
+    let (dir, _remote) = sample();
+    let mut ui = Ui::open(cx, &[&dir], 1000).await?;
+    let hold = |ui: &mut Ui, what: &str| -> Result<()> {
+        for want in [(true, false), (false, false)] {
+            ui.press("ctrl-b");
+            for n in 0..5 {
+                let now = hidden(ui)?;
+                ensure!(now == want, "{what}: くり返し {n} 回で {now:?}");
+                ui.key_down("ctrl-b", true);
+            }
+            ensure!(hidden(ui)? == want, "{what}: 押し続けて動いた");
+        }
+        Ok(())
+    };
+    hold(&mut ui, "ふだん")?;
+    ui.search("c1");
+    hold(&mut ui, "検索欄")?;
+    ensure!(ui.value() == "c1" && ui.focused(), "検索欄が変わった");
+    // ほかの所で押し始めたキーのくり返しでは動かない
+    ui.key_down("ctrl-b", true);
+    ensure!(hidden(&mut ui)? == (false, false));
+
+    // メニューからの操作（Mac）は、キーと別に動く。ボタンの説明にはキーが出る
+    for want in [true, false] {
+        ui.with(|w, cx| w.dispatch_action(Box::new(ToggleSidebar), cx));
+        ui.sleep(30).await;
+        ensure!(hidden(&mut ui)? == (want, false), "メニューから動かない");
+    }
+    let key = ui.with(|w, _| Kbd::binding_for_action(&ToggleSidebar, Some(SIDEBAR_KEY), w));
+    ensure!(key.is_some(), "説明にキーが出ない");
     Ok(())
 }

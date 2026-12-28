@@ -193,11 +193,16 @@ impl Ui {
     }
 
     pub(super) fn press(&mut self, key: &'static str) {
+        self.key_down(key, false);
+    }
+
+    /// `held` は、押し続けている間に OS が送ってくるくり返し。
+    pub(super) fn key_down(&mut self, key: &'static str, held: bool) {
         let keystroke = Keystroke::parse(key).unwrap();
         self.with(|w, cx| {
             let down = PlatformInput::KeyDown(KeyDownEvent {
                 keystroke,
-                is_held: false,
+                is_held: held,
                 prefer_character_input: false,
             });
             w.dispatch_event(down, cx);
